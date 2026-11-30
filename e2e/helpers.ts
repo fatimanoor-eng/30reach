@@ -10,7 +10,7 @@ import { expect, type Page } from "@playwright/test";
  *  Going there directly skips the last-client redirect (covered in clients.spec.ts). Other paths
  *  (sign-in, welcome, /c/…) are left as they are. */
 export function appUrl(path: string, slug = "obu-health"): string {
-  return /^\/(overview|instagram|tiktok|linkedin|facebook|competitors|calendar|ideas|settings|client-settings|usage|more|dev)\b/.test(
+  return /^\/(overview|instagram|tiktok|linkedin|facebook|competitors|calendar|ideas|settings|client-settings|usage|more|notifications|dev)\b/.test(
     path,
   )
     ? `/c/${slug}${path}`
@@ -170,6 +170,14 @@ export async function stubSupabase(
   await page.route("**/rest/v1/posts**", (route) => route.fulfill(ok([])));
   // No saved ideas by default (ideas.spec.ts has its own table).
   await page.route("**/rest/v1/ideas**", (route) => route.fulfill(ok([])));
+  // Notifications N1: none by default (notifications.spec.ts serves its own), and Realtime's socket is
+  // answered here so it never reaches the real project.
+  await page.route("**/rest/v1/notifications**", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill(ok([]))
+      : route.fulfill({ status: 204, body: "" }),
+  );
+  await page.routeWebSocket(/\/realtime\/v1\//, () => {});
   await page.route("**/rest/v1/profiles**", (route) =>
     route.fulfill({
       status: 200,
