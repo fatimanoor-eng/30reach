@@ -29,9 +29,6 @@ export function Sidebar({
     >
       <div className="flex items-center gap-2 px-2">
         <Logo className="h-6 w-auto text-white" />
-        <span className="rounded-sm border border-sidebar-line px-1.5 py-0.5 font-mono text-label text-sidebar-text uppercase">
-          Internal
-        </span>
       </div>
 
       <SidebarClientSwitcher />
