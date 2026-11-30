@@ -178,6 +178,13 @@ export async function stubSupabase(
       : route.fulfill({ status: 204, body: "" }),
   );
   await page.routeWebSocket(/\/realtime\/v1\//, () => {});
+  // N2 / N3: no card comments or review requests unless a spec serves them.
+  await page.route("**/rest/v1/card_comments**", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill(ok([]))
+      : route.fulfill({ status: 201, body: "" }),
+  );
+  await page.route("**/rest/v1/card_reviews**", (route) => route.fulfill(ok([])));
   await page.route("**/rest/v1/profiles**", (route) =>
     route.fulfill({
       status: 200,

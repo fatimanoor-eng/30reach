@@ -940,7 +940,8 @@ test("idea detail — add a comment (Enter posts)", async ({ page }) => {
   const { calls } = await setup(page);
   await open(page);
   const drawer = await openDetail(page);
-  const box = drawer.getByRole("textbox", { name: "Add a comment" });
+  // N2: the box is a combobox (typing @ lists the team).
+  const box = drawer.getByRole("combobox", { name: "Add a comment" });
   await box.fill("Let’s film it next week");
   await box.press("Enter");
   await expect(drawer.getByText("Let’s film it next week")).toBeVisible();
@@ -948,6 +949,7 @@ test("idea detail — add a comment (Enter posts)", async ({ page }) => {
   expect(calls.find((c) => c.method === "POST comment")?.body).toEqual({
     idea_id: "i1",
     body: "Let’s film it next week",
+    mentions: [],
   });
 });
 
