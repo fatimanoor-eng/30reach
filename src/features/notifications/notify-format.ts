@@ -52,7 +52,13 @@ export function rowParts(n: NotificationRow): Part[] {
     case "reply":
       return [who, { text: " replied to your comment on " }, what];
     case "card_sent":
-      return [who, { text: " sent you " }, what, { text: " to check" }];
+      // detail = what they were asked (send_card): "approve" or "look".
+      return [
+        who,
+        { text: " sent you " },
+        what,
+        { text: n.detail === "approve" ? " to approve" : " to check" },
+      ];
     default: {
       const parts: Part[] = [{ text: n.title?.trim() || "From Blip", tone: "strong" }];
       if (n.detail?.trim()) parts.push({ text: `: ${n.detail.trim()}`, tone: "muted" });

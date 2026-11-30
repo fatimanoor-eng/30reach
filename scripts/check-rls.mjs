@@ -33,6 +33,8 @@ const TABLES = [
   "usage_events",
   "notifications", // Notifications N1
   "notification_settings",
+  "card_comments", // Notifications N2 / N3
+  "card_reviews",
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos"];
 
@@ -128,6 +130,7 @@ const RPCS = {
   // Slice 17a: remembers your last client (refused without a team sign-in).
   set_last_client: { p_client: NO_SUCH_ID },
   usage_overview: { p_from: "2026-01-01T00:00:00Z", p_weeks_from: "2026-01-01T00:00:00Z" }, // 17f
+  send_card: { p_card: NO_SUCH_ID, p_people: [NO_SUCH_ID], p_kind: "look" }, // Notifications N3
   claim_scan_usage: { p_scan: NO_SUCH_ID, p_client: NO_SUCH_ID }, // 17f
 };
 for (const [fn, args] of Object.entries(RPCS)) {

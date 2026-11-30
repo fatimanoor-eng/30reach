@@ -39,6 +39,14 @@ import { HookSuggestions, type HooksState } from "./HookSuggestions";
 import { useClientPath } from "../../lib/useClient";
 import { checkCopy } from "../../lib/client-rules";
 import { useClientDetails } from "../clients/clients-api";
+import { ChevronDown, MessageSquare } from "lucide-react";
+import { BottomSheet } from "../../components/BottomSheet";
+import { SegmentedControl } from "../../components/SegmentedControl";
+import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
+import { CardComments } from "../comments/CardComments";
+import { cardReviewsKey, useCardComments, useCardReviews } from "../comments/card-comments-api";
+import { SendCard } from "../comments/SendCard";
+import { timeLabel } from "../notifications/notify-format";
 
 /**
  * 09 card detail (drawer from 768 px) / M08 (full-screen page with a back arrow and a sticky Save bar).
@@ -52,6 +60,9 @@ import { useClientDetails } from "../clients/clients-api";
  * with "Checking for health claims…" and the advisory result; the button becomes "Done". A failed or
  * rate-limited check says "Couldn't check this time": the card is saved either way. "Suggest hooks"
  * offers three hooks from the title, caption, platform and what works for competitors.
+ * Notifications N2 / N3 (Figma 20b / M25 / 20d): Details | Comments tabs from 768 px (a "Comments" row
+ * opening the M25 sheet on phones), the reviewer in the header, "Send to someone" and, for the person
+ * asked to approve, Approve. "Move to idea board" moved to the end of Details to make room.
  */
 export function CardPanel({
   open,
@@ -59,6 +70,7 @@ export function CardPanel({
   card,
   newDate,
   clientId,
+  comment = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -66,6 +78,8 @@ export function CardPanel({
   card: CalendarCard | null;
   newDate: IsoDay;
   clientId: string;
+  /** A notification's ?comment=: open the comments there and mark that one. */
+  comment?: string | null;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -151,6 +165,19 @@ export function CardPanel({
   const statusLabelId = useId();
   const { user } = useAuth();
   const profile = useProfile();
+  // ── N2 / N3: comments, review requests
+  const tabletUp = useMediaQuery(MQ_TABLET_UP);
+  const [tab, setTab] = useState<"details" | "comments">(comment ? "comments" : "details");
+  const [sheetOpen, setSheetOpen] = useState(!!comment);
+  const [sendOpen, setSendOpen] = useState<null | string[]>(null);
+  const [approving, setApproving] = useState(false);
+  const comments = useCardComments(card?.id ?? null);
+  const reviews = useCardReviews(card?.id ?? null);
+  const commentCount = comments.data?.length ?? 0;
+  const openReviews = reviews.data ?? [];
+  const askedMeToApprove = openReviews.some(
+    (r) => r.reviewer_id === user?.id && r.kind === "approve",
+  );
 
   const set = <K extends keyof CardFields>(key: K, value: CardFields[K]) => {
     setFields((f) => ({ ...f, [key]: value }));
@@ -281,6 +308,26 @@ export function CardPanel({
   const yt = fields.platform === "youtube";
   const canSuggestCaption = !!(fields.title.trim() || fields.hook?.trim());
 
+  /** 20b Approve (the person asked to approve): the card becomes Approved, which closes its requests. */
+  const approve = async () => {
+    if (!card || approving) return;
+    setApproving(true);
+    setError(null);
+    try {
+      const next = { ...fields, status: "approved" as const };
+      await saveCard(clientId, card.id, next);
+      setFields(next);
+      setBaseline(JSON.stringify(next));
+      void queryClient.invalidateQueries({ queryKey: ["calendar_cards"] });
+      void queryClient.invalidateQueries({ queryKey: cardReviewsKey(card.id) });
+      toast.show({ title: `Approved “${card.title}”`, pose: "success" });
+    } catch {
+      setError("Couldn’t approve it. Check your connection and try again.");
+    } finally {
+      setApproving(false);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!card) return;
     setDeleting(true);
@@ -392,6 +439,42 @@ export function CardPanel({
           labelledBy={statusLabelId}
         />
       </div>
+      {card && openReviews.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="mono-label text-muted-strong">Reviewer</span>
+            <button
+              type="button"
+              onClick={() => setSendOpen(openReviews.map((r) => r.reviewer_id))}
+              aria-label={`Reviewer: ${openReviews.map((r) => personName(r.reviewer)).join(", ")}. Change`}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong bg-surface py-1 pr-2.5 pl-1 text-body-sm md:min-h-9"
+            >
+              <Avatar
+                initials={initialsFor(
+                  openReviews[0].reviewer?.full_name ?? null,
+                  openReviews[0].reviewer?.email ?? "?",
+                )}
+                tone="user"
+              />
+              {personName(openReviews[0].reviewer)}
+              {openReviews.length > 1 && (
+                <span className="text-muted">+{openReviews.length - 1}</span>
+              )}
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            <span className="text-small text-muted-strong">
+              {openReviews[0].kind === "look" ? "to have a look · " : ""}asked{" "}
+              {timeLabel(openReviews[0].requested_at).toLowerCase()}
+              {/\d/.test(timeLabel(openReviews[0].requested_at)) ? " ago" : ""}
+            </span>
+          </div>
+          {openReviews[0].note && (
+            <p className="text-small text-muted-strong">
+              “{openReviews[0].note}” · {personName(openReviews[0].requester)}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -409,34 +492,54 @@ export function CardPanel({
           Delete<span className="hidden md:inline"> card</span>
         </button>
       )}
-      <div className="flex flex-1 items-center justify-end gap-2">
+      {/* relative: the 20d popover opens above the buttons, right-aligned with the footer. */}
+      <div className="relative flex flex-1 items-center justify-end gap-2">
         {card && (
-          // Not on phones (M08 has Delete + Save only).
+          // 20d: the popover opens above the button (a bottom sheet on phones).
+          <>
+            <Button
+              variant="secondary"
+              data-send-trigger
+              aria-expanded={!!sendOpen}
+              onClick={() => setSendOpen((o) => (o ? null : []))}
+            >
+              <span className="md:hidden">Send</span>
+              <span className="max-md:hidden">Send to someone</span>
+            </Button>
+            {sendOpen && (
+              <SendCard
+                open
+                onClose={() => setSendOpen(null)}
+                cardId={card.id}
+                initial={sendOpen}
+              />
+            )}
+          </>
+        )}
+        {askedMeToApprove && !dirty && !done && fields.status !== "approved" ? (
           <Button
-            variant="secondary"
-            onClick={() => {
-              move.reset();
-              setMoveOpen(true);
-            }}
-            className="max-md:hidden"
+            onClick={() => void approve()}
+            disabled={approving}
+            className="flex-1 md:flex-none"
           >
-            Move to idea board
+            {approving ? "Approving…" : "Approve"}
+          </Button>
+        ) : (
+          /* Filled + a Flash dot while there are unsaved changes; quieter (outline) when there are none. */
+          <Button
+            variant={dirty || done || saving ? "primary" : "secondary"}
+            onClick={() => (done ? closeNow() : void save())}
+            disabled={saving}
+            aria-label={dirty && !saving ? "Save (unsaved changes)" : undefined}
+            data-dirty={dirty || undefined}
+            className="flex-1 md:flex-none"
+          >
+            {dirty && !saving && (
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-flash" />
+            )}
+            {saving ? "Saving…" : done ? "Done" : "Save"}
           </Button>
         )}
-        {/* Filled + a Flash dot while there are unsaved changes; quieter (outline) when there are none. */}
-        <Button
-          variant={dirty || done || saving ? "primary" : "secondary"}
-          onClick={() => (done ? closeNow() : void save())}
-          disabled={saving}
-          aria-label={dirty && !saving ? "Save (unsaved changes)" : undefined}
-          data-dirty={dirty || undefined}
-          className="flex-1 md:flex-none"
-        >
-          {dirty && !saving && (
-            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-flash" />
-          )}
-          {saving ? "Saving…" : done ? "Done" : "Save"}
-        </Button>
       </div>
     </div>
   );
@@ -452,170 +555,227 @@ export function CardPanel({
         header={header}
         footer={footer}
       >
-        <div className="flex flex-col gap-5">
-          {earlier && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-control bg-bg px-3.5 py-2 text-small md:py-2.5"
-            >
-              <span className="flex items-center gap-2">
-                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-flash" />
-                You have unsaved changes from earlier
-              </span>
-              <span className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFields(earlier.fields);
-                    setEarlier(null);
-                  }}
-                  className="min-h-11 font-medium text-blue hover:underline md:min-h-0"
-                >
-                  Restore
-                </button>
-                <span aria-hidden="true" className="text-muted">
-                  ·
+        {card && tabletUp && (
+          <SegmentedControl
+            label="Show"
+            value={tab}
+            onChange={setTab}
+            className="mb-5"
+            options={[
+              { value: "details", label: "Details" },
+              { value: "comments", label: commentCount ? `Comments ${commentCount}` : "Comments" },
+            ]}
+          />
+        )}
+        {card && tabletUp && tab === "comments" ? (
+          <CardComments cardId={card.id} highlight={comment} />
+        ) : (
+          <div className="flex flex-col gap-5">
+            {earlier && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-control bg-bg px-3.5 py-2 text-small md:py-2.5"
+              >
+                <span className="flex items-center gap-2">
+                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-flash" />
+                  You have unsaved changes from earlier
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (draftId) clearDraft(store, draftId);
-                    setEarlier(null);
-                  }}
-                  className="min-h-11 font-medium text-blue hover:underline md:min-h-0"
-                >
-                  Discard
-                </button>
-              </span>
-            </div>
-          )}
-          <Field
-            label={yt ? "Title" : "Hook"}
-            action={
-              <Tooltip
-                content={
-                  yt ? "Add a post title or description first" : "Add a title or caption first"
-                }
-                enabled={!canSuggest}
-              >
-                {(tip) => (
+                <span className="flex items-center gap-3">
                   <button
                     type="button"
-                    aria-disabled={!canSuggest || hooks.state === "loading" || undefined}
-                    aria-describedby={canSuggest ? undefined : tip["aria-describedby"]}
-                    onClick={(e) =>
-                      !canSuggest ? tip.onToggle(e) : hooks.state !== "loading" && void loadHooks()
-                    }
-                    className={`-my-3 min-h-11 text-small font-medium md:my-0 md:min-h-0 ${
-                      canSuggest ? "text-blue hover:underline" : "cursor-not-allowed text-muted"
-                    }`}
+                    onClick={() => {
+                      setFields(earlier.fields);
+                      setEarlier(null);
+                    }}
+                    className="min-h-11 font-medium text-blue hover:underline md:min-h-0"
                   >
-                    {yt ? "Suggest titles" : "Suggest hooks"}
+                    Restore
                   </button>
-                )}
-              </Tooltip>
-            }
-          >
-            {(id) => (
-              <>
-                <TextArea id={id} value={fields.hook} onChange={(v) => set("hook", v)} />
-                <HookSuggestions
-                  noun={yt ? "title" : "hook"}
-                  value={hooks}
-                  onPick={(h) => {
-                    set("hook", h);
-                    setHooks({ state: "idle" });
-                  }}
-                  onRetry={() => void loadHooks()}
-                  onHide={() => setHooks({ state: "idle" })}
-                />
-              </>
+                  <span aria-hidden="true" className="text-muted">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (draftId) clearDraft(store, draftId);
+                      setEarlier(null);
+                    }}
+                    className="min-h-11 font-medium text-blue hover:underline md:min-h-0"
+                  >
+                    Discard
+                  </button>
+                </span>
+              </div>
             )}
-          </Field>
-          <Field
-            label={yt ? "Description" : "Caption"}
-            action={
-              <Tooltip
-                content={yt ? "Add a post title or video title first" : "Add a title or hook first"}
-                enabled={!canSuggestCaption}
-              >
-                {(tip) => (
-                  <button
-                    type="button"
-                    aria-disabled={!canSuggestCaption || captions.state === "loading" || undefined}
-                    aria-describedby={canSuggestCaption ? undefined : tip["aria-describedby"]}
-                    onClick={(e) =>
-                      !canSuggestCaption
-                        ? tip.onToggle(e)
-                        : captions.state !== "loading" && void loadCaptions()
-                    }
-                    className={`-my-3 min-h-11 text-small font-medium md:my-0 md:min-h-0 ${
-                      canSuggestCaption
-                        ? "text-blue hover:underline"
-                        : "cursor-not-allowed text-muted"
-                    }`}
-                  >
-                    {yt ? "Suggest description" : "Suggest caption"}
-                  </button>
-                )}
-              </Tooltip>
-            }
-          >
-            {(id) => (
-              <>
+            <Field
+              label={yt ? "Title" : "Hook"}
+              action={
+                <Tooltip
+                  content={
+                    yt ? "Add a post title or description first" : "Add a title or caption first"
+                  }
+                  enabled={!canSuggest}
+                >
+                  {(tip) => (
+                    <button
+                      type="button"
+                      aria-disabled={!canSuggest || hooks.state === "loading" || undefined}
+                      aria-describedby={canSuggest ? undefined : tip["aria-describedby"]}
+                      onClick={(e) =>
+                        !canSuggest
+                          ? tip.onToggle(e)
+                          : hooks.state !== "loading" && void loadHooks()
+                      }
+                      className={`-my-3 min-h-11 text-small font-medium md:my-0 md:min-h-0 ${
+                        canSuggest ? "text-blue hover:underline" : "cursor-not-allowed text-muted"
+                      }`}
+                    >
+                      {yt ? "Suggest titles" : "Suggest hooks"}
+                    </button>
+                  )}
+                </Tooltip>
+              }
+            >
+              {(id) => (
+                <>
+                  <TextArea id={id} value={fields.hook} onChange={(v) => set("hook", v)} />
+                  <HookSuggestions
+                    noun={yt ? "title" : "hook"}
+                    value={hooks}
+                    onPick={(h) => {
+                      set("hook", h);
+                      setHooks({ state: "idle" });
+                    }}
+                    onRetry={() => void loadHooks()}
+                    onHide={() => setHooks({ state: "idle" })}
+                  />
+                </>
+              )}
+            </Field>
+            <Field
+              label={yt ? "Description" : "Caption"}
+              action={
+                <Tooltip
+                  content={
+                    yt ? "Add a post title or video title first" : "Add a title or hook first"
+                  }
+                  enabled={!canSuggestCaption}
+                >
+                  {(tip) => (
+                    <button
+                      type="button"
+                      aria-disabled={
+                        !canSuggestCaption || captions.state === "loading" || undefined
+                      }
+                      aria-describedby={canSuggestCaption ? undefined : tip["aria-describedby"]}
+                      onClick={(e) =>
+                        !canSuggestCaption
+                          ? tip.onToggle(e)
+                          : captions.state !== "loading" && void loadCaptions()
+                      }
+                      className={`-my-3 min-h-11 text-small font-medium md:my-0 md:min-h-0 ${
+                        canSuggestCaption
+                          ? "text-blue hover:underline"
+                          : "cursor-not-allowed text-muted"
+                      }`}
+                    >
+                      {yt ? "Suggest description" : "Suggest caption"}
+                    </button>
+                  )}
+                </Tooltip>
+              }
+            >
+              {(id) => (
+                <>
+                  <TextArea
+                    id={id}
+                    value={fields.caption}
+                    onChange={(v) => set("caption", v)}
+                    minRows
+                  />
+                  <HookSuggestions
+                    noun={yt ? "description" : "caption"}
+                    value={captions}
+                    onPick={(c) => {
+                      set("caption", c);
+                      setCaptions({ state: "idle" });
+                    }}
+                    onRetry={() => void loadCaptions()}
+                    onHide={() => setCaptions({ state: "idle" })}
+                  />
+                </>
+              )}
+            </Field>
+            <Field label="Visual idea">
+              {(id) => (
                 <TextArea
                   id={id}
-                  value={fields.caption}
-                  onChange={(v) => set("caption", v)}
-                  minRows
+                  value={fields.visual_idea}
+                  onChange={(v) => set("visual_idea", v)}
                 />
-                <HookSuggestions
-                  noun={yt ? "description" : "caption"}
-                  value={captions}
-                  onPick={(c) => {
-                    set("caption", c);
-                    setCaptions({ state: "idle" });
-                  }}
-                  onRetry={() => void loadCaptions()}
-                  onHide={() => setCaptions({ state: "idle" })}
-                />
-              </>
-            )}
-          </Field>
-          <Field label="Visual idea">
-            {(id) => (
-              <TextArea
-                id={id}
-                value={fields.visual_idea}
-                onChange={(v) => set("visual_idea", v)}
+              )}
+            </Field>
+            <InspiredBy ideaId={card?.idea_id ?? null} />
+            {shownCheck && (
+              <HealthCheck
+                value={shownCheck}
+                copy={copy}
+                onRetry={() => {
+                  if (!savedId) return;
+                  const clean = (v: string | null) => (v?.trim() ? v.trim() : null);
+                  void runCheck(savedId, {
+                    ...fields,
+                    title: fields.title.trim(),
+                    hook: clean(fields.hook),
+                    caption: clean(fields.caption),
+                    visual_idea: clean(fields.visual_idea),
+                  });
+                }}
               />
             )}
-          </Field>
-          <InspiredBy ideaId={card?.idea_id ?? null} />
-          {shownCheck && (
-            <HealthCheck
-              value={shownCheck}
-              copy={copy}
-              onRetry={() => {
-                if (!savedId) return;
-                const clean = (v: string | null) => (v?.trim() ? v.trim() : null);
-                void runCheck(savedId, {
-                  ...fields,
-                  title: fields.title.trim(),
-                  hook: clean(fields.hook),
-                  caption: clean(fields.caption),
-                  visual_idea: clean(fields.visual_idea),
-                });
-              }}
-            />
-          )}
-          {error && (
-            <p role="alert" className="text-small text-spark">
-              {error}
-            </p>
-          )}
-        </div>
+            {error && (
+              <p role="alert" className="text-small text-spark">
+                {error}
+              </p>
+            )}
+            {card && !tabletUp && (
+              // M25: on phones the comments open in a sheet.
+              <button
+                type="button"
+                onClick={() => setSheetOpen(true)}
+                className="flex min-h-12 items-center gap-3 rounded-card border border-line bg-surface px-4 text-left text-body-sm"
+              >
+                <MessageSquare size={18} aria-hidden="true" />
+                <span className="flex-1 font-medium">Comments</span>
+                <span className="mono-label text-muted">{commentCount || "None yet"}</span>
+              </button>
+            )}
+            {card && (
+              // Was in the footer; Send to someone took its place (N3). Not on phones (as before, M08).
+              <button
+                type="button"
+                onClick={() => {
+                  move.reset();
+                  setMoveOpen(true);
+                }}
+                className="self-start text-small font-medium text-blue hover:underline max-md:hidden"
+              >
+                Move to idea board
+              </button>
+            )}
+          </div>
+        )}
       </Drawer>
+      {card && !tabletUp && (
+        <BottomSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          title={commentCount ? `Comments · ${commentCount}` : "Comments"}
+          cancelLabel={null}
+        >
+          <CardComments cardId={card.id} highlight={comment} variant="sheet" />
+        </BottomSheet>
+      )}
       <ConfirmDialog
         open={discardOpen || blocker.state === "blocked"}
         onClose={() => {
@@ -731,4 +891,9 @@ function fieldsFrom(card: CalendarCard | null, newDate: IsoDay): CardFields {
     visual_idea: card?.visual_idea ?? null,
     status: card?.status ?? "idea",
   };
+}
+
+/** "Ryan" from a profile (first name, else the email's start). */
+function personName(p: { full_name: string | null; email: string } | null): string {
+  return p?.full_name?.trim().split(/\s+/)[0] || p?.email.split("@")[0] || "Someone";
 }

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, CalendarDays, ExternalLink } from "lucide-react";
-import { useId, useState, type KeyboardEvent } from "react";
+import { CalendarDays, ExternalLink } from "lucide-react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
 import { Avatar } from "../../components/Avatar";
 import { Button } from "../../components/Button";
@@ -30,7 +30,6 @@ import {
 import { cancelImageDelete, finishImageDelete, holdImageDelete } from "./pending-image-deletes";
 import {
   addComment,
-  COMMENT_MAX,
   commentsKey,
   deleteIdea,
   DeleteError,
@@ -41,6 +40,9 @@ import {
   useIdeaComments,
 } from "./ideas-api";
 import { PlanIt } from "./PlanIt";
+import { MentionComposer } from "../comments/MentionComposer";
+import { mentionParts } from "../comments/mentions";
+import { useTeam } from "../settings/settings-api";
 import { TagEditor } from "./TagEditor";
 
 /** How long "Deleted the idea · Undo" stays. */
@@ -338,29 +340,26 @@ export function IdeaDetail({
   );
 }
 
-/** Team comments (idea_comments), oldest first, and "Add a comment…" (Enter posts, Shift+Enter = new line). */
+/**
+ * Team comments (idea_comments), oldest first, and "Add a comment…" (Enter posts, Shift+Enter = new line).
+ * N2: @mentions (they get a notification), highlighted in the list.
+ */
 function Comments({ ideaId }: { ideaId: string }) {
   const comments = useIdeaComments(ideaId);
+  const team = useTeam();
   const queryClient = useQueryClient();
-  const [body, setBody] = useState("");
-  const inputId = useId();
   const headingId = useId();
+  const labelsById = new Map(
+    (team.data ?? []).map((p) => {
+      const full = p.full_name?.trim().replace(/\s+/g, " ");
+      return [p.id, [full?.split(" ")[0] ?? p.email.split("@")[0], ...(full ? [full] : [])]];
+    }),
+  );
 
-  const post = useMutation({
-    mutationFn: () => addComment(ideaId, body),
-    onSuccess: () => {
-      setBody("");
-      void queryClient.invalidateQueries({ queryKey: commentsKey(ideaId) });
-    },
-  });
-  const canPost = body.trim() !== "" && !post.isPending;
-
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      if (canPost) post.mutate();
-    }
-  }
+  const post = async (body: string, mentions: string[]) => {
+    await addComment(ideaId, body, mentions);
+    await queryClient.invalidateQueries({ queryKey: commentsKey(ideaId) });
+  };
 
   return (
     <section
@@ -400,50 +399,30 @@ function Comments({ ideaId }: { ideaId: string }) {
         <ul className="flex flex-col gap-3">
           {comments.data.map((c) => {
             const name = c.author?.full_name?.trim() || "Team";
+            const labels = (c.mentions ?? []).flatMap((id) => labelsById.get(id) ?? []);
             return (
               <li key={c.id} className="flex gap-2.5">
                 <Avatar initials={initialsFor(name, "?").slice(0, 1)} tone="user" />
                 <div className="min-w-0 text-small">
                   <p className="font-medium">{name.split(/\s+/)[0]}</p>
-                  <p className="break-words whitespace-pre-line">{c.body}</p>
+                  <p className="break-words whitespace-pre-line">
+                    {mentionParts(c.body, labels).map((part, i) =>
+                      part.mention ? (
+                        <span key={i} className="font-medium text-blue">
+                          {part.text}
+                        </span>
+                      ) : (
+                        <span key={i}>{part.text}</span>
+                      ),
+                    )}
+                  </p>
                 </div>
               </li>
             );
           })}
         </ul>
       )}
-
-      <div className="flex items-end gap-2 rounded-control border border-line px-3 focus-within:border-ink">
-        <label htmlFor={inputId} className="sr-only">
-          Add a comment
-        </label>
-        <textarea
-          id={inputId}
-          rows={1}
-          value={body}
-          maxLength={COMMENT_MAX}
-          onChange={(e) => setBody(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder="Add a comment…"
-          className="[field-sizing:content] max-h-40 min-h-11 flex-1 resize-none bg-transparent py-3 text-small leading-5 outline-none placeholder:text-muted md:min-h-9 md:py-2"
-        />
-        {body.trim() && (
-          <button
-            type="button"
-            onClick={() => post.mutate()}
-            disabled={!canPost}
-            aria-label="Post comment"
-            className="mb-1 inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-ink text-white disabled:opacity-40 md:size-7"
-          >
-            <ArrowUp size={16} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-      {post.isError && (
-        <p role="alert" className="-mt-1.5 text-small text-spark">
-          Couldn’t post the comment. Check your connection and try again.
-        </p>
-      )}
+      <MentionComposer variant="compact" submitLabel="Post comment" onSubmit={post} />
     </section>
   );
 }

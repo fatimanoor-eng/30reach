@@ -366,6 +366,7 @@ export function CalendarPage() {
             card={panel.card}
             newDate={panel.date}
             clientId={client.data.id}
+            comment={params.get("comment")}
           />
         )}
       </ModalPresence>

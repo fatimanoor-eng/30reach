@@ -37,6 +37,9 @@ describe("row text (20a)", () => {
     expect(rowText({ ...base, type: "card_sent", title: "Holiday code #2" })).toBe(
       "Ryan sent you Holiday code #2 to check",
     );
+    expect(
+      rowText({ ...base, type: "card_sent", title: "Holiday code #2", detail: "approve" }),
+    ).toBe("Ryan sent you Holiday code #2 to approve");
   });
 
   it("Blip notices: title, then the detail", () => {

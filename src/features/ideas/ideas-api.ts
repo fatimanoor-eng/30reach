@@ -112,6 +112,8 @@ export type IdeaComment = {
   body: string;
   created_at: string;
   author_id: string | null;
+  /** N2: the people @mentioned (null on comments from before mentions). */
+  mentions: string[] | null;
   author: { full_name: string | null } | null;
 };
 
@@ -125,7 +127,7 @@ export function useIdeaComments(ideaId: string | null) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("idea_comments")
-        .select("id, body, created_at, author_id, author:profiles(full_name)")
+        .select("id, body, created_at, author_id, mentions, author:profiles(full_name)")
         .eq("idea_id", ideaId!)
         .order("created_at");
       if (error) throw error;
@@ -136,11 +138,15 @@ export function useIdeaComments(ideaId: string | null) {
 
 export const COMMENT_MAX = 1000;
 
-/** author_id defaults to auth.uid() in the database. */
-export async function addComment(ideaId: string, body: string): Promise<void> {
+/** author_id defaults to auth.uid() in the database; a trigger notifies the mentioned people (N2). */
+export async function addComment(
+  ideaId: string,
+  body: string,
+  mentions: string[] = [],
+): Promise<void> {
   const { error } = await supabase
     .from("idea_comments")
-    .insert({ idea_id: ideaId, body: body.trim().slice(0, COMMENT_MAX) });
+    .insert({ idea_id: ideaId, body: body.trim().slice(0, COMMENT_MAX), mentions });
   if (error) throw error;
 }
 
