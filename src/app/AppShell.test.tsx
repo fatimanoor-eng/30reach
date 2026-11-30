@@ -92,6 +92,29 @@ describe("App shell", () => {
     expect(screen.getAllByText("NO").length).toBeGreaterThanOrEqual(2); // client mark initials
   });
 
+  it("notifications: the bell shows unread, the popover lists them, the phone page too (N1)", async () => {
+    const router = renderAt("/overview");
+    // Sidebar + rail bells open the popover; the phone bell links to the page.
+    const bells = await screen.findAllByRole("button", { name: "Notifications, 1 unread" });
+    expect(bells).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Notifications, 1 unread" })).toHaveAttribute(
+      "href",
+      "/c/northwind-clinic/notifications",
+    );
+    fireEvent.click(bells[0]);
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(panel).toHaveTextContent("1 new");
+    expect(
+      screen.getByRole("button", {
+        name: /^Unread\. Ryan mentioned you on Winter self-care checklist/,
+      }),
+    ).toBeInTheDocument();
+    await router.navigate("/c/northwind-clinic/notifications");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Notifications" }),
+    ).toBeInTheDocument();
+  });
+
   it("unknown routes show Page not found", async () => {
     renderAt("/nope");
     expect(

@@ -10,6 +10,7 @@
 // → 409 { error: "tasks_pending", pending } while tasks are still queued or running.
 // Calling it again on a finished pull just returns the summary (safe to retry).
 
+import { notifyCreditsLow, notifyPullFinished } from "../_shared/notify-server.ts";
 import {
   finishStatus,
   type PullRow,
@@ -48,14 +49,14 @@ export default {
 
     const { data: pull } = await admin
       .from("pulls")
-      .select("id, client_id, status, is_test, started_at")
+      .select("id, client_id, status, is_test, started_at, started_by")
       .eq("id", pullId)
       .maybeSingle();
     if (!pull) return json({ error: "pull_not_found" }, 404);
 
     const { data: tasks } = await admin
       .from("pull_tasks")
-      .select("status, platform, credits_used, error_code, competitors(name)")
+      .select("status, platform, credits_used, error_code, competitor_id, competitors(name)")
       .eq("pull_id", pull.id);
     const all = tasks ?? [];
     const pending = all.filter((t) => t.status === "queued" || t.status === "running").length;
@@ -125,6 +126,25 @@ export default {
         Date.now(),
       );
       if (expired.length) await deleteYouTubePosts(admin, pull.client_id, expired);
+
+      // Notifications N1: a Blip notice to the person who started it (once, even if this is retried), and
+      // "credits are low" to admins when this pull crossed 20% / 10% of the plan.
+      if (!pull.is_test) {
+        await notifyPullFinished(admin, {
+          pullId: pull.id,
+          clientId: pull.client_id,
+          startedBy: (pull as { started_by?: string | null }).started_by ?? null,
+          status,
+          posts: status === "failed" ? 0 : (postsFound ?? 0),
+          brands: new Set(
+            all
+              .filter((t) => t.status === "done")
+              .map((t) => (t as { competitor_id?: string }).competitor_id),
+          ).size,
+          credits: creditsUsed,
+        });
+      }
+      if (credits) await notifyCreditsLow(admin, credits);
     }
 
     return json({

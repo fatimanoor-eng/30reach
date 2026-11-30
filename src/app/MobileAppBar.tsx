@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Logo } from "../components/Logo";
 import { useClientPath } from "../lib/useClient";
+import { NotificationBellLink } from "../features/notifications/NotificationBell";
 import { MobileClientSwitcher } from "./ClientSwitcher";
 
 /** Mobile black app bar: logo + client switcher (Figma M02, sheet M13). Below 768 px. */
@@ -18,7 +19,10 @@ export function MobileAppBar({ className = "" }: { className?: string }) {
         >
           <Logo className="h-5 w-auto text-white" />
         </Link>
-        <MobileClientSwitcher />
+        <div className="flex items-center gap-1">
+          <NotificationBellLink />
+          <MobileClientSwitcher />
+        </div>
       </div>
     </header>
   );

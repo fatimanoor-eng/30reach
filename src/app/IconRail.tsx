@@ -3,6 +3,7 @@ import { Avatar } from "../components/Avatar";
 import { BlipError, BlipIdle } from "../components/blip/BlipPoses";
 import { LogoMark } from "../components/Logo";
 import { Tooltip } from "../components/Tooltip";
+import { NotificationBell } from "../features/notifications/NotificationBell";
 import { useCurrentUser } from "../lib/auth/useCurrentUser";
 import { useClientPath } from "../lib/useClient";
 import { creditsFraction } from "../lib/format";
@@ -35,6 +36,8 @@ export function IconRail({
       className={`on-dark sticky top-0 h-dvh w-16 shrink-0 flex-col items-center bg-sidebar py-5 text-white ${className}`}
     >
       <LogoMark className="h-auto w-8 text-white" />
+      {/* Notifications N1: under the mark, like the sidebar's bell beside the logo; opens to the right. */}
+      <NotificationBell className="mt-3 size-11" />
 
       <RailClientSwitcher />
 

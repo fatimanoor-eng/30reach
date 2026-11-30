@@ -31,6 +31,8 @@ const TABLES = [
   // Slice 17a (multi-client)
   "client_platforms",
   "usage_events",
+  "notifications", // Notifications N1
+  "notification_settings",
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos"];
 

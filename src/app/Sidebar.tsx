@@ -4,6 +4,7 @@ import { Avatar } from "../components/Avatar";
 import { BlipIdle } from "../components/blip/BlipPoses";
 import { CreditsMeter } from "../components/CreditsMeter";
 import { Logo } from "../components/Logo";
+import { NotificationBell } from "../features/notifications/NotificationBell";
 import { useCurrentUser } from "../lib/auth/useCurrentUser";
 import { SidebarClientSwitcher } from "./ClientSwitcher";
 import { useClientPath } from "../lib/useClient";
@@ -27,8 +28,9 @@ export function Sidebar({
       aria-label="Sidebar"
       className={`on-dark sticky top-0 h-dvh w-62 shrink-0 flex-col bg-sidebar px-4 pt-6 pb-4 text-white ${className}`}
     >
-      <div className="flex items-center gap-2 px-2">
+      <div className="flex items-center justify-between gap-2 pl-2">
         <Logo className="h-6 w-auto text-white" />
+        <NotificationBell />
       </div>
 
       <SidebarClientSwitcher />

@@ -13,6 +13,7 @@ import { IdeaCaptureProvider } from "../features/ideas/IdeaCaptureProvider";
 import { SaveAsIdeaProvider } from "../features/posts/SaveAsIdeaProvider";
 import { PullProvider } from "../features/pulls/PullProvider";
 import { ClientActionsProvider } from "../features/clients/ClientActionsProvider";
+import { useNotificationsLive } from "../features/notifications/useNotifications";
 import { LocationNotice } from "./LocationNotice";
 import { NameSuggestions } from "./NameSuggestions";
 import { AskBlipContext } from "./ask-blip-context";
@@ -37,6 +38,8 @@ export function AppShell() {
   // The slug in the URL (not the loaded client): known at once, so pages don't mount twice.
   const slug = useClientSlug();
   const location = useLocation();
+  // Notifications N1: new ones arrive live (one Realtime subscription for the app).
+  useNotificationsLive();
 
   // "/" opens Ask Blip (ANNOTATIONS › Shared rules), unless you're typing.
   useEffect(() => {

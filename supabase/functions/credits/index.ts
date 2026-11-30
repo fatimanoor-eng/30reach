@@ -8,6 +8,7 @@
 // Calling credit-usage costs 0 Firecrawl credits (measured in the Slice 1 spike).
 
 import { withSupabase } from "npm:@supabase/server@1.9.2";
+import { notifyCreditsLow } from "../_shared/notify-server.ts";
 import {
   type CreditsMeter,
   type CreditsResponse,
@@ -78,6 +79,8 @@ export default {
       .from("usage_meters")
       .upsert({ key: METER_KEY, value: meter, updated_at: updatedAt });
     if (saveError) console.error(`credits: cache write failed (${saveError.code ?? "unknown"})`);
+    // Notifications N1: "credits are low" to admins, once per 20% / 10% threshold per billing period.
+    await notifyCreditsLow(ctx.supabaseAdmin, meter);
 
     return json({ ...meter, updatedAt, stale: false } satisfies CreditsResponse);
   }),

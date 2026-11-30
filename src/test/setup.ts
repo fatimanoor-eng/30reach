@@ -83,6 +83,27 @@ vi.mock("../lib/supabase", () => {
       ],
     },
     posts: { row: null, list: [] },
+    // Notifications N1: one unread mention, so the bell shows a count.
+    notifications: {
+      row: null,
+      list: [
+        {
+          id: "n-1",
+          type: "mention",
+          actor_id: "u-2",
+          client_id: "client-1",
+          card_id: "card-1",
+          idea_id: null,
+          comment_id: null,
+          title: "Winter self-care checklist",
+          detail: null,
+          link: "/calendar?card=card-1",
+          read_at: null,
+          created_at: new Date().toISOString(),
+          actor: { full_name: "Ryan Lee", email: "ryan@breakthirty.com" },
+        },
+      ],
+    },
   };
   const from = (table: string) => {
     const t = tables[table] ?? { row: null, list: [] };
@@ -97,7 +118,8 @@ vi.mock("../lib/supabase", () => {
       maybeSingle: async () => ({ data: row(), error: null }),
       then: (resolve: (v: unknown) => unknown) => resolve({ data: t.list, error: null }),
     };
-    for (const m of ["select", "neq", "in", "order", "limit", "or"]) query[m] = () => query;
+    for (const m of ["select", "neq", "in", "order", "limit", "or", "gte", "is", "update"])
+      query[m] = () => query;
     query.eq = (k: string, v: unknown) => {
       filters.push([k, v]);
       return query;
@@ -110,6 +132,12 @@ vi.mock("../lib/supabase", () => {
     supabase: {
       from,
       rpc: async () => ({ data: null, error: null }), // set_last_client
+      // Realtime (notifications): subscribing does nothing in tests.
+      channel: () => {
+        const ch = { on: () => ch, subscribe: () => ch };
+        return ch;
+      },
+      removeChannel: async () => "ok",
       functions: {
         invoke: async () => ({
           data: {
