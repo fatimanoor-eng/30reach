@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url";
 import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
- * Brand B1 (Figma 18a, 18c, 18e, 18f, M26). Every call is stubbed: brands (read), save_brand (RPC),
- * brand_assets, the brand-assets bucket, the clients row (rules). Google Fonts gets an empty stylesheet
- * (helpers), so previews use the fallback font.
+ * Brand B1 + B2 (Figma 18a–18g, 19e, M26). Every call is stubbed: brands (read), save_brand (RPC),
+ * brand_assets, the brand-assets bucket, the clients row (rules), scan-site (mode brand). Google Fonts gets
+ * an empty stylesheet (helpers), so previews use the fallback font.
  */
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
 const json = (body: unknown, status = 200) => ({
@@ -167,20 +167,26 @@ async function setup(
     }
     return r.fallback();
   });
-  return { saves, clientPatches, assetInserts, uploads };
+  return {
+    saves,
+    clientPatches,
+    assetInserts,
+    uploads,
+    setBrand: (b: Record<string, unknown> | null) => {
+      brand = b;
+    },
+  };
 }
 
-test("18a not set up: two ways in; the scan is coming, starter looks open", async ({
-  page,
-}, info) => {
+test("18a not set up: two ways in; Find the brand says what it costs", async ({ page }, info) => {
   await setup(page);
   await ready(page, "/brand");
   await expect(page.getByRole("heading", { name: "Find OBU Health’s real brand" })).toBeVisible();
   await expect(
     page.getByText("Blip reads obuhealth.com and @obuhealth on Instagram"),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Find the brand" })).toBeDisabled();
-  await expect(page.getByText("Coming soon · About 3 credits")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Find the brand" })).toBeEnabled();
+  await expect(page.getByText("About 3 credits", { exact: true })).toBeVisible();
   await expect(page.getByRole("img", { name: "Bold look" })).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
@@ -457,4 +463,279 @@ test("Brand is in the nav (Create) and under More on phones", async ({ page }) =
     .click();
   await expect(page).toHaveURL(/\/c\/obu-health\/brand$/);
   await expect(page.getByRole("heading", { name: "Brand", level: 1 })).toBeVisible();
+});
+
+// ───────────────────────────────────────────── B2: Find the brand
+
+const SCANNED = {
+  ...FULL,
+  status: "to_check",
+  source: "scan",
+  confirmed: {},
+  scan: {
+    sources: { website: "obuhealth.com", instagram: "obuhealth" },
+    steps: { site: "done", voice: "done", photos: "done" },
+    found: { logos: 3, colours: 5, fonts: ["Fraunces", "Inter Tight"], pillars: 4, photos: 12 },
+    credits: 3,
+    problems: [],
+    finished_at: "2026-11-26T10:00:00Z",
+  },
+};
+
+type StepReply = { status?: number; body: Record<string, unknown> };
+
+/**
+ * scan-site (mode brand), step by step. `replies[step]` answers that step (default: done); `hold` keeps
+ * a step waiting until released, so the checklist can be seen mid-scan. The brand row follows along.
+ */
+async function stubScan(
+  page: Page,
+  setBrand: (b: Record<string, unknown> | null) => void,
+  o: { replies?: Partial<Record<string, StepReply[]>>; hold?: string } = {},
+) {
+  const calls: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const found = { logos: 3, colours: 5, fonts: ["Fraunces", "Inter Tight"] };
+  const scanning = (steps: Record<string, string>) => ({
+    ...SCANNED,
+    status: "scanning",
+    scan: { ...SCANNED.scan, steps, finished_at: undefined },
+  });
+  await page.route("**/functions/v1/scan-site", async (r) => {
+    const body = r.request().postDataJSON() as { mode: string; step: string; clientId: string };
+    expect(body).toMatchObject({ mode: "brand", clientId: "client-1" });
+    calls.push(body.step);
+    const queued = o.replies?.[body.step]?.shift();
+    if (o.hold === body.step) await held;
+    if (queued) return r.fulfill(json(queued.body, queued.status ?? 200));
+    if (body.step === "site") {
+      setBrand(scanning({ site: "done" }));
+      return r.fulfill(
+        json({ status: "ok", step: "site", credits: 1, found, steps: { site: "done" } }),
+      );
+    }
+    if (body.step === "voice") {
+      setBrand(scanning({ site: "done", voice: "done" }));
+      return r.fulfill(
+        json({
+          status: "ok",
+          step: "voice",
+          found: { ...found, pillars: 4 },
+          steps: { voice: "done" },
+        }),
+      );
+    }
+    if (body.step === "photos") {
+      setBrand(scanning({ site: "done", voice: "done", photos: "done" }));
+      return r.fulfill(
+        json({
+          status: "ok",
+          step: "photos",
+          credits: 2,
+          found: { photos: 12 },
+          steps: { photos: "done" },
+        }),
+      );
+    }
+    setBrand(SCANNED);
+    return r.fulfill(json({ status: "ok", step: "finish", credits: 3, problems: [] }));
+  });
+  return { calls, release };
+}
+
+test("18b finding the brand: live checklist, then 18d check what Blip found", async ({
+  page,
+}, info) => {
+  const { setBrand, saves } = await setup(page, { photos: 5 });
+  const scan = await stubScan(page, setBrand, { hold: "voice" });
+  await ready(page, "/brand");
+  await page.getByRole("button", { name: "Find the brand" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Blip’s reading OBU Health’s brand…" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("obuhealth.com and @obuhealth on Instagram")).toBeVisible();
+  const list = dialog.getByRole("list", { name: "What Blip is finding" });
+  await expect(list.getByRole("listitem").nth(0)).toContainText("Logo: done3 versions");
+  await expect(list.getByRole("listitem").nth(2)).toContainText("Fraunces, Inter Tight");
+  await expect(list.getByRole("listitem").nth(3)).toContainText("Voice: in progressWriting…");
+  await expect(list.getByRole("listitem").nth(4)).toContainText("Next");
+  await expect(dialog.getByText("1 of about 3 credits used")).toBeVisible();
+  await expect(page).toHaveScreenshot(`brand-finding-${info.project.name}.png`);
+
+  // Keep working: the card goes, the page shows the scan is still going.
+  await dialog.getByRole("button", { name: "Keep working" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Blip’s reading OBU Health’s brand…" }),
+  ).toBeVisible();
+  scan.release();
+
+  await expect(page.getByText("Blip found OBU Health’s brand 🎉")).toBeVisible();
+  expect(scan.calls).toEqual(["site", "voice", "photos", "finish"]);
+  await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "Found on obuhealth.com and Instagram, 26 Nov. Edit anything; Blip and Studio use it.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`brand-check-${info.project.name}.png`, { fullPage: true });
+
+  // Looks right on one part, then Confirm all for the rest.
+  if (isPhone(page)) {
+    await page.getByRole("button", { name: /^Voice/ }).click();
+    await page
+      .getByRole("dialog", { name: "Voice" })
+      .getByRole("button", { name: "Looks right" })
+      .click();
+    await expect.poll(() => saves.at(-1)?.p_part).toBe("voice");
+    await page
+      .getByRole("dialog", { name: "Voice" })
+      .getByRole("button", { name: "Brand" })
+      .click();
+  } else {
+    await page.getByRole("button", { name: "Looks right" }).nth(1).click(); // hero, then Pillars…
+    await expect.poll(() => saves.at(-1)?.p_part).toBe("pillars");
+  }
+  await page.getByRole("button", { name: "Confirm all" }).click();
+  await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeHidden();
+  expect(new Set(saves.map((x) => x.p_part))).toEqual(
+    new Set(["look", "voice", "pillars", "rules"]),
+  );
+  // Confirmed as found: the look goes back unchanged.
+  expect(saves.find((x) => x.p_part === "look")).toMatchObject({
+    p_value: { palette: SCANNED.palette, fonts: SCANNED.fonts },
+  });
+});
+
+test("18g scan with problems: a calm bar, each fix where it belongs", async ({ page }, info) => {
+  const brand = {
+    ...SCANNED,
+    fonts: {
+      heading: { family: "Inter", weight: 500, original: "Gilroy" },
+      body: { family: "Inter Tight", weight: 400 },
+    },
+    confirmed: { look: at, voice: at, pillars: at, rules: at },
+    status: "ready",
+    scan: {
+      ...SCANNED.scan,
+      steps: { site: "done", voice: "done", photos: "failed" },
+      problems: [
+        { part: "photos", reason: "blocked" },
+        { part: "font", role: "heading", original: "Gilroy" },
+      ],
+    },
+  };
+  const { setBrand } = await setup(page, { brand });
+  const scan = await stubScan(page, setBrand, {
+    replies: {
+      photos: [{ status: 409, body: { error: "low_credits", remaining: 2 } }],
+    },
+  });
+  await ready(page, "/brand");
+  await expect(
+    page.getByRole("heading", { name: "Blip found most of it. 2 things need you." }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Instagram blocked the visit, so there are no photos yet. Their font isn’t free, so pick one.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Their font (Gilroy) isn’t free. Pick the closest match" }),
+  ).toBeVisible();
+  if (!isPhone(page))
+    await expect(page.getByText("No photos yet. Instagram blocked the visit.")).toBeVisible();
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`brand-problems-${info.project.name}.png`, {
+    fullPage: true,
+  });
+
+  // Try Instagram again: not enough credits → said in plain words.
+  await page.getByRole("button", { name: "Try Instagram again" }).click();
+  await expect(
+    page.getByText("Only 2 Firecrawl credits left this month, so Blip can’t scan now.").first(),
+  ).toBeVisible();
+  expect(scan.calls).toEqual(["photos"]);
+
+  // The font fix opens Edit look.
+  await page.getByRole("button", { name: /Their font \(Gilroy\)/ }).click();
+  await expect(page.getByRole("dialog", { name: "Edit look" })).toBeVisible();
+});
+
+test("a failed step says why; Try again carries on from it", async ({ page }) => {
+  const { setBrand } = await setup(page);
+  const scan = await stubScan(page, setBrand, {
+    replies: { voice: [{ status: 429, body: { error: "rate_limited", retryAfter: 30 } }] },
+  });
+  await ready(page, "/brand");
+  await page.getByRole("button", { name: "Find the brand" }).click();
+  const dialog = page.getByRole("dialog", { name: "Finding OBU Health’s brand stopped" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveText("Firecrawl is busy. Try again in a minute.");
+  await expect(dialog.getByRole("listitem").nth(0)).toContainText("done");
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Blip found OBU Health’s brand 🎉")).toBeVisible();
+  expect(scan.calls).toEqual(["site", "voice", "voice", "photos", "finish"]);
+});
+
+test("a scan that stopped part way: Carry on skips what's done", async ({ page }) => {
+  const { setBrand } = await setup(page, {
+    brand: {
+      ...SCANNED,
+      status: "scanning",
+      scan: { ...SCANNED.scan, steps: { site: "done" }, finished_at: undefined },
+    },
+  });
+  const scan = await stubScan(page, setBrand);
+  await ready(page, "/brand");
+  await expect(
+    page.getByRole("heading", { name: "Finding the brand stopped part way" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Carry on" }).click();
+  await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeVisible();
+  expect(scan.calls).toEqual(["voice", "photos", "finish"]);
+});
+
+test("19e Studio before the brand is ready: a soft block", async ({ page }, info) => {
+  const { setBrand } = await setup(page);
+  await ready(page, "/studio");
+  await expect(page.getByRole("heading", { name: "Studio", level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Set up OBU Health’s brand first" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Studio makes posts in OBU Health’s colours, fonts and voice. It takes Blip about a minute to find them.",
+    ),
+  ).toBeVisible();
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`studio-not-ready-${info.project.name}.png`, {
+    fullPage: true,
+  });
+
+  // Scanned but not confirmed: "Check the brand".
+  setBrand(SCANNED);
+  await page.reload();
+  await page.getByRole("button", { name: "Check the brand" }).click();
+  await expect(page).toHaveURL(/\/c\/obu-health\/brand$/);
+  await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeVisible();
+});
+
+test("Studio is in the nav (Create) and under More on phones", async ({ page }) => {
+  await setup(page, { brand: FULL });
+  await ready(page, isPhone(page) ? "/more" : "/overview");
+  await page
+    .getByRole("link", { name: /^Studio/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/c\/obu-health\/studio$/);
+  // Look + Voice confirmed: Studio's own page comes with S2.
+  await expect(page.getByRole("heading", { name: "The brand is ready" })).toBeVisible();
 });
