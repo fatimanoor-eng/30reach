@@ -15,7 +15,14 @@ export function BrandScanDialog() {
   // Shown by BrandScanProvider inside <ModalPresence>; while it slides out the scan may be idle already.
   const run = state.kind === "idle" ? null : state;
   const hasInstagram = !!run?.owner.instagram;
-  const rows = scanChecklist(run?.found ?? {}, run?.steps, run?.current ?? null, hasInstagram);
+  const again = !!run?.owner.again;
+  const rows = scanChecklist(
+    run?.found ?? {},
+    run?.steps,
+    run?.current ?? null,
+    hasInstagram,
+    again,
+  );
   const total = hasInstagram ? 4 : 3; // site, voice, (photos,) finish
   const done = Object.values(run?.steps ?? {}).filter((s) => s !== "skipped").length;
   const fraction = Math.min(1, done / total);
@@ -30,7 +37,13 @@ export function BrandScanDialog() {
       align="center"
       size="lg"
       illustration={failed ? <BlipError /> : <BlipScanning />}
-      title={failed ? `Finding ${whose} brand stopped` : `Blip’s reading ${whose} brand…`}
+      title={
+        failed
+          ? again
+            ? "Scan again stopped"
+            : `Finding ${whose} brand stopped`
+          : `Blip’s reading ${whose} brand${again ? " again" : ""}…`
+      }
       description={run ? scanSourcesLine(run.owner.website, run.owner.instagram) : undefined}
       primary={
         failed

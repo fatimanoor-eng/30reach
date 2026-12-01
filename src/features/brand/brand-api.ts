@@ -8,6 +8,7 @@ import { uploadLogo } from "../clients/clients-api";
 import { compressImage, imageExtension } from "../ideas/compress-image";
 import type {
   Brand,
+  BrandEvent,
   BrandFonts,
   BrandPart,
   Pillar,
@@ -22,9 +23,10 @@ import type {
 
 export const brandKey = (clientId: string | undefined) => ["brand", clientId] as const;
 export const assetsKey = (clientId: string | undefined) => ["brand_assets", clientId] as const;
+export const historyKey = (clientId: string | undefined) => ["brand_events", clientId] as const;
 
 const BRAND_COLUMNS =
-  "client_id, status, source, starter_look, palette, fonts, voice, pillars, confirmed, scan, updated_at";
+  "client_id, status, source, starter_look, palette, fonts, voice, pillars, confirmed, scan, pending, updated_at";
 
 /** The client's brand, or null when it hasn't been started (18a). */
 export function useBrand(clientId: string | undefined) {
@@ -204,17 +206,25 @@ export type ScanStepResult =
       found: ScanFound;
       steps: ScanNotes["steps"];
       problems?: ScanProblem[];
+      /** Scan again: how many changes are waiting (finish), or found so far. */
+      changes?: number;
     }
   | { kind: "unreadable"; credits: number }
   | { kind: "busy" }
   | { kind: "no_website" }
   | { kind: "not_scanning" }
+  | { kind: "changes_waiting" }
+  | { kind: "not_set_up" }
   | { kind: "low_credits"; remaining: number }
   | { kind: "rate_limited"; retryAfter: number }
   | { kind: "failed" };
 
 /** One step of the scan (scan-site, mode brand). Never throws: every outcome is a result. */
-export async function runScanStep(clientId: string, step: ScanStep): Promise<ScanStepResult> {
+export async function runScanStep(
+  clientId: string,
+  step: ScanStep,
+  again = false,
+): Promise<ScanStepResult> {
   const res = await callFunction<{
     status: "ok" | "unreadable";
     step: ScanStep;
@@ -222,7 +232,8 @@ export async function runScanStep(clientId: string, step: ScanStep): Promise<Sca
     found?: ScanFound;
     steps?: ScanNotes["steps"];
     problems?: ScanProblem[];
-  }>("scan-site", { mode: "brand", clientId, step });
+    changes?: number;
+  }>("scan-site", { mode: "brand", clientId, step, ...(again ? { rescan: true } : {}) });
   if (res.ok)
     return res.data.status === "unreadable"
       ? { kind: "unreadable", credits: res.data.credits ?? 0 }
@@ -233,12 +244,15 @@ export async function runScanStep(clientId: string, step: ScanStep): Promise<Sca
           found: res.data.found ?? {},
           steps: res.data.steps ?? {},
           problems: res.data.problems,
+          changes: res.data.changes,
         };
   const error = res.data?.error;
   if (res.status === 409 && error === "low_credits")
     return { kind: "low_credits", remaining: Number(res.data?.remaining) || 0 };
   if (res.status === 409 && error === "busy") return { kind: "busy" };
   if (res.status === 409 && error === "not_scanning") return { kind: "not_scanning" };
+  if (res.status === 409 && error === "changes_waiting") return { kind: "changes_waiting" };
+  if (res.status === 409 && error === "not_set_up") return { kind: "not_set_up" };
   if (res.status === 400 && error === "no_website") return { kind: "no_website" };
   if (res.status === 429)
     return { kind: "rate_limited", retryAfter: Number(res.data?.retryAfter) || 30 };
@@ -256,6 +270,10 @@ export function scanErrorText(r: ScanStepResult, site: string): string {
       return "Add their website in Client settings first.";
     case "not_scanning":
       return "This scan already finished. Reload to see the brand.";
+    case "changes_waiting":
+      return "Changes from the last scan are waiting. Pick what to use first.";
+    case "not_set_up":
+      return "Set up the brand first.";
     case "low_credits":
       return `Only ${r.remaining} Firecrawl credits left this month, so Blip can’t scan now.`;
     case "rate_limited":
@@ -278,6 +296,65 @@ export function useRetryPhotos(clientId: string | undefined) {
       void queryClient.invalidateQueries({ queryKey: brandKey(clientId) });
       void queryClient.invalidateQueries({ queryKey: assetsKey(clientId) });
       void queryClient.invalidateQueries({ queryKey: CREDITS_QUERY_KEY });
+    },
+  });
+}
+
+// ───────────────────────────────────────────── Scan again (B3) and history
+
+/** 18h: use the chosen changes (ids), keep the rest. An empty list = Keep everything. */
+export function useApplyChanges(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (use: string[]) => {
+      const res = await callFunction<{ applied: string[]; kept: string[] }>("scan-site", {
+        mode: "brand",
+        rescan: true,
+        clientId,
+        step: "apply",
+        use,
+      });
+      if (!res.ok) throw new BrandError(String(res.data?.error ?? "apply_failed"));
+      return res.data;
+    },
+    onSettled: () => {
+      for (const key of [brandKey(clientId), assetsKey(clientId), historyKey(clientId)])
+        void queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+/** A re-scan that stopped part way: drop it (its files go too). */
+export function useDiscardRescan(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await callFunction("scan-site", {
+        mode: "brand",
+        rescan: true,
+        clientId,
+        step: "discard",
+      });
+      if (!res.ok) throw new BrandError(String(res.data?.error ?? "discard_failed"));
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: brandKey(clientId) }),
+  });
+}
+
+/** The brand history, newest first (the last 200 are kept). */
+export function useBrandHistory(clientId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: historyKey(clientId),
+    enabled: !!clientId && enabled,
+    queryFn: async (): Promise<BrandEvent[]> => {
+      const { data, error } = await supabase
+        .from("brand_events")
+        .select("id, kind, parts, detail, created_at, actor:profiles(full_name)")
+        .eq("client_id", clientId!)
+        .order("id", { ascending: false })
+        .limit(200);
+      if (error) throw error;
+      return (data ?? []) as unknown as BrandEvent[];
     },
   });
 }

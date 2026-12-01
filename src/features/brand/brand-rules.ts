@@ -34,6 +34,8 @@ export type Brand = {
   confirmed: Partial<Record<BrandPart, Confirmation>>;
   /** The last scan (B2); null for a brand made by hand or from a starter look. */
   scan?: ScanNotes | null;
+  /** Scan again (B3): changes waiting for Keep / Use new (18h), or a re-scan still running. */
+  pending?: Pending | null;
   updated_at: string;
 };
 
@@ -357,6 +359,8 @@ export function scanChecklist(
   steps: ScanNotes["steps"],
   current: ScanStep | null,
   hasInstagram: boolean,
+  /** Scan again (B3): done rows say "Checked"; what changed is shown after (18h). */
+  again = false,
 ): ChecklistRow[] {
   const s = steps ?? {};
   const siteDone = s.site === "done";
@@ -374,7 +378,7 @@ export function scanChecklist(
     problem
       ? { id, label, state: "problem", note: problem }
       : done
-        ? { id, label, state: "done", note: doneNote }
+        ? { id, label, state: "done", note: again ? "Checked" : doneNote }
         : running
           ? { id, label, state: "current", note: runningNote }
           : { id, label, state: "next", note: "Next" };
@@ -386,7 +390,7 @@ export function scanChecklist(
       current === "site",
       n(found.logos, "version", "versions"),
       "Reading…",
-      siteDone && !found.logos ? "None found" : null,
+      siteDone && !found.logos && !again ? "None found" : null,
     ),
     row("colours", "Colours", siteDone, false, n(found.colours, "colour", "colours"), ""),
     row(
@@ -404,7 +408,7 @@ export function scanChecklist(
       current === "voice",
       found.pillars ? n(found.pillars, "pillar", "pillars") : "Written",
       "Writing…",
-      s.voice === "failed" ? "Write it after" : null,
+      s.voice === "failed" ? (again ? "Couldn’t check" : "Write it after") : null,
     ),
     row(
       "photos",
@@ -507,3 +511,167 @@ export function problemsHeadline(n: number): string {
 /** The site's font that isn't free, for "Their font (Gilroy) isn’t free. Pick the closest match". */
 export const notFreeFont = (fonts: Partial<BrandFonts>) =>
   fonts.heading?.original ?? fonts.body?.original ?? null;
+
+// ───────────────────────────────────────────── Scan again (B3: 18h) and history
+
+export type PendingPhoto = { path: string; hash: string; bytes: number; type: string };
+export type PendingChange =
+  | {
+      id: "logo";
+      old: { bucket: string; path: string } | null;
+      path: string;
+      hash: string;
+      bytes: number;
+    }
+  | { id: `colour:${PaletteRole}`; role: PaletteRole; old: string | null; new: string }
+  | { id: "fonts"; old: Partial<BrandFonts>; new: BrandFonts }
+  | { id: "voice"; old: string; new: Voice }
+  | { id: "pillars"; old: string[]; new: Pillar[] }
+  | { id: "photos"; items: PendingPhoto[] };
+export type Pending = {
+  by?: string;
+  started_at?: string;
+  finished_at?: string;
+  sources?: { website?: string | null; instagram?: string | null };
+  steps?: Partial<Record<"site" | "voice" | "photos", "done" | "same" | "failed" | "skipped">>;
+  credits?: number;
+  changes?: PendingChange[];
+  problems?: ScanProblem[];
+};
+
+/** Scan again's steps still to run (a re-scan that stopped part way carries on). */
+export function rescanStepsLeft(p: Pending | null | undefined, hasInstagram: boolean): ScanStep[] {
+  const steps = p?.steps ?? {};
+  const out: ScanStep[] = [];
+  if (steps.site !== "done") out.push("site");
+  if (!steps.voice) out.push("voice");
+  if (!steps.photos && hasInstagram) out.push("photos");
+  out.push("finish");
+  return out;
+}
+
+/** Changes waiting for Keep / Use new. */
+export const changesWaiting = (b: Brand | null | undefined) =>
+  b?.pending?.finished_at ? (b.pending.changes ?? []) : [];
+
+/** A re-scan that started but didn't finish (a reload, a failed step). */
+export const rescanStopped = (b: Brand | null | undefined) =>
+  !!b?.pending && !b.pending.finished_at;
+
+const ROLE_TITLE: Record<PaletteRole, string> = {
+  text: "Text colour",
+  bg: "Background colour",
+  primary: "Primary colour",
+  accent: "Accent colour",
+  extra: "Extra colour",
+};
+
+/** 18h row title: "Logo", "Accent colour", "Fonts", "Voice", "Pillars", "Photos". */
+export function changeTitle(c: PendingChange): string {
+  if ("role" in c) return ROLE_TITLE[c.role];
+  return { logo: "Logo", fonts: "Fonts", voice: "Voice", pillars: "Pillars", photos: "Photos" }[
+    c.id
+  ];
+}
+
+export type QuietRow = { id: string; title: string; note: string };
+
+/**
+ * 18h's rows below the changes: the parts that didn't change ("No change"), or that couldn't be
+ * checked this time, so the list always says what was looked at.
+ */
+export function unchangedRows(p: Pending): QuietRow[] {
+  const ids = new Set<string>(
+    (p.changes ?? []).map((c) => (c.id.startsWith("colour:") ? "colours" : c.id)),
+  );
+  const steps = p.steps ?? {};
+  const rows: QuietRow[] = [];
+  const add = (id: string, title: string, checked: boolean, why: string) => {
+    if (!ids.has(id)) rows.push({ id, title, note: checked ? "No change" : why });
+  };
+  add("logo", "Logo", steps.site === "done", "Not checked");
+  add("colours", "Colours", steps.site === "done", "Not checked");
+  add("fonts", "Fonts", steps.site === "done", "Not checked");
+  add(
+    "voice",
+    "Voice",
+    steps.voice === "done" || steps.voice === "same",
+    "Couldn’t check this time",
+  );
+  add(
+    "photos",
+    "Photos",
+    steps.photos === "done",
+    steps.photos === "skipped" ? "No Instagram account" : "Instagram blocked the visit",
+  );
+  return rows;
+}
+
+/** "Apply 3 changes" / "Apply 1 change". */
+export const applyLabel = (n: number) => `Apply ${n} ${n === 1 ? "change" : "changes"}`;
+
+/** "logo, accent colour and voice". */
+export function listWords(words: readonly string[]): string {
+  if (words.length <= 1) return words[0] ?? "";
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+export type BrandEvent = {
+  id: number;
+  kind: "starter" | "edit" | "confirm" | "scan" | "apply_changes";
+  parts: string[];
+  detail: {
+    again?: boolean;
+    changes?: number;
+    credits?: number;
+    applied?: string[];
+    kept?: string[];
+  } | null;
+  created_at: string;
+  actor: { full_name: string | null } | null;
+};
+
+const PART_WORD: Record<string, string> = {
+  look: "look",
+  voice: "voice",
+  pillars: "pillars",
+  rules: "rules",
+};
+
+/**
+ * One line of the brand history (18h annotation: "who applied what"), plus an optional second line.
+ * "Fatima used the new logo and accent colour" / "Kept: 4 photos".
+ */
+export function historyLine(e: BrandEvent): { text: string; more: string | null } {
+  const who = e.actor?.full_name?.trim().split(/\s+/)[0] || "Someone";
+  const parts = listWords(e.parts.map((x) => PART_WORD[x] ?? x));
+  const credits = e.detail?.credits
+    ? `${e.detail.credits} ${e.detail.credits === 1 ? "credit" : "credits"}`
+    : null;
+  switch (e.kind) {
+    case "starter":
+      return { text: `${who} started from a starter look`, more: null };
+    case "edit":
+      return { text: `${who} edited the ${parts || "brand"}`, more: null };
+    case "confirm":
+      return { text: `${who} confirmed the ${parts || "brand"}`, more: null };
+    case "scan":
+      if (!e.detail?.again) return { text: `${who} found the brand with a scan`, more: credits };
+      return {
+        text:
+          e.detail.changes === 0
+            ? `${who} scanned again: nothing had changed`
+            : `${who} scanned again`,
+        more: credits,
+      };
+    case "apply_changes": {
+      const applied = e.detail?.applied ?? [];
+      const kept = e.detail?.kept ?? [];
+      if (!applied.length) return { text: `${who} kept everything from the new scan`, more: null };
+      return {
+        text: `${who} used the new ${listWords(applied)}`,
+        more: kept.length ? `Kept: ${kept.join(", ")}` : null,
+      };
+    }
+  }
+}

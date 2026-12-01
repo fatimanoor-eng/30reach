@@ -202,3 +202,57 @@ export function CheckActions({
     </div>
   );
 }
+
+/**
+ * Scan again (B3): changes waiting after 18h was closed, or a re-scan that stopped part way. Calm, like
+ * 18g: nothing is blocked, the brand stays as it was until someone picks.
+ */
+export function RescanBar({
+  waiting,
+  onReview,
+  onCarryOn,
+  onDiscard,
+  busy,
+}: {
+  /** Changes waiting; null = a re-scan that stopped part way. */
+  waiting: number | null;
+  onReview: () => void;
+  onCarryOn: () => void;
+  onDiscard: () => void;
+  busy: boolean;
+}) {
+  return (
+    <section
+      aria-labelledby="brand-rescan-title"
+      className="flex flex-col gap-3 rounded-card border border-ink bg-surface px-5 py-4 md:flex-row md:items-center md:gap-6 md:px-6"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <BlipIdle still className="mt-0.5 h-auto w-7 shrink-0" />
+        <div className="min-w-0">
+          <h2 id="brand-rescan-title" className="text-body font-medium">
+            {waiting === null
+              ? "Scan again stopped part way"
+              : `${waiting} ${waiting === 1 ? "change" : "changes"} from the new scan ${waiting === 1 ? "is" : "are"} waiting`}
+          </h2>
+          <p className="text-small text-muted">
+            {waiting === null
+              ? "Carry on from where it stopped, or drop it. The brand stays as it is."
+              : "Nothing changes until you pick what to use."}
+          </p>
+        </div>
+      </div>
+      {waiting === null ? (
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={onDiscard} disabled={busy}>
+            Drop it
+          </Button>
+          <Button onClick={onCarryOn} disabled={busy}>
+            Carry on
+          </Button>
+        </div>
+      ) : (
+        <Button onClick={onReview}>See what changed</Button>
+      )}
+    </section>
+  );
+}

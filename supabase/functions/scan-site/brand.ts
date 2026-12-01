@@ -14,11 +14,11 @@
 //   400 { error: "bad_request" | "no_website" } · 409 { error: "low_credits", remaining } (start < 4, photos < 3)
 //   409 { error: "not_scanning" } · 429 { error: "rate_limited", retryAfter } · 502 { error: "credits_unavailable" }
 //
+// POST { …, rescan: true, step }   Scan again (B3, 18h): see rescan.ts.
+//
 // Every credit is logged to usage_events (kind scan, this client). Nothing here posts anywhere (rule 4).
 
 import {
-  cleanFamily,
-  googleCssUrl,
   mergeNotes,
   MAX_SCAN_PHOTOS,
   paletteFromBranding,
@@ -27,47 +27,43 @@ import {
   photoSources,
   photosProblem,
   PHOTOS_FLOOR,
-  safeFamily,
   SCAN_FLOOR,
   SCAN_TEXT_MAX,
-  type ScanFont,
   type ScanNotes,
   type ScanProblem,
+  sha256Hex,
   siteFonts,
-  standInFor,
-  systemStandIn,
+  textFingerprint,
   validateVoice,
   voiceSystem,
   voiceUser,
   VOICE_SCHEMA,
-  weightsToTry,
   withProblems,
 } from "../_shared/brand-scan-logic.ts";
 import { groqJson } from "../_shared/ai-server.ts";
+import { rescan } from "./rescan.ts";
+import {
+  creditsGate,
+  instagramHandle,
+  LOGO_MAX,
+  LOGO_TYPES,
+  MAX_LOGOS,
+  MAX_PHOTOS,
+  resolveFont,
+  saveNotes,
+} from "./scan-io.ts";
 import { isUuid } from "../_shared/ai-logic.ts";
 import { parsePage } from "../_shared/pull-logic.ts";
 import { domainOf, sitePage } from "../_shared/site-logic.ts";
 import {
-  fetchCreditUsage,
   FirecrawlHttpError,
   FirecrawlRateLimited,
   json,
   recordUsage,
-  saveCreditsCache,
   scrapePage,
   scrapeSite,
   type SupabaseClient,
 } from "../_shared/server.ts";
-
-const LOGO_MAX = 200 * 1024; // = client-logos bucket limit
-const LOGO_TYPES: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-};
-const MAX_LOGOS = 3;
-const MAX_PHOTOS = 24; // = brand_assets_limit
 
 type BrandRow = { status: string; source: string | null; scan: ScanNotes | null };
 
@@ -78,8 +74,8 @@ export async function brandScan(
 ): Promise<Response> {
   const clientId = isUuid(body.clientId) ? (body.clientId as string) : null;
   const step = body.step;
-  if (!clientId || !["site", "voice", "photos", "finish"].includes(step as string))
-    return json({ error: "bad_request" }, 400);
+  const steps = body.rescan === true ? RESCAN_STEPS : ["site", "voice", "photos", "finish"];
+  if (!clientId || !steps.includes(step as string)) return json({ error: "bad_request" }, 400);
 
   const { data: client } = await admin
     .from("clients")
@@ -87,6 +83,10 @@ export async function brandScan(
     .eq("id", clientId)
     .maybeSingle();
   if (!client) return json({ error: "bad_request" }, 400);
+
+  // Scan again (B3, 18h): same reads, but the results wait in `pending` for Keep / Use new.
+  if (body.rescan === true)
+    return rescan(admin, clientId, client.website, step as string, body, actor);
 
   if (step === "site") return siteStep(admin, clientId, client.website, actor);
 
@@ -106,33 +106,7 @@ export async function brandScan(
   return finishStep(admin, clientId, notes, actor);
 }
 
-async function instagramHandle(admin: SupabaseClient, clientId: string): Promise<string | null> {
-  const { data } = await admin
-    .from("client_platforms")
-    .select("account_handle, state")
-    .eq("client_id", clientId)
-    .eq("platform", "instagram")
-    .maybeSingle();
-  return data?.state === "on" && data.account_handle ? String(data.account_handle) : null;
-}
-
-/** Credits check before spending; a Response when we can't go on. */
-async function creditsGate(admin: SupabaseClient, floor: number): Promise<Response | null> {
-  const credits = await fetchCreditUsage();
-  if (!credits) return json({ error: "credits_unavailable" }, 502);
-  await saveCreditsCache(admin, credits);
-  if (credits.remaining < floor)
-    return json({ error: "low_credits", remaining: credits.remaining }, 409);
-  return null;
-}
-
-async function saveNotes(admin: SupabaseClient, clientId: string, patch: Record<string, unknown>) {
-  const { error } = await admin
-    .from("brands")
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq("client_id", clientId);
-  if (error) throw new Error(`brands update failed (${error.code})`);
-}
+const RESCAN_STEPS = ["site", "voice", "photos", "finish", "apply", "discard"];
 
 // ───────────────────────────────────────────── site: logo, colours, fonts
 
@@ -201,16 +175,20 @@ async function siteStep(
   }
   const meta = page.metadata;
   const s = (v: unknown) => (typeof v === "string" ? v : null);
+  const text = sitePage({
+    title: s(meta.title),
+    description: s(meta.description),
+    markdown: page.markdown,
+  }).slice(0, SCAN_TEXT_MAX);
   notes = mergeNotes(notes, {
     steps: { site: "done" },
     found: { logos, colours: palette.length, fonts: [heading.family, body.family] },
     credits: page.credits,
     problems: withProblems(notes, ["logo", "colours", "font"], problems),
-    text: sitePage({
-      title: s(meta.title),
-      description: s(meta.description),
-      markdown: page.markdown,
-    }).slice(0, SCAN_TEXT_MAX),
+    text,
+    // B3: what Scan again compares with.
+    text_hash: await textFingerprint(text),
+    site_fonts: raw,
   });
   await saveNotes(admin, clientId, { palette, fonts: { heading, body }, scan: notes });
   return json({
@@ -220,35 +198,6 @@ async function siteStep(
     found: notes.found,
     steps: notes.steps,
   });
-}
-
-/** Is this family on Google Fonts at this weight? (The CSS API answers 400 for an unknown family.) */
-async function onGoogleFonts(family: string, weight: number): Promise<boolean> {
-  try {
-    const res = await fetch(googleCssUrl(family, weight), { signal: AbortSignal.timeout(5_000) });
-    await res.body?.cancel();
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The site's font → what Studio uses. A Google font is used as is; a system font (Arial, Georgia) gets a
- * near-identical free stand-in; anything else (a paid font like Gilroy) gets a stand-in and keeps its
- * name in `original`, so 18g asks the team to pick the closest match. Nothing found → Inter.
- */
-async function resolveFont(raw: string | null, role: "heading" | "body"): Promise<ScanFont> {
-  const fallbackWeight = role === "heading" ? 500 : 400;
-  const family = cleanFamily(raw);
-  if (!family) return { family: "Inter", weight: fallbackWeight };
-  const standIn = systemStandIn(family);
-  if (standIn) return { family: standIn, weight: fallbackWeight };
-  if (safeFamily(family)) {
-    for (const weight of weightsToTry(role))
-      if (await onGoogleFonts(family, weight)) return { family, weight };
-  }
-  return standInFor(family, role);
 }
 
 /** The site's logo(s) as delivered (≤ 200 KB, PNG / JPEG / WebP / SVG) into client-logos/{client}/. */
@@ -291,6 +240,7 @@ async function saveLogos(
         bucket: "client-logos",
         path,
         bytes: bytes.byteLength,
+        hash: await sha256Hex(bytes),
         position: saved,
       });
       if (rowError) {
@@ -463,6 +413,7 @@ async function copyPhoto(
       bucket: "brand-assets",
       path,
       bytes: bytes.byteLength,
+      hash: await sha256Hex(bytes),
       position,
     });
     if (rowError) {

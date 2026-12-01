@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyColours,
+  changeLabel,
   cleanFamily,
+  colourChanges,
+  fontsChange,
+  newPhotos,
+  partsOf,
+  type PendingChange,
+  pendingFiles,
+  pillarsChange,
+  sha256Hex,
+  type Swatch,
+  textFingerprint,
+  voiceChange,
   googleCssUrl,
   mergeNotes,
   normalizeHex,
@@ -251,6 +264,116 @@ describe("scan notes", () => {
     };
     expect(withProblems(notes, "photos", [])).toEqual([
       { part: "font", role: "heading", original: "Gilroy" },
+    ]);
+  });
+});
+
+// ───────────────────────────────────────────── B3: Scan again
+
+describe("scan again: what changed", () => {
+  const sw = (role: string, hex: string) => ({ role, hex }) as Swatch;
+
+  it("hashes files and fingerprints page text (numbers and case don't count)", async () => {
+    expect(await sha256Hex("abc")).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    expect(await textFingerprint("Plans from $99. Book   now!")).toBe(
+      await textFingerprint("plans from $129 — book now"),
+    );
+    expect(await textFingerprint("Plans from $99")).not.toBe(
+      await textFingerprint("Pricing from $99"),
+    );
+  });
+
+  it("colours: only roles that are new or clearly different", () => {
+    const now = [sw("text", "#0B0B0C"), sw("bg", "#F4F1EA"), sw("accent", "#F2684F")];
+    const next = [
+      sw("text", "#0A0A0A"),
+      sw("bg", "#F4F1EA"),
+      sw("accent", "#E5501E"),
+      sw("primary", "#9DB0A0"),
+    ];
+    expect(colourChanges(now, next)).toEqual([
+      { id: "colour:primary", role: "primary", old: null, new: "#9DB0A0" },
+      { id: "colour:accent", role: "accent", old: "#F2684F", new: "#E5501E" },
+    ]);
+    // A colour the new scan doesn't have isn't taken away.
+    expect(colourChanges(now, [sw("text", "#0B0B0C"), sw("bg", "#F4F1EA")])).toEqual([]);
+  });
+
+  it("applies chosen colours in role order", () => {
+    const now = [sw("text", "#0B0B0C"), sw("bg", "#F4F1EA"), sw("accent", "#F2684F")];
+    const chosen = colourChanges(now, [sw("primary", "#9DB0A0"), sw("accent", "#E5501E")]);
+    expect(applyColours(now, chosen)).toEqual([
+      sw("text", "#0B0B0C"),
+      sw("bg", "#F4F1EA"),
+      sw("primary", "#9DB0A0"),
+      sw("accent", "#E5501E"),
+    ]);
+  });
+
+  it("fonts: a font the team picked isn't 'changed' while the site still uses its own", () => {
+    const picked = {
+      heading: { family: "Lora", weight: 500 },
+      body: { family: "Inter", weight: 400 },
+    };
+    const scanned = {
+      heading: { family: "Inter", weight: 500, original: "Gilroy" },
+      body: { family: "Inter", weight: 400 },
+    };
+    const site = { heading: "Gilroy", body: "Inter" };
+    expect(fontsChange(picked, scanned, site, site)).toBeNull();
+    expect(fontsChange(picked, scanned, site, { heading: "Gilroy", body: "Lora" })).toMatchObject({
+      id: "fonts",
+    });
+    // No site names from the last scan (B2): compared with the brand's fonts.
+    expect(fontsChange(scanned, scanned, undefined, site)).toBeNull();
+    expect(fontsChange(picked, scanned, undefined, site)).not.toBeNull();
+  });
+
+  it("voice and pillars: only when the words really differ", () => {
+    const v = {
+      description: "Warm and straight-talking.",
+      traits: [],
+      use: [],
+      avoid: [],
+      sample: "",
+    };
+    expect(voiceChange({ description: "warm and straight talking" }, v)).toBeNull();
+    expect(voiceChange({ description: "Calm." }, v)).toMatchObject({ id: "voice", old: "Calm." });
+    const p = [
+      { id: "a", name: "Real stories", description: "" },
+      { id: "b", name: "Myth-busting", description: "" },
+    ];
+    expect(pillarsChange([{ name: "myth busting" }, { name: "Real stories" }], p)).toBeNull();
+    expect(pillarsChange([{ name: "Tips" }], p)).toMatchObject({ id: "pillars", old: ["Tips"] });
+    expect(pillarsChange([{ name: "Tips" }], [])).toBeNull();
+  });
+
+  it("photos: only files we don't have, no repeats", () => {
+    const found = [{ hash: "a" }, { hash: "b" }, { hash: "b" }, { hash: "c" }];
+    expect(newPhotos(found, new Set(["a"]))).toEqual([{ hash: "b" }, { hash: "c" }]);
+  });
+
+  it("labels, parts and files for history and clean-up", () => {
+    const changes = [
+      { id: "logo", old: null, path: "c/pending-logo-1.png", hash: "h", bytes: 10 },
+      { id: "colour:accent", role: "accent", old: "#F2684F", new: "#E5501E" },
+      {
+        id: "voice",
+        old: "",
+        new: { description: "x", traits: [], use: [], avoid: [], sample: "" },
+      },
+      {
+        id: "photos",
+        items: [{ path: "c/pending-ig-1.jpg", hash: "p", bytes: 1, type: "image/jpeg" }],
+      },
+    ] as PendingChange[];
+    expect(changes.map(changeLabel)).toEqual(["logo", "accent colour", "voice", "1 photo"]);
+    expect(partsOf(changes)).toEqual(["look", "voice"]);
+    expect(pendingFiles(changes)).toEqual([
+      { bucket: "client-logos", path: "c/pending-logo-1.png" },
+      { bucket: "brand-assets", path: "c/pending-ig-1.jpg" },
     ]);
   });
 });

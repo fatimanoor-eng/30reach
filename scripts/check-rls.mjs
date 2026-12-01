@@ -137,6 +137,8 @@ const RPCS = {
   send_card: { p_card: NO_SUCH_ID, p_people: [NO_SUCH_ID], p_kind: "look" }, // Notifications N3
   claim_scan_usage: { p_scan: NO_SUCH_ID, p_client: NO_SUCH_ID }, // 17f
   save_brand: { p_client: NO_SUCH_ID, p_part: "rules" }, // Brand B1
+  claim_brand_scan: { p_client: NO_SUCH_ID, p_actor: NO_SUCH_ID, p_sources: {} }, // Brand B2
+  claim_brand_rescan: { p_client: NO_SUCH_ID, p_actor: NO_SUCH_ID, p_sources: {} }, // Brand B3
 };
 for (const [fn, args] of Object.entries(RPCS)) {
   const { status, body } = await call("POST", `/rest/v1/rpc/${fn}`, {

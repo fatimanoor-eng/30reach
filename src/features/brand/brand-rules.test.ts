@@ -15,7 +15,17 @@ import {
   pillarId,
   pillarsSummary,
   readableOn,
+  applyLabel,
   askToConfirm,
+  type BrandEvent,
+  changeTitle,
+  changesWaiting,
+  historyLine,
+  listWords,
+  type PendingChange,
+  rescanStepsLeft,
+  rescanStopped,
+  unchangedRows,
   notFreeFont,
   openProblems,
   partsToConfirm,
@@ -414,5 +424,97 @@ describe("find the brand (B2)", () => {
 
   it("18g: no voice is a problem until it's written", () => {
     expect(openProblems(scanned(), { photos: 0, logos: 0 }).map((p) => p.part)).toEqual(["voice"]);
+  });
+});
+
+describe("scan again and history (B3)", () => {
+  it("carries on a stopped re-scan; 'same' voice counts as done", () => {
+    expect(rescanStepsLeft(null, true)).toEqual(["site", "voice", "photos", "finish"]);
+    expect(rescanStepsLeft({ steps: { site: "done", voice: "same" } }, true)).toEqual([
+      "photos",
+      "finish",
+    ]);
+    expect(rescanStepsLeft({ steps: { site: "done" } }, false)).toEqual(["voice", "finish"]);
+  });
+
+  it("waiting vs stopped", () => {
+    const changes = [
+      { id: "colour:accent", role: "accent", old: "#F2684F", new: "#E5501E" },
+    ] as PendingChange[];
+    expect(changesWaiting(brand({ pending: { changes, finished_at: "2026-12-01" } }))).toHaveLength(
+      1,
+    );
+    expect(changesWaiting(brand({ pending: { changes } }))).toEqual([]);
+    expect(rescanStopped(brand({ pending: { changes } }))).toBe(true);
+    expect(rescanStopped(brand({ pending: null }))).toBe(false);
+  });
+
+  it("18h titles and the quiet rows below the changes", () => {
+    const changes = [
+      { id: "logo", old: null, path: "c/x.png", hash: "h", bytes: 1 },
+      { id: "colour:accent", role: "accent", old: "#F2684F", new: "#E5501E" },
+      { id: "photos", items: [] },
+    ] as PendingChange[];
+    expect(changes.map(changeTitle)).toEqual(["Logo", "Accent colour", "Photos"]);
+    expect(
+      unchangedRows({ changes, steps: { site: "done", voice: "same", photos: "done" } }),
+    ).toEqual([
+      { id: "fonts", title: "Fonts", note: "No change" },
+      { id: "voice", title: "Voice", note: "No change" },
+    ]);
+    expect(
+      unchangedRows({
+        changes: [],
+        steps: { site: "done", voice: "failed", photos: "skipped" },
+      }).map((r) => r.note),
+    ).toEqual([
+      "No change",
+      "No change",
+      "No change",
+      "Couldn’t check this time",
+      "No Instagram account",
+    ]);
+    expect(applyLabel(3)).toBe("Apply 3 changes");
+    expect(applyLabel(1)).toBe("Apply 1 change");
+    expect(listWords(["logo", "accent colour", "voice"])).toBe("logo, accent colour and voice");
+  });
+
+  it("history lines say who did what", () => {
+    const e = (o: Partial<BrandEvent>): BrandEvent => ({
+      id: 1,
+      kind: "edit",
+      parts: [],
+      detail: null,
+      created_at: "2026-12-01T10:00:00Z",
+      actor: { full_name: "Fatima Noor" },
+      ...o,
+    });
+    expect(historyLine(e({ kind: "edit", parts: ["look", "voice"] })).text).toBe(
+      "Fatima edited the look and voice",
+    );
+    expect(historyLine(e({ kind: "confirm", parts: ["rules"] })).text).toBe(
+      "Fatima confirmed the rules",
+    );
+    expect(historyLine(e({ kind: "scan", detail: { credits: 3 } }))).toEqual({
+      text: "Fatima found the brand with a scan",
+      more: "3 credits",
+    });
+    expect(
+      historyLine(e({ kind: "scan", detail: { again: true, changes: 0, credits: 1 } })).text,
+    ).toBe("Fatima scanned again: nothing had changed");
+    expect(
+      historyLine(
+        e({
+          kind: "apply_changes",
+          detail: { applied: ["logo", "accent colour"], kept: ["4 photos"] },
+        }),
+      ),
+    ).toEqual({ text: "Fatima used the new logo and accent colour", more: "Kept: 4 photos" });
+    expect(
+      historyLine(e({ kind: "apply_changes", detail: { applied: [], kept: ["logo"] } })).text,
+    ).toBe("Fatima kept everything from the new scan");
+    expect(historyLine(e({ kind: "starter", actor: null })).text).toBe(
+      "Someone started from a starter look",
+    );
   });
 });

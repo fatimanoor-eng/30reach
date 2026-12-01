@@ -327,6 +327,10 @@ export type ScanNotes = {
   credits?: number;
   problems?: ScanProblem[];
   text?: string;
+  /** B3: fingerprint of the page text (voice is only rewritten when the site's words changed). */
+  text_hash?: string;
+  /** B3: the site's own font names, to tell a changed site from a font the team picked. */
+  site_fonts?: { heading: string | null; body: string | null };
 };
 
 /** Replace this part's problems (a retry clears the old ones). */
@@ -348,4 +352,194 @@ export function mergeNotes(notes: ScanNotes, patch: Partial<ScanNotes>): ScanNot
     found: { ...notes.found, ...patch.found },
     credits: (notes.credits ?? 0) + (patch.credits ?? 0),
   };
+}
+
+// ───────────────────────────────────────────── Scan again (B3, 18h)
+
+/** sha-256 of a file, lower-case hex (brand_assets.hash). */
+export async function sha256Hex(bytes: Uint8Array | string): Promise<string> {
+  // a copy backed by a plain ArrayBuffer (what crypto.subtle accepts)
+  const data = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes.slice();
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The page's words, minus what changes every day (numbers: prices, dates, counts; case; spacing). Same
+ * fingerprint → the voice isn't rewritten on Scan again (no Groq call, no noise in 18h).
+ */
+export function textFingerprint(text: string): Promise<string> {
+  return sha256Hex(
+    text
+      .toLowerCase()
+      .replace(/[0-9]+/g, "")
+      .replace(/[^\p{L}\s]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+}
+
+export type ScanVoiceValue = ScanVoice["voice"];
+export type PendingPhoto = { path: string; hash: string; bytes: number; type: string };
+
+/** One row of 18h. Ids are stable so the browser can say which ones to use. */
+export type PendingChange =
+  | {
+      id: "logo";
+      old: { bucket: string; path: string } | null;
+      path: string;
+      hash: string;
+      bytes: number;
+    }
+  | { id: `colour:${Role}`; role: Role; old: string | null; new: string }
+  | {
+      id: "fonts";
+      old: { heading?: ScanFont; body?: ScanFont };
+      new: { heading: ScanFont; body: ScanFont };
+    }
+  | { id: "voice"; old: string; new: ScanVoiceValue }
+  | { id: "pillars"; old: string[]; new: ScanVoice["pillars"] }
+  | { id: "photos"; items: PendingPhoto[] };
+
+export type Pending = {
+  by?: string;
+  started_at?: string;
+  finished_at?: string;
+  sources?: { website?: string | null; instagram?: string | null };
+  steps?: Partial<Record<"site" | "voice" | "photos", "done" | "same" | "failed" | "skipped">>;
+  credits?: number;
+  changes?: PendingChange[];
+  problems?: ScanProblem[];
+  text?: string;
+  text_hash?: string;
+  site_fonts?: { heading: string | null; body: string | null };
+};
+
+const ROLE_ORDER: Role[] = ["text", "bg", "primary", "accent", "extra"];
+
+/** A colour per role that's new or clearly different. A role the new scan doesn't have is left alone. */
+export function colourChanges(
+  current: readonly Swatch[],
+  next: readonly Swatch[],
+): PendingChange[] {
+  const out: PendingChange[] = [];
+  for (const role of ROLE_ORDER) {
+    const now = next.find((s) => s.role === role);
+    if (!now) continue;
+    const before = current.find((s) => s.role === role)?.hex ?? null;
+    if (before && sameColour(before, now.hex)) continue;
+    out.push({ id: `colour:${role}`, role, old: before, new: now.hex });
+  }
+  return out;
+}
+
+const fontName = (f: ScanFont | undefined) => (f ? (f.original ?? f.family).toLowerCase() : "");
+
+/**
+ * Did the site's fonts change? Compared with the site's own names from the last scan when we have them
+ * (so a font the team picked instead of Gilroy isn't "changed" while the site still uses Gilroy);
+ * otherwise with the brand's fonts.
+ */
+export function fontsChange(
+  current: { heading?: ScanFont; body?: ScanFont },
+  next: { heading: ScanFont; body: ScanFont },
+  before: { heading: string | null; body: string | null } | null | undefined,
+  now: { heading: string | null; body: string | null },
+): PendingChange | null {
+  const changed = before
+    ? (before.heading ?? "").toLowerCase() !== (now.heading ?? "").toLowerCase() ||
+      (before.body ?? "").toLowerCase() !== (now.body ?? "").toLowerCase()
+    : fontName(current.heading) !== fontName(next.heading) ||
+      fontName(current.body) !== fontName(next.body);
+  return changed ? { id: "fonts", old: current, new: next } : null;
+}
+
+const plain = (s: string | undefined) =>
+  (s ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/** The new voice, if it reads differently from the saved one. */
+export function voiceChange(
+  current: { description?: string },
+  next: ScanVoiceValue,
+): PendingChange | null {
+  return plain(current.description) === plain(next.description)
+    ? null
+    : { id: "voice", old: current.description ?? "", new: next };
+}
+
+/** New pillars, if their names differ (order doesn't matter). */
+export function pillarsChange(
+  current: readonly { name: string }[],
+  next: ScanVoice["pillars"],
+): PendingChange | null {
+  if (!next.length) return null;
+  const key = (list: readonly { name: string }[]) =>
+    list
+      .map((p) => plain(p.name))
+      .sort()
+      .join("|");
+  return key(current) === key(next)
+    ? null
+    : { id: "pillars", old: current.map((p) => p.name), new: next };
+}
+
+/** Photos whose files we don't have yet. */
+export function newPhotos<T extends { hash: string }>(
+  found: readonly T[],
+  known: ReadonlySet<string>,
+): T[] {
+  const seen = new Set(known);
+  return found.filter((p) => (seen.has(p.hash) ? false : (seen.add(p.hash), true)));
+}
+
+/** The palette with the chosen colours put in (role order kept). */
+export function applyColours(
+  current: readonly Swatch[],
+  chosen: readonly PendingChange[],
+): Swatch[] {
+  const byRole = new Map(current.map((s) => [s.role, s.hex]));
+  for (const c of chosen) if ("role" in c) byRole.set(c.role, c.new);
+  return ROLE_ORDER.filter((r) => byRole.has(r)).map((role) => ({ role, hex: byRole.get(role)! }));
+}
+
+const ROLE_WORD: Record<Role, string> = {
+  text: "text colour",
+  bg: "background colour",
+  primary: "primary colour",
+  accent: "accent colour",
+  extra: "extra colour",
+};
+
+/** "logo", "accent colour", "fonts", "voice", "pillars", "4 photos" (history and toasts). */
+export function changeLabel(c: PendingChange): string {
+  if (c.id === "photos") return `${c.items.length} ${c.items.length === 1 ? "photo" : "photos"}`;
+  if ("role" in c) return ROLE_WORD[c.role];
+  return c.id;
+}
+
+/** Which brand parts a set of applied changes touches (those are confirmed by whoever applied them). */
+export function partsOf(changes: readonly PendingChange[]): ("look" | "voice" | "pillars")[] {
+  const out = new Set<"look" | "voice" | "pillars">();
+  for (const c of changes) {
+    if (c.id === "fonts" || c.id.startsWith("colour:")) out.add("look");
+    if (c.id === "voice") out.add("voice");
+    if (c.id === "pillars") out.add("pillars");
+  }
+  return [...out];
+}
+
+/** Files a pending scan left in storage (to remove when they're not used). */
+export function pendingFiles(
+  changes: readonly PendingChange[],
+): { bucket: string; path: string }[] {
+  return changes.flatMap((c) =>
+    c.id === "logo"
+      ? [{ bucket: "client-logos", path: c.path }]
+      : c.id === "photos"
+        ? c.items.map((p) => ({ bucket: "brand-assets", path: p.path }))
+        : [],
+  );
 }

@@ -18,6 +18,8 @@ import {
   useAssetUrls,
   useBrand,
   useBrandAssets,
+  useApplyChanges,
+  useDiscardRescan,
   useRetryPhotos,
   useSaveBrand,
 } from "./brand-api";
@@ -26,7 +28,11 @@ import {
   type Brand,
   type BrandFonts,
   type BrandPart,
+  changesWaiting,
   hasVoice,
+  listWords,
+  rescanStopped,
+  scanCostLabel,
   isSetUp,
   openProblems,
   partsToConfirm,
@@ -35,7 +41,11 @@ import {
   type Voice,
   voiceSummary,
 } from "./brand-rules";
-import { CheckActions, ConfirmBar, ProblemsBar, ScanStatus } from "./BrandCheck";
+import { CheckActions, ConfirmBar, ProblemsBar, RescanBar, ScanStatus } from "./BrandCheck";
+import { BrandHistoryDrawer } from "./BrandHistoryDrawer";
+import { WhatChangedDialog } from "./WhatChangedDialog";
+import { Button } from "../../components/Button";
+import { ResponsiveDialog } from "../../components/ResponsiveDialog";
 import { scanningHere, useBrandScan } from "./scan-context";
 import { EditPillarsDrawer, EditRulesDrawer, EditVoiceDrawer } from "./BrandEditors";
 import { BrandHero } from "./BrandHero";
@@ -76,6 +86,13 @@ export function BrandPage() {
   const [photosError, setPhotosError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<BrandPart | "all" | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  // B3: Scan again (confirm first), 18h, and the history.
+  const applyChanges = useApplyChanges(clientId);
+  const discardRescan = useDiscardRescan(clientId);
+  const [askAgain, setAskAgain] = useState(false);
+  const [reviewClosedFor, setReviewClosedFor] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const logos = (assets.data ?? []).filter((a) => a.kind === "logo");
   const photos = (assets.data ?? []).filter((a) => a.kind === "photo");
@@ -134,6 +151,33 @@ export function BrandPage() {
   const canRetryPhotos =
     !!instagram && !!photosProblem && photosProblem.reason !== "no_handle" && !photos.length;
   const toConfirm = setUp && b.source === "scan" ? partsToConfirm(b) : [];
+  const waiting = setUp ? changesWaiting(b) : [];
+  const waitingKey = setUp ? (b.pending?.finished_at ?? null) : null;
+  const reviewOpen = waiting.length > 0 && reviewClosedFor !== waitingKey;
+  const stoppedAgain = setUp && rescanStopped(b) && !scanHere;
+  const site = d.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? "their website";
+
+  function scanAgain() {
+    if (!setUp) return;
+    if (waiting.length) return setReviewClosedFor(null);
+    if (rescanStopped(b)) return scan.startAgain(owner, b.pending);
+    setAskAgain(true);
+  }
+
+  function applyPicked(use: string[]) {
+    setApplyError(null);
+    applyChanges.mutate(use, {
+      onSuccess: (r) =>
+        toast.show({
+          title: r.applied.length ? "Brand updated" : "Kept the brand as it was",
+          detail: r.applied.length
+            ? `Used the new ${listWords(r.applied)}`
+            : "Nothing from the new scan was used",
+          pose: "success",
+        }),
+      onError: () => setApplyError("Couldn’t apply the changes. Please try again."),
+    });
+  }
   const photosNote = problems.find((p) => p.part === "photos")
     ? {
         text: problems.find((p) => p.part === "photos")!.note ?? "No photos yet.",
@@ -231,6 +275,23 @@ export function BrandPage() {
             ? sourceLine(b)
             : "Studio and Blip use the brand for every post. Pick how to start; you can change it any time."
         }
+        actions={
+          setUp ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => setHistoryOpen(true)}>
+                History
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={scanAgain}
+                disabled={!d.website || scanHere}
+                title={d.website ? undefined : "Add their website in Client settings first"}
+              >
+                {scanHere ? "Scanning…" : "Scan again"}
+              </Button>
+            </div>
+          ) : undefined
+        }
       />
 
       {!setUp && scanning ? (
@@ -254,6 +315,15 @@ export function BrandPage() {
         />
       ) : (
         <div className="flex flex-col gap-4 md:gap-6">
+          {(stoppedAgain || (waiting.length > 0 && !reviewOpen)) && (
+            <RescanBar
+              waiting={stoppedAgain ? null : waiting.length}
+              onReview={() => setReviewClosedFor(null)}
+              onCarryOn={() => scan.startAgain(owner, b.pending)}
+              onDiscard={() => discardRescan.mutate()}
+              busy={discardRescan.isPending}
+            />
+          )}
           {toConfirm.length > 0 && (
             <ConfirmBar
               confirmed={{
@@ -391,6 +461,45 @@ export function BrandPage() {
             </>
           )}
         </div>
+      )}
+
+      {setUp && (
+        <>
+          <ResponsiveDialog
+            open={askAgain}
+            onClose={() => setAskAgain(false)}
+            title={`Scan ${site} again?`}
+            description={`Blip reads the website${instagram ? " and Instagram" : ""} again (${scanCostLabel(!!instagram)}). Nothing changes until you pick what to use.`}
+            primary={{
+              label: "Scan again",
+              onClick: () => {
+                setAskAgain(false);
+                scan.startAgain(owner);
+              },
+            }}
+          />
+          <ModalPresence open={reviewOpen}>
+            {b.pending && (
+              <WhatChangedDialog
+                key={waitingKey ?? ""}
+                open={reviewOpen}
+                onClose={() => setReviewClosedFor(waitingKey)}
+                pending={b.pending}
+                shortName={shortName}
+                onApply={applyPicked}
+                busy={applyChanges.isPending}
+                error={applyError}
+              />
+            )}
+          </ModalPresence>
+          <ModalPresence open={historyOpen}>
+            <BrandHistoryDrawer
+              open={historyOpen}
+              onClose={() => setHistoryOpen(false)}
+              clientId={clientId!}
+            />
+          </ModalPresence>
+        </>
       )}
 
       <ModalPresence open={picker}>

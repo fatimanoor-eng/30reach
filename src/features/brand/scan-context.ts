@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { ScanFound, ScanNotes, ScanStep } from "./brand-rules";
+import type { Pending, ScanFound, ScanNotes, ScanStep } from "./brand-rules";
 
 /** Whose brand is being found (it keeps going when you switch pages or clients, like a pull). */
 export type ScanOwner = {
@@ -9,6 +9,8 @@ export type ScanOwner = {
   shortName: string;
   website: string | null;
   instagram: string | null;
+  /** Scan again (B3): results wait for Keep / Use new instead of becoming the brand. */
+  again?: boolean;
 };
 
 /**
@@ -34,6 +36,8 @@ export type ScanApi = {
   state: ScanState;
   /** Start (or carry on with) a scan: `notes` = what a stopped scan already did. */
   start: (owner: ScanOwner, notes?: ScanNotes | null) => void;
+  /** Scan again (18h), or carry on with one that stopped part way. */
+  startAgain: (owner: ScanOwner, pending?: Pending | null) => void;
   retry: () => void;
   hideCard: () => void;
   showCard: () => void;
