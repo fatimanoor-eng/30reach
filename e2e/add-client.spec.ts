@@ -141,7 +141,10 @@ type Calls = {
 };
 
 /** Mocks for the whole flow. `hold` keeps suggest-competitors waiting until released (15c mid-state). */
-async function stubFlow(page: Page, { unreadable = false, hold = false } = {}) {
+async function stubFlow(
+  page: Page,
+  { unreadable = false, hold = false, suggestFails = 0 } = {},
+) {
   const calls: Calls = { scans: [], suggest: [], inserts: {}, starts: [] };
   let release!: () => void;
   const gate = hold ? new Promise<void>((r) => (release = r)) : Promise.resolve();
@@ -173,6 +176,8 @@ async function stubFlow(page: Page, { unreadable = false, hold = false } = {}) {
   await page.route("**/functions/v1/suggest-competitors", async (r: Route) => {
     calls.suggest.push(r.request().postDataJSON());
     await gate;
+    if (calls.suggest.length <= suggestFails)
+      return r.fulfill(json({ error: "search_failed" }, 502));
     await r.fulfill(
       json({ suggestions: SUGGESTIONS, big: BIG, credits: 8, searched: SCAN.queries }),
     );
@@ -272,7 +277,7 @@ test("15d / M16 review, then Create client and 15e first pull", async ({ page },
   await expect(page.getByText("Always on")).toHaveCount(2);
   await expect(page.getByRole("switch", { name: "Track Instagram" })).toHaveCount(0);
   await expect(page.getByRole("switch", { name: "Track TikTok" })).not.toBeChecked();
-  // The top 4 closest rivals pre-ticked (accounts found or not; UI polish 26 Nov); the rest aren't.
+  // The top 4 same-model rivals with an account pre-ticked (audit 1 Dec); the rest aren't.
   await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(4);
   // Phones show just the domain (M16); tablet / desktop add what they sell (15d). No accounts on its
   // site: "No accounts found · add" (Discovery 2.0).
@@ -558,4 +563,40 @@ test("Discovery 2.0 review: Big in your space unticked with followers; ticking r
   const [tab] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
   await tab.close();
   await expect(box).toBeChecked();
+});
+
+test("discovery failed: an error with Try again, not “none found” (audit 1 Dec)", async ({
+  page,
+}, info) => {
+  const { calls } = await stubFlow(page, { suggestFails: 1 });
+  await ready(page, "/add-client");
+  await page.getByLabel("Website").fill("all-the-best.co");
+  await page.getByRole("button", { name: "Scan website" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Blip couldn’t look for competitors just now.");
+  await expect(alert).toContainText("The client’s website was read; that part is kept.");
+  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await noSidewaysScroll(page);
+  if (isMobile(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`add-suggest-failed-${info.project.name}.png`);
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Review All The Best Co" })).toBeVisible(
+    { timeout: 10_000 },
+  );
+  expect(calls.suggest).toHaveLength(2);
+  expect(calls.scans.filter((s) => s.mode === "client")).toHaveLength(1); // the site isn't read again
+  await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(4);
+});
+
+test("discovery failed: Add competitors by hand goes on to Review (audit 1 Dec)", async ({
+  page,
+}) => {
+  await stubFlow(page, { suggestFails: 1 });
+  await ready(page, "/add-client");
+  await page.getByLabel("Website").fill("all-the-best.co");
+  await page.getByRole("button", { name: "Scan website" }).click();
+  await page.getByRole("button", { name: "Add competitors by hand" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Review All The Best Co" })).toBeVisible();
+  await expect(page.getByText(/Add them here or later in Competitors/)).toBeVisible();
 });

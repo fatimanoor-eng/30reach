@@ -466,6 +466,14 @@ test("06b one brand", async ({ page }, info) => {
     page.getByText(/Strongest slot for Hims|Not enough posts to pick a strongest slot/),
   ).toBeVisible();
   if (!mobile) await expect(page.getByText(/^#\d of \d brands/)).toBeVisible();
+  // The leaderboard follows the pill, like Overview (audit 1 Dec): just Hims, marked.
+  const board = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Leaderboard" }) });
+  const rows = board.getByRole("button", { pressed: true }).filter({ visible: true });
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Hims");
+  await expect(board.getByRole("button").filter({ hasText: /\bRo\b/ })).toHaveCount(0);
   await checks(page, mobile, "social-one-brand.png");
 });
 
