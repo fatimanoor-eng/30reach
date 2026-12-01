@@ -51,12 +51,20 @@ export function HeadToHeadCard({ cols, days }: { cols: HeadToHeadColumn[]; days:
     },
     {
       key: "eng",
-      label: "Avg engagement / post",
-      short: "Avg eng.",
+      label: "Typical engagement / post",
+      short: "Typical eng.",
       cell: (c) => (
         <>
-          {c.posts ? formatCompact(c.avgEngagement) : "—"}
+          {c.counted ? formatCompact(c.typicalEngagement) : "—"}
           {ahead(c.aheadEngagement)}
+          {c.viral && (
+            <span
+              title="One post holds 40% or more of this brand's engagement here; the typical (median) post is shown"
+              className="ml-2 hidden rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted md:inline"
+            >
+              mostly one viral post
+            </span>
+          )}
         </>
       ),
     },
@@ -158,7 +166,7 @@ export function FormatsSideBySideCard({
   rows: FormatCompareRow[];
   brands: BrandRef[];
 }) {
-  const max = Math.max(...rows.flatMap((r) => r.values.map((v) => v.avg)), 0.0001);
+  const max = Math.max(...rows.flatMap((r) => r.values.map((v) => v.typical)), 0.0001);
   const legend = brands
     .map((b, i) => `${["Ink", "pink", "blue"][i] ?? "Ink"} = ${b.name}`)
     .join(", ");
@@ -183,12 +191,12 @@ export function FormatsSideBySideCard({
                       <span
                         aria-hidden="true"
                         className={`h-3 shrink-0 rounded-full ${v.n ? FILL[colorAt(i)] : ""}`}
-                        style={{ width: `${(v.avg / max) * 75}%` }}
+                        style={{ width: `${(v.typical / max) * 75}%` }}
                       />
                       <span className="font-mono text-label whitespace-nowrap text-muted">
                         {v.n === 0
                           ? "no posts"
-                          : `${formatCompact(v.avg)}${v.eligible ? "" : ` · ${v.n} ${v.n === 1 ? "post" : "posts"}, too few`}`}
+                          : `${formatCompact(v.typical)}${v.eligible ? "" : ` · ${v.n} ${v.n === 1 ? "post" : "posts"}, too few`}`}
                       </span>
                     </li>
                   );
@@ -199,8 +207,8 @@ export function FormatsSideBySideCard({
         </ul>
       )}
       <p className="mt-auto hidden pt-6 font-mono text-label text-muted md:block">
-        <span className="uppercase">How to read this</span> · Avg likes + comments per post.{" "}
-        {legend}.
+        <span className="uppercase">How to read this</span> · Likes + comments on the typical
+        (median) post. {legend}.
       </p>
     </Card>
   );

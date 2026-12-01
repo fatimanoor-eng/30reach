@@ -60,6 +60,12 @@ describe("formatCompact", () => {
     [212_000, "212K"],
     [1_250_000, "1.3M"],
     [999, "999"],
+    // Polish #21: rounding up moves to the next unit.
+    [999_950, "1M"],
+    [999_499, "999K"],
+    [999.7, "1K"],
+    [999_960_000, "1B"],
+    [-999_950, "-1M"],
   ])("%i → %s", (n, expected) => expect(formatCompact(n)).toBe(expected));
 });
 

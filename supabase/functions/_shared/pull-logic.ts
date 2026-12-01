@@ -781,7 +781,32 @@ export function decideNextPage(args: {
 }
 
 // ───────────────────────────────────────────── estimate (05 / 05f)
-export type TaskKey = { competitorId: string; platform: Platform };
+export type TaskKey = {
+  competitorId: string;
+  platform: Platform;
+  /** Facebook: this pull also reads the page's followers (audit 1 Dec; see needsFacebookFollowers). */
+  profile?: boolean;
+};
+
+/** AnyAPI facebook/profile: 5 credits for a found page (0 when it doesn't exist; measured 24 Nov). */
+export const FACEBOOK_PROFILE_CREDITS = 5;
+/** A Facebook follower count older than this is read again by the next pull. */
+export const FACEBOOK_FOLLOWERS_MAX_AGE_DAYS = 30;
+
+/**
+ * Audit 1 Dec: Facebook posts carry no follower count, and a competitor added from a website (Add client)
+ * never had its page checked, so its followers stayed empty (no Facebook rate). A pull reads them when
+ * missing or older than 30 days: 5 credits per brand, about once a month, shown in the estimate.
+ */
+export function needsFacebookFollowers(
+  followers: number | null | undefined,
+  readAt: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (followers === null || followers === undefined || !readAt) return true;
+  const t = Date.parse(readAt);
+  return !Number.isFinite(t) || now - t > FACEBOOK_FOLLOWERS_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+}
 export const taskKey = (t: TaskKey) => `${t.competitorId}:${t.platform}`;
 
 export type Estimate = {
@@ -803,13 +828,12 @@ export function estimate(
   for (const t of tasks) {
     if (t.platform === "x") continue; // one combined search for all X brands: below
     const ceiling = taskPageCap(t.platform, pageCap) * pageCredits(t.platform); // YouTube: 0
+    const profile = t.profile ? FACEBOOK_PROFILE_CREDITS : 0;
     const p = perPlatform[t.platform];
     p.tasks += 1;
-    p.expected += Math.min(
-      lastCredits.get(taskKey(t)) ?? DEFAULT_TASK_CREDITS[t.platform],
-      ceiling,
-    );
-    p.max += ceiling;
+    p.expected +=
+      Math.min(lastCredits.get(taskKey(t)) ?? DEFAULT_TASK_CREDITS[t.platform], ceiling) + profile;
+    p.max += ceiling + profile;
   }
   // X (17g): one combined search (≤ 3 pages × 5) or, if it times out, one page per brand (5 each):
   // the ceiling is the larger of the two; expected = last time's X credits, else one page.

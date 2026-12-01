@@ -45,9 +45,9 @@ describe("followers", () => {
     expect(brandFollowers(table, "nobody", "x")).toEqual({ count: null, delta: null });
   });
 
-  it("All = the sum over platforms with a count", () => {
-    expect(brandFollowers(table, "hims", "all")).toEqual({ count: 622_000, delta: 2_100 });
-    expect(brandFollowers(table, "ro", "all")).toEqual({ count: 50_000, delta: null });
+  it("All: never a sum over platforms (audit 1 Dec, #9)", () => {
+    expect(brandFollowers(table, "hims", "all")).toEqual({ count: null, delta: null });
+    expect(brandFollowers(table, "ro", "all")).toEqual({ count: null, delta: null });
   });
 
   it("no previous pull: counts, no growth", () => {
@@ -75,7 +75,11 @@ describe("followers", () => {
   });
 
   it("formats", () => {
-    expect(formatRate(0.024)).toBe("2.4%");
+    expect(formatRate(0.024)).toBe("2.40%");
+    // Polish #21: two rates that rank differently don't show the same.
+    expect(formatRate(0.01518)).toBe("1.52%");
+    expect(formatRate(0.01477)).toBe("1.48%");
+    expect(formatRate(0.124)).toBe("12.4%");
     expect(formatRate(0.0035)).toBe("0.35%");
     expect(formatRate(0.00001)).toBe("<0.01%");
     expect(formatRate(null)).toBe("—");

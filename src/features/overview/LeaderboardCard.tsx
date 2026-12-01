@@ -5,31 +5,43 @@ import { useBrandSelection } from "../../lib/brand-selection-context";
 import { formatCompact, plural } from "../../lib/format";
 import { InfoTip } from "../../components/InfoTip";
 import { SegmentedControl } from "../../components/SegmentedControl";
+import { type Platform, PLATFORM_ICON, PLATFORM_NAME, PLATFORMS } from "../../lib/platforms";
 import { formatDelta, formatFollowers, formatRate } from "./followers";
-import { SMALL_SAMPLE } from "./metrics";
+import { SMALL_SAMPLE, VIRAL_SHARE } from "./metrics";
 import type { LeaderRow, LeaderSort } from "./metrics";
 
 export const RATE_HELP =
-  "Engagement rate = average engagement per post ÷ the brand's followers on that platform. It's fairer between big and small accounts. Followers come from your pulls (no extra credits); “—” means the count wasn't available.";
+  "Engagement rate = a typical post's engagement ÷ the brand's followers on that platform (the median post, so one viral post doesn't set it). It's fairer between big and small accounts. Followers come from your pulls; “—” means the count wasn't available.";
+
+/** "2.1×", "0.8×". */
+const times = (n: number | null) =>
+  n === null ? "—" : `${n >= 10 ? Math.round(n) : n.toFixed(1)}×`;
 
 const FILL: Record<CompareColor, string> = { ink: "bg-ink", pop: "bg-pop", blue: "bg-blue" };
 const MOBILE_ROWS = 4;
 
 /**
- * Leaderboard (04 / M02): sorted by avg engagement = (likes + comments) / posts, or (26 Nov) by engagement
- * rate. Followers + growth since the previous pull from the pulls (no credits). Click a brand = select its
- * pill. Bars: #1 ink, others grey; in compare mode the brands' compare colours. ▲/▼ = rank change since the
- * previous pull (05e). Avg likes / comments: in the avg engagement cell's tooltip (no room for both).
+ * Leaderboard (04 / M02): sorted by the typical post's engagement (median likes + comments; audit 1 Dec,
+ * #10), or (26 Nov) by engagement rate. Followers + growth since the previous pull from the pulls. Click a
+ * brand = select its pill. Bars: #1 ink, others grey; in compare mode the brands' compare colours. ▲/▼ =
+ * rank change since the previous pull in the sort shown (05e, #11). Mean likes / comments: in the
+ * engagement cell's tooltip.
+ * All platforms (#9): "Vs. average" (each brand's typical post against the typical post on its own
+ * platform) instead of raw engagement, and followers per platform, never added up.
  */
 export function LeaderboardCard({
   rowsFor,
   rankDelta,
   title = "Leaderboard",
+  allPlatforms = false,
 }: {
   /** The rows in the chosen order. */
   rowsFor: (sortBy: LeaderSort) => LeaderRow[];
-  rankDelta?: Map<string, number>;
+  /** Rank changes since the previous pull, per sort. */
+  rankDelta?: Partial<Record<LeaderSort, Map<string, number>>>;
   title?: string;
+  /** Overview's All view (relative scores, followers per platform). */
+  allPlatforms?: boolean;
 }) {
   const { selected, toggle } = useBrandSelection();
   const [showAll, setShowAll] = useState(false);
@@ -49,7 +61,7 @@ export function LeaderboardCard({
 
   // Plain render helpers (not components) so React doesn't remount them on every render.
   const delta = (id: string) => {
-    const d = rankDelta?.get(id);
+    const d = rankDelta?.[sortBy]?.get(id);
     if (!d) return null;
     return (
       <span
@@ -61,15 +73,55 @@ export function LeaderboardCard({
     );
   };
 
-  const sampleHint = (row: LeaderRow) =>
-    row.smallSample ? (
-      <span
-        title={`Fewer than ${SMALL_SAMPLE} posts in this range — averages can swing a lot`}
-        className="ml-2 rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted"
-      >
-        small sample
+  const tag = (text: string, help: string) => (
+    <span
+      title={help}
+      className="ml-2 rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted"
+    >
+      {text}
+    </span>
+  );
+  const sampleHint = (row: LeaderRow) => (
+    <>
+      {row.smallSample &&
+        tag(
+          "small sample",
+          `Fewer than ${SMALL_SAMPLE} posts in this range — numbers can swing a lot`,
+        )}
+      {row.viral &&
+        tag(
+          "mostly one viral post",
+          `One post holds ${Math.round(VIRAL_SHARE * 100)}% or more of this brand's engagement here; the typical post is ranked, not the average`,
+        )}
+    </>
+  );
+
+  /** The engagement cell: "Vs. average" on All, the typical post's engagement elsewhere. */
+  const engValue = (row: LeaderRow) =>
+    !row.counted ? "—" : allPlatforms ? times(row.relative) : formatCompact(row.typicalEngagement);
+  const engTitle = (row: LeaderRow) =>
+    row.counted
+      ? `${allPlatforms ? `Typical post ${times(row.relative)} the typical post on its platform (all brands here). ` : ""}Average: ${formatCompact(row.avgLikes)} likes + ${formatCompact(row.avgComments)} comments per post`
+      : undefined;
+
+  /** On All: each platform's count with its icon (never a sum). */
+  const followersBy = (row: LeaderRow, className = "") => {
+    const list = PLATFORMS.filter((p) => row.followersBy[p] !== undefined);
+    if (!list.length) return <span className={className}>—</span>;
+    return (
+      <span className={`inline-flex flex-wrap gap-x-2 gap-y-0.5 ${className}`}>
+        {list.map((p: Platform) => {
+          const Icon = PLATFORM_ICON[p];
+          return (
+            <span key={p} className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Icon size={12} aria-label={PLATFORM_NAME[p]} />
+              {formatFollowers(row.followersBy[p])}
+            </span>
+          );
+        })}
       </span>
-    ) : null;
+    );
+  };
 
   const growth = (row: LeaderRow) => {
     const d = formatDelta(row.followers.delta);
@@ -111,63 +163,69 @@ export function LeaderboardCard({
       }
     >
       {/* Tablet / desktop: full table */}
-      <table className="hidden w-full text-left md:table">
-        <thead>
-          <tr className="border-b border-line mono-label text-muted">
-            <th className="py-2 pr-4 font-normal">Brand</th>
-            <th className="py-2 pr-4 font-normal">Posts</th>
-            <th className="py-2 pr-4 font-normal">Followers</th>
-            <th className="py-2 pr-4 font-normal">Avg eng.</th>
-            <th className="py-2 pr-4 font-normal">Eng. rate</th>
-            <th className="py-2 pr-4 font-normal">Share of engagement</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
-          {rows.map((row) => (
-            <tr key={row.brand.id} className={`text-body ${rowTone(row)}`}>
-              <td className="py-2.5 pr-3">
-                <button
-                  type="button"
-                  onClick={() => toggle(row.brand.id)}
-                  aria-pressed={selected.includes(row.brand.id)}
-                  className={`inline-flex min-h-9 items-center gap-3 text-left hover:underline ${isPicked(row) ? "font-medium" : ""}`}
-                >
-                  <span className="font-mono text-label text-muted">
-                    {String(row.rank).padStart(2, "0")}
-                  </span>
-                  {row.brand.name}
-                </button>
-                {delta(row.brand.id)}
-                {sampleHint(row)}
-              </td>
-              <td className="py-2.5 pr-4">{row.posts}</td>
-              <td className="py-2.5 pr-4">
-                {formatFollowers(row.followers.count)}
-                {growth(row)}
-              </td>
-              <td
-                className="py-2.5 pr-4"
-                title={
-                  row.posts
-                    ? `${formatCompact(row.avgLikes)} likes + ${formatCompact(row.avgComments)} comments per post`
-                    : undefined
-                }
-              >
-                {row.posts ? formatCompact(row.avgEngagement) : "—"}
-              </td>
-              <td className="py-2.5 pr-4">{formatRate(row.engagementRate)}</td>
-              <td className="py-2.5 pr-4">
-                <div className="flex items-center gap-3">
-                  {bar(row, "w-24 xl:w-28")}
-                  <span className="font-mono text-label text-muted">
-                    {Math.round(row.share * 100)}%
-                  </span>
-                </div>
-              </td>
+      {/* overflow-x-auto: a long name or tags never widen the page (768 px) */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full text-left">
+          <thead>
+            <tr className="border-b border-line mono-label text-muted">
+              <th className="py-2 pr-4 font-normal">Brand</th>
+              <th className="py-2 pr-4 font-normal">Posts</th>
+              <th className="py-2 pr-4 font-normal">Followers</th>
+              <th className="py-2 pr-4 font-normal">
+                {allPlatforms ? "Vs. average" : "Typical eng."}
+              </th>
+              <th className="py-2 pr-4 font-normal">Eng. rate</th>
+              <th className="py-2 pr-4 font-normal">Share of engagement</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((row) => (
+              <tr key={row.brand.id} className={`text-body ${rowTone(row)}`}>
+                <td className="py-2.5 pr-3">
+                  <button
+                    type="button"
+                    onClick={() => toggle(row.brand.id)}
+                    aria-pressed={selected.includes(row.brand.id)}
+                    className={`inline-flex min-h-9 items-center gap-3 text-left hover:underline ${isPicked(row) ? "font-medium" : ""}`}
+                  >
+                    <span className="font-mono text-label text-muted">
+                      {String(row.rank).padStart(2, "0")}
+                    </span>
+                    {row.brand.name}
+                  </button>
+                  {delta(row.brand.id)}
+                  {(row.smallSample || row.viral) && (
+                    <div className="flex flex-wrap gap-1 [&>span]:ml-0">{sampleHint(row)}</div>
+                  )}
+                </td>
+                <td className="py-2.5 pr-4">{row.posts}</td>
+                <td className="py-2.5 pr-4">
+                  {allPlatforms ? (
+                    followersBy(row, "font-mono text-label")
+                  ) : (
+                    <>
+                      {formatFollowers(row.followers.count)}
+                      {growth(row)}
+                    </>
+                  )}
+                </td>
+                <td className="py-2.5 pr-4" title={engTitle(row)}>
+                  {engValue(row)}
+                </td>
+                <td className="py-2.5 pr-4">{formatRate(row.engagementRate)}</td>
+                <td className="py-2.5 pr-4">
+                  <div className="flex items-center gap-3">
+                    {bar(row, "w-24 xl:w-28")}
+                    <span className="font-mono text-label text-muted">
+                      {Math.round(row.share * 100)}%
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       {/* Mobile: compact list (M02) */}
       <ol className="divide-y divide-line md:hidden">
@@ -188,24 +246,26 @@ export function LeaderboardCard({
                   {delta(row.brand.id)}
                   {sampleHint(row)}
                 </span>
-                <span className="block font-mono text-label text-muted">
-                  {row.followers.count !== null
-                    ? `${formatFollowers(row.followers.count)} followers`
-                    : "Followers —"}
-                  {formatDelta(row.followers.delta) ? ` · ${formatDelta(row.followers.delta)}` : ""}
-                </span>
+                {allPlatforms ? (
+                  followersBy(row, "font-mono text-label text-muted")
+                ) : (
+                  <span className="block font-mono text-label text-muted">
+                    {row.followers.count !== null
+                      ? `${formatFollowers(row.followers.count)} followers`
+                      : "Followers —"}
+                    {formatDelta(row.followers.delta)
+                      ? ` · ${formatDelta(row.followers.delta)}`
+                      : ""}
+                  </span>
+                )}
                 {bar(row, "mt-1.5 w-full max-w-44")}
               </span>
               <span className="text-right text-body">
-                {sortBy === "rate"
-                  ? formatRate(row.engagementRate)
-                  : row.posts
-                    ? formatCompact(row.avgEngagement)
-                    : "—"}
+                {sortBy === "rate" ? formatRate(row.engagementRate) : engValue(row)}
                 <span className="block font-mono text-label text-muted">
                   {sortBy === "rate"
                     ? row.posts
-                      ? formatCompact(row.avgEngagement)
+                      ? engValue(row)
                       : ""
                     : formatRate(row.engagementRate)}
                 </span>
@@ -225,9 +285,11 @@ export function LeaderboardCard({
       )}
 
       <p className="mt-4 hidden font-mono text-label text-muted md:block">
-        <span className="uppercase">How to read this</span> · Avg engagement = likes + comments per
-        post. Eng. rate = that ÷ followers. Longer bar = bigger share. Small sample = fewer than 10
-        posts.
+        <span className="uppercase">How to read this</span> ·{" "}
+        {allPlatforms
+          ? "Vs. average = a brand’s typical post against the typical (median) post on its own platform, all brands here (2× = twice as engaging), so TikTok and Instagram numbers aren’t mixed. Followers are per platform."
+          : "Typical eng. = likes + comments on the median post, so one viral post doesn’t decide the rank."}{" "}
+        Eng. rate = that ÷ followers. Longer bar = bigger share. Small sample = fewer than 10 posts.
       </p>
     </Card>
   );

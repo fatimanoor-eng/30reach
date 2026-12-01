@@ -72,11 +72,11 @@ export function SocialTopPosts({
 
 /** Formats (06a): bar per format, best (≥ 3 posts) in Pop, the rest grey; < 3 posts faded. */
 export function FormatsCard({ stats, platform }: { stats: FormatStat[]; platform: Platform }) {
-  const max = Math.max(...stats.map((s) => s.avg), 0.0001);
+  const max = Math.max(...stats.map((s) => s.typical), 0.0001);
   return (
     <Card
       title="Formats"
-      info={`Avg ${platform === "linkedin" || platform === "facebook" ? "reactions + comments" : platform === "x" ? "likes + replies" : "likes + comments"} per post, by format. A format needs at least 3 posts to count as best.`}
+      info={`${platform === "linkedin" || platform === "facebook" ? "Reactions + comments" : platform === "x" ? "Likes + replies" : "Likes + comments"} on the typical (median) post, by format, so one viral post doesn't decide it. A format needs at least 3 posts to count as best.`}
     >
       {stats.length === 0 ? (
         <p className="text-body-sm text-muted">No formats to compare yet.</p>
@@ -92,7 +92,7 @@ export function FormatsCard({ stats, platform }: { stats: FormatStat[]; platform
                 {s.best && <span className="sr-only"> (best format)</span>}
               </span>
               <span className="text-right whitespace-nowrap md:order-last">
-                <span className="text-body-sm font-medium">{formatCompact(s.avg)}</span>{" "}
+                <span className="text-body-sm font-medium">{formatCompact(s.typical)}</span>{" "}
                 <span className="font-mono text-label text-muted">
                   {s.eligible ? plural(s.n, "post") : `${plural(s.n, "post")} · too few`}
                   {platform === "tiktok" && s.avgViews !== null && (
@@ -106,7 +106,7 @@ export function FormatsCard({ stats, platform }: { stats: FormatStat[]; platform
               >
                 <span
                   className={`block h-full rounded-full ${s.best ? "bg-pop" : "bg-ink/25"}`}
-                  style={{ width: `${(s.avg / max) * 100}%` }}
+                  style={{ width: `${(s.typical / max) * 100}%` }}
                 />
               </span>
             </li>
@@ -144,7 +144,7 @@ export function HashtagsCard({ tags }: { tags: TagCount[] }) {
 }
 
 /**
- * Best times to post (06a): weekday × day part in US Eastern. Shade = avg likes + comments (ink at
+ * Best times to post (06a): weekday × day part in US Eastern. Shade = the typical post's likes + comments (ink at
  * opacity), strongest slot (≥ 2 posts) in Pop, empty slots soft grey. Night is a narrow column.
  */
 export function BestTimesCard({ map, scope }: { map: Heatmap; scope: string }) {
@@ -153,11 +153,13 @@ export function BestTimesCard({ map, scope }: { map: Heatmap; scope: string }) {
   return (
     <Card
       title="Best times to post"
-      info="Avg likes + comments by when posts went out, in US Eastern time. The strongest slot needs at least 2 posts."
+      info="Likes + comments on the typical (median) post, by when posts went out, in US Eastern time. The strongest slot needs at least 2 posts."
       action={<span className="mono-label text-muted">US Eastern</span>}
     >
       <table className="w-full table-fixed border-separate border-spacing-1">
-        <caption className="sr-only">Avg engagement by weekday and time of day, US Eastern</caption>
+        <caption className="sr-only">
+          Typical engagement by weekday and time of day, US Eastern
+        </caption>
         <colgroup>
           <col className="w-9" />
           {DAY_PARTS.map((p) => (
@@ -189,7 +191,7 @@ export function BestTimesCard({ map, scope }: { map: Heatmap; scope: string }) {
               {row.map((c) => {
                 const strongest = s && s.day === c.day && s.part.key === c.part.key;
                 const text = c.n
-                  ? `${cellLabel(c)}: ${plural(c.n, "post")}, ${formatCompact(c.avg)} avg`
+                  ? `${cellLabel(c)}: ${plural(c.n, "post")}, ${formatCompact(c.avg)} typical`
                   : `${cellLabel(c)}: no posts`;
                 return (
                   <td key={c.part.key} title={text} className="p-0">

@@ -13,8 +13,6 @@ import {
   type OverviewPost,
   formatName,
   postStats,
-  slotLabel,
-  slotShort,
   topPosts,
   whatsNew,
 } from "./metrics";
@@ -103,14 +101,43 @@ describe("KPIs", () => {
     });
   });
 
-  it("only one format with ≥ 3 posts → compared with the other formats' average", () => {
+  it("only one format with ≥ 3 posts → compared with the other formats' typical post", () => {
     const posts = [
-      ...[200, 220, 240].map((likes) => post({ format: "reel", likes })), // avg 230
+      ...[200, 220, 240].map((likes) => post({ format: "reel", likes })), // median 230
       post({ format: "image", likes: 40 }),
       post({ format: "carousel", likes: 90 }),
-      post({ format: "video", likes: 70 }), // others avg (50+100+80)/3 = 76.7
+      post({ format: "video", likes: 70 }), // others: 50, 100, 80 → median 80
     ];
-    expect(bestFormat(posts).caption).toBe("3× the engagement of other formats");
+    expect(bestFormat(posts).caption).toBe("2.9× the engagement of other formats");
+  });
+
+  it("a viral post doesn't make a format best (median, audit 1 Dec #10)", () => {
+    const posts = [
+      ...[100, 110, 50_000].map((likes) => post({ format: "image", likes })), // mean 16.7K, median 120
+      ...[300, 320, 340].map((likes) => post({ format: "reel", likes })), // median 330
+    ];
+    expect(bestFormat(posts).value).toBe("Reels");
+  });
+
+  it("never compares formats across platforms; names say which (audit 1 Dec #8)", () => {
+    const fb = (likes: number) => post({ platform: "facebook", format: "carousel", likes });
+    const fbVideo = (likes: number) => post({ platform: "facebook", format: "video", likes });
+    const tt = (likes: number) => post({ platform: "tiktok", format: "video", likes });
+    const ig = (likes: number) => post({ format: "image", likes });
+    // TikTok videos are huge in raw numbers but have nothing on TikTok to beat; Facebook albums beat
+    // Facebook videos 4×. Instagram images alone: no ratio.
+    const k = bestFormat([
+      ...[90_000, 95_000, 99_000].map(tt),
+      ...[390, 400, 410].map(fb),
+      ...[90, 100, 110].map(fbVideo),
+      ...[50, 60, 70].map(ig),
+    ]);
+    expect(k.value).toBe("Albums (Facebook)");
+    expect(k.caption).toBe("3.7× the engagement of videos on Facebook");
+    // One platform: no platform in the name.
+    expect(bestFormat([...[390, 400, 410].map(fb), ...[90, 100, 110].map(fbVideo)]).value).toBe(
+      "Albums",
+    );
   });
 
   it("too few posts to compare → no ratio; none with ≥ 3 → not enough", () => {
@@ -119,20 +146,22 @@ describe("KPIs", () => {
     expect(bestFormat([post({ format: "image" }), post({ format: "image" })]).value).toBe("—");
   });
 
-  it("best time: 2-hour slot in US Eastern, needs ≥ 2 posts", () => {
+  it("best time: weekday + day part in US Eastern, like the platform pages and Blip (polish #22)", () => {
     const posts = [
       post({ posted_at: "2026-11-10T23:30:00Z", likes: 500 }), // Tue 6:30 pm ET
-      post({ posted_at: "2026-11-10T23:50:00Z", likes: 400 }), // Tue 6:50 pm ET
+      post({ posted_at: "2026-11-11T02:50:00Z", likes: 400 }), // Tue 9:50 pm ET (same evening)
       post({ posted_at: "2026-11-12T15:00:00Z", likes: 9000 }), // Thu 10 am — single post, ignored
     ];
     expect(bestTime(posts)).toMatchObject({
-      value: "Tue 6–8",
-      caption: "pm · US Eastern",
-      mobileSuffix: "pm",
+      value: "Tue evening",
+      caption: "6–11 pm · US Eastern",
     });
-    expect(slotLabel("Sat", 10)).toBe("Sat 10 am–12 pm");
-    expect(slotLabel("Mon", 22)).toBe("Mon 10 pm–12 am");
-    expect(slotShort("Mon", 10)).toEqual({ value: "Mon 10–12", meridiem: "am" });
+    // A 1 am post is that day's night.
+    const late = [
+      post({ posted_at: "2026-11-11T06:00:00Z" }), // Wed 1 am ET
+      post({ posted_at: "2026-11-11T06:30:00Z" }),
+    ];
+    expect(bestTime(late).value).toBe("Wed night");
   });
 
   it("all brands: combined + Most active; one brand: Posting rate", () => {
@@ -209,10 +238,13 @@ describe("LinkedIn formats", () => {
     expect(bestFormat([1, 2, 3].map(() => li("image"))).value).toBe("Images");
     expect(bestFormat([1, 2, 3].map(() => li("article"))).value).toBe("Links");
     expect(bestFormat([1, 2, 3].map(() => li("poll"))).value).toBe("Polls");
-    // Mixed with Instagram images: the Instagram name stays.
+    // Mixed platforms: each group keeps its own platform's name, with the platform.
     expect(
-      bestFormat([li("image"), post({ format: "image" }), post({ format: "image" })]).value,
-    ).toBe("Single images");
+      bestFormat([
+        ...[1, 2, 3].map(() => li("image")),
+        ...[1, 2, 3].map(() => post({ format: "image" })),
+      ]).value,
+    ).toMatch(/^(Images \(LinkedIn\)|Single images \(Instagram\))$/);
   });
 });
 
@@ -399,5 +431,98 @@ describe("carried platforms (Slice 18b)", () => {
     expect(notPulledNote(["youtube"])).toBe(
       "YouTube wasn’t pulled this time, so it isn’t compared.",
     );
+  });
+});
+
+describe("audit 1 Dec: the typical post, All without pooling, arrows by sort", () => {
+  const at = (day: number) => `2026-11-${String(day).padStart(2, "0")}T12:00:00Z`;
+  const f: Filters = { platform: "all", days: 30, brandIds: [] };
+  const two = brands.slice(0, 2); // Hims, Hers
+
+  it("#10 ranks by the median post and tags a brand that's mostly one viral post", () => {
+    const posts = [
+      ...[100, 120, 50_000].map((likes) => post({ competitor_id: "hims", likes, comments: 0 })),
+      ...[400, 420, 440].map((likes) => post({ competitor_id: "hers", likes, comments: 0 })),
+    ];
+    const rows = leaderboard(posts, two, { platform: "instagram" });
+    expect(rows.map((r) => r.brand.id)).toEqual(["hers", "hims"]);
+    expect(rows[1]).toMatchObject({ typicalEngagement: 120, viral: true });
+    expect(rows[1].avgEngagement).toBeCloseTo(16_740); // kept for the tooltip
+    expect(rows[0].viral).toBe(false);
+  });
+
+  it("#9 on All: each post against the typical post on its platform; followers never summed", () => {
+    // Hims is big on TikTok only because TikTok numbers are big; on its own platform it's average.
+    const posts = [
+      ...[10_000, 10_000, 10_000].map((likes) =>
+        post({ competitor_id: "hims", platform: "tiktok", likes, comments: 0 }),
+      ),
+      ...[20_000, 20_000, 20_000].map((likes) =>
+        post({ competitor_id: "ro", platform: "tiktok", likes, comments: 0 }),
+      ),
+      ...[300, 300, 300].map((likes) => post({ competitor_id: "hers", likes, comments: 0 })),
+      ...[100, 100, 100].map((likes) => post({ competitor_id: "ro", likes, comments: 0 })),
+    ];
+    const followers = new Map([
+      [
+        "hims",
+        { tiktok: { count: 1_000_000, delta: 5 }, instagram: { count: 50_000, delta: null } },
+      ],
+    ]);
+    const rows = leaderboard(posts, brands, { followers });
+    // Typical: TikTok 15K (median of 10K×3, 20K×3), Instagram 200 (median of 300×3, 100×3).
+    expect(rows.map((r) => [r.brand.id, r.relative])).toEqual(
+      [
+        ["hers", 1.5],
+        ["ro", 0.92],
+        ["hims", 2 / 3],
+      ].map(([id, v]) => [id, expect.closeTo(v as number, 2)]),
+    );
+    const hims = rows.find((r) => r.brand.id === "hims")!;
+    expect(hims.followers).toEqual({ count: null, delta: null });
+    expect(hims.followersBy).toEqual({ tiktok: 1_000_000, instagram: 50_000 });
+    expect(rows.reduce((a, r) => a + r.share, 0)).toBeCloseTo(1);
+  });
+
+  it("#9 the baseline is every brand in view, also when pills narrow the board", () => {
+    const posts = [
+      ...[100, 100, 100].map((likes) => post({ competitor_id: "hims", likes, comments: 0 })),
+      ...[300, 300, 300].map((likes) => post({ competitor_id: "hers", likes, comments: 0 })),
+    ];
+    const picked = posts.filter((p) => p.competitor_id === "hims");
+    const [row] = leaderboard(picked, [brands[0]], { baseline: posts });
+    expect(row.relative).toBeCloseTo(0.5); // vs the typical post of both brands (200)
+  });
+
+  it("#11 arrows follow the sort; a method change alone never moves anyone", () => {
+    // Previous pull: Hims had one viral post (mean 33K vs Hers 500): under the OLD mean rule Hims was #1,
+    // under the new median rule Hers was #1 then and now: no arrow.
+    const prev = [
+      ...[100, 120, 100_000].map((likes, i) =>
+        post({ competitor_id: "hims", external_id: `h${i}`, likes, comments: 0, posted_at: at(5) }),
+      ),
+      ...[500, 500, 500].map((likes, i) =>
+        post({ competitor_id: "hers", external_id: `e${i}`, likes, comments: 0, posted_at: at(5) }),
+      ),
+    ];
+    const now = prev.map((p) => ({ ...p }));
+    const followers = new Map([
+      ["hims", { instagram: { count: 1_000, delta: null } }],
+      ["hers", { instagram: { count: 100_000, delta: null } }],
+    ]);
+    const w = whatsNew(now, prev, f, PULL, "2026-11-16T12:00:00Z", two, {}, followers);
+    expect(w.rankDeltaBy.engagement.size).toBe(0);
+    expect(w.rankDeltaBy.rate.size).toBe(0);
+
+    // Now Hers drops on engagement but Hims' rate (small account) stays first: arrows differ by sort.
+    const later = [
+      ...prev.filter((p) => p.competitor_id === "hims"),
+      ...[50, 50, 50].map((likes, i) =>
+        post({ competitor_id: "hers", external_id: `e${i}`, likes, comments: 0, posted_at: at(5) }),
+      ),
+    ];
+    const w2 = whatsNew(later, prev, f, PULL, "2026-11-16T12:00:00Z", two, {}, followers);
+    expect(w2.rankDeltaBy.engagement.get("hims")).toBe(1);
+    expect(w2.rankDeltaBy.rate.size).toBe(0);
   });
 });

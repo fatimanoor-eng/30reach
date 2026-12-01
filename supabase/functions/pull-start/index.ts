@@ -21,6 +21,7 @@
 import { lastRealCredits, pacificDayStart } from "../_shared/carry-logic.ts";
 import {
   estimate,
+  needsFacebookFollowers,
   type RunningPull,
   runningConflict,
   PAGE_CAP,
@@ -106,7 +107,7 @@ export default {
     let query = admin
       .from("competitors")
       .select(
-        "id, name, instagram_handle, tiktok_handle, linkedin_url, facebook_url, x_handle, youtube_handle",
+        "id, name, instagram_handle, tiktok_handle, linkedin_url, facebook_url, facebook_followers, facebook_followers_at, x_handle, youtube_handle",
       )
       .eq("client_id", clientId)
       .order("name");
@@ -117,7 +118,12 @@ export default {
     const tasks: (TaskKey & { name: string })[] = [];
     for (const platform of platforms) {
       for (const c of competitors ?? []) {
-        if (c[TARGET_COLUMN[platform]]) tasks.push({ competitorId: c.id, platform, name: c.name });
+        if (!c[TARGET_COLUMN[platform]]) continue;
+        // Facebook followers: read with the pull when missing or a month old (audit 1 Dec, 5 credits).
+        const profile =
+          platform === "facebook" &&
+          needsFacebookFollowers(c.facebook_followers, c.facebook_followers_at);
+        tasks.push({ competitorId: c.id, platform, name: c.name, ...(profile ? { profile } : {}) });
       }
     }
     // Nothing to pull: say why (first-run and the Refresh dialog explain it, Slice 17c fix).

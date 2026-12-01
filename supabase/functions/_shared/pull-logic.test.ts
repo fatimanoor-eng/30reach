@@ -53,6 +53,8 @@ import {
   pullsToDelete,
   taskPageCap,
   thumbnailPath,
+  FACEBOOK_PROFILE_CREDITS,
+  needsFacebookFollowers,
 } from "./pull-logic.ts";
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -806,5 +808,37 @@ describe("X handle check (Slice 17g)", () => {
       creditsCost: 1,
     });
     expect(parseXUserPosts(xUserPosts)).toEqual({ kind: "ok", followers: 269014, creditsCost: 1 });
+  });
+});
+
+describe("Facebook followers with the pull (audit 1 Dec, #9)", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  it("read when missing or older than 30 days", () => {
+    expect(needsFacebookFollowers(null, null, now)).toBe(true);
+    expect(needsFacebookFollowers(2_900_000, null, now)).toBe(true);
+    expect(needsFacebookFollowers(2_900_000, "2026-11-20T12:00:00Z", now)).toBe(false);
+    expect(needsFacebookFollowers(2_900_000, "2026-10-20T12:00:00Z", now)).toBe(true);
+  });
+  it("the estimate counts the 5 credits, only for those pages", () => {
+    const e = estimate(
+      [
+        { competitorId: "a", platform: "facebook", profile: true },
+        { competitorId: "b", platform: "facebook" },
+      ],
+      new Map(),
+      4,
+    );
+    const plain = estimate(
+      [
+        { competitorId: "a", platform: "facebook" },
+        { competitorId: "b", platform: "facebook" },
+      ],
+      new Map(),
+      4,
+    );
+    expect(e.perPlatform.facebook.expected).toBe(
+      plain.perPlatform.facebook.expected + FACEBOOK_PROFILE_CREDITS,
+    );
+    expect(e.max).toBe(plain.max + FACEBOOK_PROFILE_CREDITS);
   });
 });

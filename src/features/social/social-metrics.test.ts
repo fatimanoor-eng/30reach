@@ -113,8 +113,9 @@ describe("socialKpis", () => {
     });
     expect(k.map((x) => [x.label, x.value, x.caption])).toEqual([
       ["Posts", "7", "3 brands · 30 days"],
-      ["Avg engagement", "614", "likes + comments / post"],
-      ["Best format", "Reels", "614 avg"],
+      // The typical (median) post, not the mean of 614 (audit 1 Dec, #10).
+      ["Typical engagement", "400", "likes + comments / post"],
+      ["Best format", "Reels", "400 typical"],
       ["Best time", "Tue evening", "6–11 pm · US Eastern"],
     ]);
   });

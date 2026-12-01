@@ -22,7 +22,10 @@
 import {
   cutoffFor,
   decideNextPage,
+  FACEBOOK_PROFILE_CREDITS,
   type MappedPost,
+  needsFacebookFollowers,
+  parseFacebookProfile,
   parsePage,
   pageCredits,
   type Platform,
@@ -47,6 +50,7 @@ import {
   recordUsage,
   requireTeam,
   fetchYouTubePage,
+  scrapeFacebookProfile,
   scrapePage,
   type SupabaseClient,
   withSupabase,
@@ -133,7 +137,7 @@ export default {
     const { data: competitor } = await admin
       .from("competitors")
       .select(
-        "id, instagram_handle, tiktok_handle, linkedin_url, facebook_url, facebook_followers, x_handle, youtube_handle, youtube_channel_id, youtube_subscribers, logo_path",
+        "id, instagram_handle, tiktok_handle, linkedin_url, facebook_url, facebook_followers, facebook_followers_at, x_handle, youtube_handle, youtube_channel_id, youtube_subscribers, logo_path",
       )
       .eq("id", task.competitor_id)
       .single();
@@ -405,20 +409,57 @@ export default {
       );
       if (path) logo = { logo_path: path, logo_source: platform };
     }
+    // Facebook followers (audit 1 Dec): the page's last task reads them when missing or a month old
+    // (5 credits, counted in the estimate). A failure only means no count this time; never fails the task.
+    let fbFollowers = null as number | null;
+    let profileCredits = 0;
+    if (
+      platform === "facebook" &&
+      !decision.more &&
+      decision.reason !== "budget" &&
+      budgetLeft - page.creditsCost >= FACEBOOK_PROFILE_CREDITS &&
+      needsFacebookFollowers(competitor?.facebook_followers, competitor?.facebook_followers_at)
+    ) {
+      try {
+        const profile = parseFacebookProfile(await scrapeFacebookProfile(handle));
+        profileCredits = profile.creditsCost;
+        if (profileCredits)
+          await recordUsage(admin, {
+            kind: "pull",
+            clientId: pull.client_id,
+            clientName: (pull as { clients?: { name?: string } | null }).clients?.name ?? null,
+            credits: profileCredits,
+            fn: "pull-task",
+            refId: pull.id,
+            actor: userIdOf(ctx),
+          });
+        if (profile.kind === "ok") fbFollowers = profile.followers;
+      } catch (err) {
+        console.error(`pull-task: Facebook followers skipped (${(err as Error).name})`);
+      }
+    }
     await admin
       .from("competitors")
-      .update({ [STATUS_COLUMN[platform]]: "ok", ...ytChannel, ...logo })
+      .update({
+        [STATUS_COLUMN[platform]]: "ok",
+        ...ytChannel,
+        ...logo,
+        ...(fbFollowers !== null
+          ? { facebook_followers: fbFollowers, facebook_followers_at: new Date().toISOString() }
+          : {}),
+      })
       .eq("id", competitor!.id);
 
     const { data } = await release({
       status: decision.more ? "running" : "done",
       cursor: decision.more ? page.nextCursor : null,
       pages,
-      credits_used: creditsUsed,
+      credits_used: creditsUsed + profileCredits,
       posts_found: task.posts_found + mine.length,
-      // Facebook posts carry no follower count: use the one saved when the page was checked (16a).
+      // Facebook posts carry no follower count: the one just read, else the one saved earlier (16a).
       followers:
         page.followers ??
+        fbFollowers ??
         (platform === "x" ? followersOf(competitor!.id) : null) ??
         task.followers ??
         (platform === "facebook" ? (competitor?.facebook_followers ?? null) : null) ??

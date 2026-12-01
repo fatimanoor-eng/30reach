@@ -58,6 +58,28 @@ export const engagement = (p: OverviewPost) => (p.likes ?? 0) + (p.comments ?? 0
 /** Posts whose like counts are hidden on Instagram can't be averaged honestly. */
 export const countable = (p: OverviewPost) => !p.counts_hidden;
 
+/**
+ * Audit 1 Dec (#10): brands and formats are compared by their TYPICAL post (the median), not the mean:
+ * one viral post made Califia's Instagram mean 6,799 against a median of 516. The mean stays in tooltips.
+ */
+export function median(list: readonly number[]): number {
+  if (!list.length) return 0;
+  const s = [...list].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+export const mean = (list: readonly number[]) =>
+  list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0;
+
+/** One post holding at least this share of a brand's engagement → "mostly one viral post". */
+export const VIRAL_SHARE = 0.4;
+/** Mostly one viral post: 3+ posts and the biggest is ≥ 40% of all their engagement. */
+export function mostlyOnePost(values: readonly number[]): boolean {
+  if (values.length < 3) return false;
+  const total = values.reduce((a, b) => a + b, 0);
+  return total > 0 && Math.max(...values) / total >= VIRAL_SHARE;
+}
+
 /** Platform + brands + date range. The range counts back from the PULL time, not today. */
 export type Carried = Partial<Record<Platform, string>> | null | undefined;
 
@@ -76,7 +98,9 @@ export function filterPosts(
     if (f.brandIds.length && !f.brandIds.includes(p.competitor_id)) return false;
     const end = Date.parse(carried?.[p.platform] ?? pullStartedAt);
     const t = p.posted_at ? Date.parse(p.posted_at) : NaN;
-    return t >= end - f.days * DAY_MS && t <= end;
+    // Polish #20: a post published while the pull ran (after its start) counts too; a day's grace only
+    // keeps out a bad future date.
+    return t >= end - f.days * DAY_MS && t <= end + DAY_MS;
   });
 }
 
@@ -85,16 +109,30 @@ export type LeaderRow = {
   brand: BrandRef;
   rank: number;
   posts: number;
+  /** Posts whose counts can be read (polish #21: none → "—", not "0"). */
+  counted: number;
   avgLikes: number;
   avgComments: number;
+  /** The mean (likes + comments per post): tooltips only. */
   avgEngagement: number;
-  /** Share of all engagement in the filter, 0–1. */
+  /** The median post's likes + comments: what ranks (audit 1 Dec, #10). */
+  typicalEngagement: number;
+  /** One post holds ≥ 40% of the brand's engagement here ("mostly one viral post"). */
+  viral: boolean;
+  /**
+   * All platforms only (#9): the typical post compared with the typical post on its own platform, across
+   * every brand in view (2.1 = twice as engaging). Never pools raw numbers across platforms. Null elsewhere.
+   */
+  relative: number | null;
+  /** Share of engagement in the filter, 0–1 (on All: share of the relative scores). */
   share: number;
   /** Fewer than SMALL_SAMPLE posts in the range — averages can swing a lot. */
   smallSample: boolean;
-  /** Followers in this view (one platform, or the sum on All) + growth since the previous pull (26 Nov). */
+  /** This platform's followers + growth since the previous pull (26 Nov). On All: unknown (never a sum). */
   followers: FollowerCell;
-  /** Avg engagement ÷ followers (0–1), post by post on that post's platform; null when unknown. */
+  /** All platforms (#9): followers per platform instead of a sum. */
+  followersBy: Partial<Record<Platform, number>>;
+  /** Median of each post's engagement ÷ followers on its platform (0–1); null when unknown. */
   engagementRate: number | null;
 };
 
@@ -103,8 +141,13 @@ export type LeaderSort = "engagement" | "rate";
 export const SMALL_SAMPLE = 10;
 
 /**
- * Sorted by avg engagement = (likes + comments) / posts (or by engagement rate, 26 Nov: unknown rates
- * last). Brands without posts come last. `followers` (from the pulls) adds counts, growth and the rate.
+ * Sorted by the typical post's engagement (median likes + comments, #10), or by engagement rate (26 Nov:
+ * unknown rates last). Brands without posts come last. `followers` (from the pulls) adds counts, growth
+ * and the rate.
+ * All platforms (#9): raw numbers aren't comparable across platforms (a TikTok post gets far more than an
+ * Instagram one), so each post is compared with the typical post on its own platform and "Engagement"
+ * ranks by that relative score. `baseline` = the posts that set "typical" (every brand in view, also when
+ * the board shows only the picked ones). Followers are listed per platform, never summed.
  */
 export function leaderboard(
   posts: OverviewPost[],
@@ -113,37 +156,78 @@ export function leaderboard(
     followers = new Map(),
     platform = "all",
     sortBy = "engagement",
-  }: { followers?: FollowerTable; platform?: Platform | "all"; sortBy?: LeaderSort } = {},
+    baseline = posts,
+  }: {
+    followers?: FollowerTable;
+    platform?: Platform | "all";
+    sortBy?: LeaderSort;
+    baseline?: OverviewPost[];
+  } = {},
 ): LeaderRow[] {
-  const total = posts.filter(countable).reduce((sum, p) => sum + engagement(p), 0);
-  return brands
-    .map((brand) => {
-      const own = posts.filter((p) => p.competitor_id === brand.id);
-      const counted = own.filter(countable);
-      const sum = (key: "likes" | "comments") => counted.reduce((s, p) => s + (p[key] ?? 0), 0);
-      const eng = counted.reduce((s, p) => s + engagement(p), 0);
-      const n = counted.length;
-      return {
-        brand,
-        rank: 0,
-        posts: own.length,
-        avgLikes: n ? sum("likes") / n : 0,
-        avgComments: n ? sum("comments") / n : 0,
-        avgEngagement: n ? eng / n : 0,
-        share: total ? eng / total : 0,
-        smallSample: own.length > 0 && own.length < SMALL_SAMPLE,
-        followers: brandFollowers(followers, brand.id, platform),
-        engagementRate: engagementRate(own, followers, brand.id),
-      };
-    })
+  const all = platform === "all";
+  const typicalOn = new Map<Platform, number>();
+  if (all) {
+    const byPlatform = new Map<Platform, number[]>();
+    for (const p of baseline.filter(countable))
+      byPlatform.set(p.platform, [...(byPlatform.get(p.platform) ?? []), engagement(p)]);
+    for (const [pf, list] of byPlatform) typicalOn.set(pf, median(list));
+  }
+  /** A post's engagement vs the typical post on its platform (All); null when that's 0 / unknown. */
+  const ratio = (p: OverviewPost) => {
+    const base = typicalOn.get(p.platform);
+    return base && base > 0 ? engagement(p) / base : null;
+  };
+  const rows = brands.map((brand) => {
+    const own = posts.filter((p) => p.competitor_id === brand.id);
+    const counted = own.filter(countable);
+    const sum = (key: "likes" | "comments") => counted.reduce((s, p) => s + (p[key] ?? 0), 0);
+    const engs = counted.map(engagement);
+    const ratios = all ? counted.map(ratio).filter((r): r is number => r !== null) : [];
+    const n = counted.length;
+    const row = table(followers, brand.id);
+    return {
+      brand,
+      rank: 0,
+      posts: own.length,
+      counted: n,
+      avgLikes: n ? sum("likes") / n : 0,
+      avgComments: n ? sum("comments") / n : 0,
+      avgEngagement: mean(engs),
+      typicalEngagement: median(engs),
+      viral: mostlyOnePost(engs),
+      relative: all && ratios.length ? median(ratios) : null,
+      // filled below: raw engagement on one platform, relative scores on All
+      share: all ? ratios.reduce((a, b) => a + b, 0) : engs.reduce((a, b) => a + b, 0),
+      smallSample: own.length > 0 && own.length < SMALL_SAMPLE,
+      followers: brandFollowers(followers, brand.id, platform),
+      followersBy: all ? row : {},
+      engagementRate: engagementRate(own, followers, brand.id),
+    };
+  });
+  const total = rows.reduce((a, r) => a + r.share, 0);
+  for (const r of rows) r.share = total ? r.share / total : 0;
+  const score = (r: LeaderRow) => (all ? (r.relative ?? -1) : r.typicalEngagement);
+  return rows
     .sort(
       (a, b) =>
         (sortBy === "rate" ? (b.engagementRate ?? -1) - (a.engagementRate ?? -1) : 0) ||
+        score(b) - score(a) ||
         b.avgEngagement - a.avgEngagement ||
         b.posts - a.posts ||
         a.brand.name.localeCompare(b.brand.name),
     )
     .map((row, i) => ({ ...row, rank: i + 1 }));
+}
+
+/** A brand's known follower counts per platform (All view: listed, never summed). */
+function table(followers: FollowerTable, brandId: string): Partial<Record<Platform, number>> {
+  const out: Partial<Record<Platform, number>> = {};
+  for (const [pf, cell] of Object.entries(followers.get(brandId) ?? {}) as [
+    Platform,
+    FollowerCell | undefined,
+  ][])
+    if (cell?.count !== null && cell?.count !== undefined) out[pf] = cell.count;
+  return out;
 }
 
 // ───────────────────────────────────────────── KPIs
@@ -192,54 +276,75 @@ const perDay = (n: number, days: number) => {
 export const MIN_FORMAT_POSTS = 3;
 
 /**
- * Best format by avg engagement, among formats with ≥ 3 posts.
- * 2+ such formats → "N× the engagement of <weakest>". Only 1 → compared with the average of all other
- * posts (if there are ≥ 3), else no ratio.
+ * Best format by its typical post (median likes + comments, #10), among formats with ≥ 3 posts.
+ * Audit 1 Dec (#8): formats are only ever compared on the SAME platform ("Reels 94.1× videos" compared
+ * Instagram Reels with TikTok videos). With several platforms in view, names say which ("Albums
+ * (Facebook)") and the pick is the format that beats its own platform's other formats by the most.
+ * 2+ formats on a platform → "N× the engagement of <weakest> [on Platform]". Only 1 → compared with the
+ * platform's other posts (if ≥ 3), else no ratio.
  */
 export function bestFormat(posts: OverviewPost[]): Kpi {
   const label = "Best format";
-  const groups = new Map<string, number[]>();
-  const counted = posts.filter(countable);
-  for (const p of counted) {
-    if (!p.format) continue;
-    groups.set(p.format, [...(groups.get(p.format) ?? []), engagement(p)]);
-  }
   type Format = NonNullable<OverviewPost["format"]>;
-  const nameOf = (f: string) =>
-    formatName(
-      f as Format,
-      counted.filter((p) => p.format === f),
-    );
-  const avg = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
-  const eligible = [...groups]
-    .filter(([, list]) => list.length >= MIN_FORMAT_POSTS)
-    .map(([format, list]) => ({ format, avg: avg(list), n: list.length }))
-    .sort((a, b) => b.avg - a.avg);
-  if (eligible.length === 0) return { label, value: "—", caption: "Not enough posts yet" };
-
-  const best = eligible[0];
-  const name = nameOf(best.format);
+  const counted = posts.filter((p) => countable(p) && p.format);
+  const platforms = [...new Set(counted.map((p) => p.platform))];
+  const multi = platforms.length > 1;
+  const groupOf = (pf: Platform, f: Format) =>
+    counted.filter((p) => p.platform === pf && p.format === f);
+  const nameOf = (pf: Platform, f: Format) => {
+    const base = formatName(f, groupOf(pf, f));
+    return multi ? `${base} (${PLATFORM_NAME[pf]})` : base;
+  };
   const ratio = (a: number, b: number) => Math.round((a / b) * 10) / 10;
+  const where = (pf: Platform) => (multi ? ` on ${PLATFORM_NAME[pf]}` : "");
 
-  if (eligible.length >= 2) {
+  type Pick = {
+    pf: Platform;
+    f: Format;
+    n: number;
+    typical: number;
+    vs: number | null;
+    caption: string;
+  };
+  const picks: Pick[] = [];
+  for (const pf of platforms) {
+    const formats = [...new Set(counted.filter((p) => p.platform === pf).map((p) => p.format!))];
+    const eligible = formats
+      .map((f) => {
+        const list = groupOf(pf, f).map(engagement);
+        return { f, n: list.length, typical: median(list) };
+      })
+      .filter((x) => x.n >= MIN_FORMAT_POSTS)
+      .sort((a, b) => b.typical - a.typical);
+    const best = eligible[0];
+    if (!best) continue;
     const worst = eligible.at(-1)!;
-    if (worst.avg > 0) {
-      return {
-        label,
-        value: name,
-        caption: `${ratio(best.avg, worst.avg)}× the engagement of ${nameOf(worst.format).toLowerCase()}`,
-      };
+    if (eligible.length >= 2 && worst.typical > 0) {
+      picks.push({
+        pf,
+        ...best,
+        vs: best.typical / worst.typical,
+        caption: `${ratio(best.typical, worst.typical)}× the engagement of ${formatName(worst.f, groupOf(pf, worst.f)).toLowerCase()}${where(pf)}`,
+      });
+      continue;
     }
+    const others = counted.filter((p) => p.platform === pf && p.format !== best.f).map(engagement);
+    if (others.length >= MIN_FORMAT_POSTS && median(others) > 0) {
+      picks.push({
+        pf,
+        ...best,
+        vs: best.typical / median(others),
+        caption: `${ratio(best.typical, median(others))}× the engagement of other ${multi ? `${PLATFORM_NAME[pf]} posts` : "formats"}`,
+      });
+      continue;
+    }
+    picks.push({ pf, ...best, vs: null, caption: `Based on ${plural(best.n, "post")}` });
   }
-  const others = [...groups].filter(([f]) => f !== best.format).flatMap(([, list]) => list);
-  if (others.length >= MIN_FORMAT_POSTS && avg(others) > 0) {
-    return {
-      label,
-      value: name,
-      caption: `${ratio(best.avg, avg(others))}× the engagement of other formats`,
-    };
-  }
-  return { label, value: name, caption: `Based on ${plural(best.n, "post")}` };
+  if (picks.length === 0) return { label, value: "—", caption: "Not enough posts yet" };
+  // The biggest lead over its own platform's other formats; with no comparison, the most posts.
+  picks.sort((a, b) => (b.vs ?? 0) - (a.vs ?? 0) || b.n - a.n);
+  const top = picks[0];
+  return { label, value: nameOf(top.pf, top.f), caption: top.caption };
 }
 
 const EASTERN = new Intl.DateTimeFormat("en-US", {
@@ -249,46 +354,52 @@ const EASTERN = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
 });
 
-function hourLabel(h: number) {
-  const suffix = h < 12 || h === 24 ? "am" : "pm";
-  const twelve = h % 12 === 0 ? 12 : h % 12;
-  return { twelve, suffix };
+// Day parts (US Eastern): the platform pages' heatmap, Blip and, since polish #22, Overview's tile too
+// (it used 2-hour slots, so "best time" could differ between pages).
+export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+export type DayPart = { key: string; label: string; short: string; long: string; range: string };
+/** Morn 6–11 am · Midday 11 am–2 pm · Aft 2–6 pm · Eve 6–11 pm · Night 11 pm–6 am (US Eastern). */
+export const DAY_PARTS: DayPart[] = [
+  { key: "morn", label: "Morn", short: "morn", long: "morning", range: "6–11 am" },
+  { key: "midday", label: "Midday", short: "noon", long: "midday", range: "11 am–2 pm" },
+  { key: "aft", label: "Aft", short: "aft", long: "afternoon", range: "2–6 pm" },
+  { key: "eve", label: "Eve", short: "eve", long: "evening", range: "6–11 pm" },
+  { key: "night", label: "Night", short: "night", long: "night", range: "11 pm–6 am" },
+];
+export function dayPartIndex(hour: number): number {
+  if (hour >= 6 && hour < 11) return 0;
+  if (hour >= 11 && hour < 14) return 1;
+  if (hour >= 14 && hour < 18) return 2;
+  if (hour >= 18 && hour < 23) return 3;
+  return 4;
 }
-
-/** "Tue 6–8 pm", "Sat 10 am–12 pm" for a 2-hour slot starting at `start` (0, 2, … 22). */
-export function slotLabel(weekday: string, start: number): string {
-  const a = hourLabel(start);
-  const b = hourLabel(start + 2);
-  return a.suffix === b.suffix
-    ? `${weekday} ${a.twelve}–${b.twelve} ${b.suffix}`
-    : `${weekday} ${a.twelve} ${a.suffix}–${b.twelve} ${b.suffix}`;
+/** A post's weekday and day part in US Eastern (a 1 am post is that day's night). */
+export function easternSlot(iso: string): { day: Weekday; part: number } | null {
+  const parts = EASTERN.formatToParts(new Date(iso));
+  const day = parts.find((x) => x.type === "weekday")?.value as Weekday | undefined;
+  const hour = Number(parts.find((x) => x.type === "hour")?.value);
+  if (!day || !WEEKDAYS.includes(day) || !Number.isFinite(hour)) return null;
+  return { day, part: dayPartIndex(hour) };
 }
 
 /**
- * Short form for the KPI tile so all tiles stay one line: value "Mon 10–12", meridiem "am" (of the
- * slot's start) goes in the caption / mobile suffix.
+ * Best weekday + day part in US Eastern by the typical (median) post; a slot needs ≥ 2 posts. The same
+ * buckets as the platform pages and Blip ("Tue evening · 6–11 pm"), polish #22.
  */
-export function slotShort(weekday: string, start: number): { value: string; meridiem: string } {
-  const a = hourLabel(start);
-  const b = hourLabel(start + 2);
-  return { value: `${weekday} ${a.twelve}–${b.twelve}`, meridiem: a.suffix };
-}
-
-/** Best 2-hour slot in US Eastern by avg engagement; a slot needs ≥ 2 posts (no single viral post). */
 export function bestTime(posts: OverviewPost[]): Kpi {
   const slots = new Map<string, number[]>();
   for (const p of posts.filter(countable)) {
     if (!p.posted_at) continue;
-    const parts = EASTERN.formatToParts(new Date(p.posted_at));
-    const weekday = parts.find((x) => x.type === "weekday")!.value;
-    const hour = Number(parts.find((x) => x.type === "hour")!.value);
-    const key = `${weekday}|${hour - (hour % 2)}`;
+    const s = easternSlot(p.posted_at);
+    if (!s) continue;
+    const key = `${s.day}|${s.part}`;
     slots.set(key, [...(slots.get(key) ?? []), engagement(p)]);
   }
   const best = [...slots]
     .filter(([, list]) => list.length >= 2)
-    .map(([key, list]) => ({ key, avg: list.reduce((a, b) => a + b, 0) / list.length }))
-    .sort((a, b) => b.avg - a.avg)[0];
+    .map(([key, list]) => ({ key, typical: median(list) }))
+    .sort((a, b) => b.typical - a.typical)[0];
   if (!best)
     return {
       label: "Best time to post",
@@ -296,14 +407,13 @@ export function bestTime(posts: OverviewPost[]): Kpi {
       value: "—",
       caption: "Not enough posts yet",
     };
-  const [weekday, start] = best.key.split("|");
-  const short = slotShort(weekday, Number(start));
+  const [day, part] = best.key.split("|");
+  const dp = DAY_PARTS[Number(part)];
   return {
     label: "Best time to post",
     shortLabel: "Best time",
-    value: short.value,
-    caption: `${short.meridiem} · US Eastern`,
-    mobileSuffix: short.meridiem,
+    value: `${day} ${dp.long}`,
+    caption: `${dp.range} · US Eastern`,
   };
 }
 
@@ -469,8 +579,10 @@ export function lastPulledLine(o: {
 export type WhatsNew = {
   newPostIds: Set<string>;
   newCount: number;
-  /** brandId → places moved (+ up, − down) */
+  /** brandId → places moved (+ up, − down) by Engagement (the default sort). */
   rankDelta: Map<string, number>;
+  /** #11: the same for each leaderboard sort, so the arrows follow the sort that's shown. */
+  rankDeltaBy: Record<LeaderSort, Map<string, number>>;
   /** "21 new posts · Hims moved up to #1 · new tag #dryjanuary" */
   summary: string[];
   /** 18b: platforms not pulled this time (carried over): left out of the comparison. */
@@ -489,6 +601,8 @@ export function whatsNew(
   previousStartedAt: string,
   brands: BrandRef[],
   carried: { latest?: Carried; previous?: Carried } = {},
+  /** Followers for the rate sort (the latest table for both pulls: a rate change = engagement moved). */
+  followers: FollowerTable = new Map(),
 ): WhatsNew {
   // 18b: platforms carried into the latest pull weren't pulled: compare them with themselves (the same
   // copy), so they add no new posts, no new tags and move no ranks. Only pulled platforms change.
@@ -504,13 +618,30 @@ export function whatsNew(
   const fresh = now.filter((p) => !before.has(`${p.platform}:${p.external_id}`));
 
   const inScope = f.brandIds.length ? brands.filter((b) => f.brandIds.includes(b.id)) : brands;
-  const rankNow = new Map(leaderboard(now, inScope).map((r) => [r.brand.id, r.rank]));
-  const rankThen = new Map(leaderboard(then, inScope).map((r) => [r.brand.id, r.rank]));
-  const rankDelta = new Map<string, number>();
-  for (const [id, r] of rankNow) {
-    const delta = (rankThen.get(id) ?? r) - r;
-    if (delta !== 0) rankDelta.set(id, delta);
-  }
+  // The same board the page shows: every brand in view sets "typical" on All.
+  const everyone = { ...f, brandIds: [] };
+  const nowAll = filterPosts(latest, everyone, latestStartedAt, carried.latest);
+  const thenAll = filterPosts(comparable, everyone, previousStartedAt, thenCarried);
+  const ranks = (list: OverviewPost[], base: OverviewPost[], sortBy: LeaderSort) =>
+    new Map(
+      leaderboard(list, inScope, { followers, platform: f.platform, sortBy, baseline: base }).map(
+        (r) => [r.brand.id, r.rank],
+      ),
+    );
+  const deltas = (sortBy: LeaderSort) => {
+    const a = ranks(now, nowAll, sortBy);
+    const b = ranks(then, thenAll, sortBy);
+    const out = new Map<string, number>();
+    for (const [id, r] of a) {
+      const delta = (b.get(id) ?? r) - r;
+      if (delta !== 0) out.set(id, delta);
+    }
+    return { out, now: a };
+  };
+  const byEngagement = deltas("engagement");
+  const rankDelta = byEngagement.out;
+  const rankNow = byEngagement.now;
+  const rankDeltaBy = { engagement: rankDelta, rate: deltas("rate").out };
 
   const summary: string[] = [plural(fresh.length, "new post")];
   const newLeader = [...rankDelta].find(([id, d]) => d > 0 && rankNow.get(id) === 1);
@@ -532,6 +663,7 @@ export function whatsNew(
     newPostIds: new Set(fresh.map((p) => p.id)),
     newCount: fresh.length,
     rankDelta,
+    rankDeltaBy,
     summary,
     notPulled,
   };

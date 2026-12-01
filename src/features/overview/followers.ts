@@ -3,7 +3,7 @@
 // followers.test.ts: counts, growth since the previous pull, and engagement rate. No extra credits.
 import type { Platform } from "../../lib/platforms";
 import { formatCompact } from "../../lib/format";
-import { countable, engagement, type OverviewPost } from "./metrics";
+import { countable, engagement, median, type OverviewPost } from "./metrics";
 
 /** One pull task's follower reading. `error_code: "carried"` = copied from the earlier pull (18b). */
 export type FollowerTask = {
@@ -53,28 +53,23 @@ export function followerTable(
 }
 
 /**
- * One brand's followers for a view: one platform, or "all" = the sum over platforms with a known count
- * (growth summed over platforms that have one). Null when nothing is known.
+ * One brand's followers on one platform. "all" (audit 1 Dec, #9): unknown — followers on different
+ * platforms aren't the same people or the same kind of number, so they're never added up (the All
+ * leaderboard lists them per platform instead).
  */
 export function brandFollowers(
   table: FollowerTable,
   brandId: string,
   platform: Platform | "all",
 ): FollowerCell {
-  const row = table.get(brandId) ?? {};
-  if (platform !== "all") return row[platform] ?? { count: null, delta: null };
-  const cells = Object.values(row).filter((c): c is FollowerCell => !!c);
-  const counts = cells.map((c) => c.count).filter((n): n is number => n !== null);
-  const deltas = cells.map((c) => c.delta).filter((n): n is number => n !== null);
-  return {
-    count: counts.length ? counts.reduce((a, b) => a + b, 0) : null,
-    delta: deltas.length ? deltas.reduce((a, b) => a + b, 0) : null,
-  };
+  if (platform === "all") return { count: null, delta: null };
+  return table.get(brandId)?.[platform] ?? { count: null, delta: null };
 }
 
 /**
- * Engagement rate (0–1): each post's engagement ÷ the brand's followers on that post's platform, averaged
- * over the posts where the count is known (so "All" mixes platforms fairly). Null when none is known.
+ * Engagement rate (0–1): each post's engagement ÷ the brand's followers on that post's platform; the
+ * median of those (#10: one viral post doesn't set it) over the posts where the count is known (so "All"
+ * mixes platforms fairly). Null when none is known.
  */
 export function engagementRate(
   posts: readonly OverviewPost[],
@@ -89,15 +84,18 @@ export function engagementRate(
       return f && f > 0 ? engagement(p) / f : null;
     })
     .filter((r): r is number => r !== null);
-  return rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null;
+  return rates.length ? median(rates) : null;
 }
 
-/** "2.4%", "0.35%", "<0.01%", or "—". */
+/**
+ * "12.4%", "2.45%", "0.35%", "<0.01%", or "—". Polish #21: two decimals under 10%, so two rates that
+ * rank differently don't both show "1.5%" (1.518% and 1.477% → "1.52%", "1.48%").
+ */
 export function formatRate(rate: number | null | undefined): string {
   if (rate === null || rate === undefined || !Number.isFinite(rate)) return "—";
   const pct = rate * 100;
   if (pct > 0 && pct < 0.01) return "<0.01%";
-  return `${pct >= 1 ? pct.toFixed(1) : pct.toFixed(2)}%`;
+  return `${pct >= 10 ? pct.toFixed(1) : pct.toFixed(2)}%`;
 }
 
 /** "412K" / "—". */

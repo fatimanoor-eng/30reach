@@ -69,8 +69,12 @@ export function formatCompact(n: number): string {
       Math.abs(v) >= 100 ? Math.round(v).toString() : (Math.round(v * 10) / 10).toString();
     return `${text}${suffix}`;
   };
-  if (abs >= 1_000_000) return unit(1_000_000, "M");
-  if (abs >= 1_000) return unit(1_000, "K");
+  // Polish #21: a value that rounds up to the next unit uses it (999,950 → "1M", not "1000K").
+  const rounds = (div: number) => Math.round(abs / div) >= 1000;
+  if (abs >= 1_000_000_000 || (abs >= 1_000_000 && rounds(1_000_000)))
+    return unit(1_000_000_000, "B");
+  if (abs >= 1_000_000 || (abs >= 1_000 && rounds(1_000))) return unit(1_000_000, "M");
+  if (abs >= 1_000 || Math.round(abs) >= 1_000) return unit(1_000, "K");
   return formatNumber(Math.round(n));
 }
 

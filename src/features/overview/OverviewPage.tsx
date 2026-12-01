@@ -146,6 +146,13 @@ function Dashboard({
   }
 
   const posts = filterPosts(latestPosts.data, f, latest.started_at, latest.carried);
+  // Every brand's posts in view: what a "typical post" on each platform is (#9), also with pills picked.
+  const everyone = filterPosts(
+    latestPosts.data,
+    { ...f, brandIds: [] },
+    latest.started_at,
+    latest.carried,
+  );
   const news =
     previous && previousPosts.data
       ? whatsNew(
@@ -156,6 +163,7 @@ function Dashboard({
           previous.started_at,
           brands,
           { latest: latest.carried, previous: previous.carried },
+          followers.data,
         )
       : null;
 
@@ -200,9 +208,14 @@ function Dashboard({
           <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
             <LeaderboardCard
               rowsFor={(sortBy) =>
-                leaderboard(posts, inScope, { followers: followers.data, sortBy })
+                leaderboard(posts, inScope, {
+                  followers: followers.data,
+                  sortBy,
+                  baseline: everyone,
+                })
               }
-              rankDelta={news?.rankDelta}
+              rankDelta={news?.rankDeltaBy}
+              allPlatforms
             />
             <TopPostsCard posts={posts} brands={brands} newIds={news?.newPostIds} />
           </div>

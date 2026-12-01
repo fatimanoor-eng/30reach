@@ -14,13 +14,21 @@ import { formatCompact, plural } from "../../lib/format";
 import type { Platform } from "../../lib/platforms";
 import {
   type BrandRef,
+  DAY_PARTS,
+  type DayPart,
+  dayPartIndex,
+  easternSlot,
   engagement,
   formatName,
   type Kpi,
   leaderboard,
+  median,
   MIN_FORMAT_POSTS,
+  mostlyOnePost,
   type OverviewPost,
   SMALL_SAMPLE,
+  type Weekday,
+  WEEKDAYS,
 } from "../overview/metrics";
 
 const countable = (p: OverviewPost) => !p.counts_hidden;
@@ -42,8 +50,8 @@ export const FORMAT_ORDER: Format[] = [
 export type FormatStat = {
   format: Format;
   label: string;
-  /** avg likes + comments per post */
-  avg: number;
+  /** The typical (median) post's likes + comments (audit 1 Dec, #10). */
+  typical: number;
   /** avg views (TikTok; null when no post has views) */
   avgViews: number | null;
   n: number;
@@ -62,14 +70,14 @@ export function formatStats(posts: OverviewPost[]): FormatStat[] {
     return {
       format,
       label: formatName(format, list),
-      avg: avg(list.map(engagement)),
+      typical: median(list.map(engagement)),
       avgViews: views.length ? avg(views) : null,
       n: list.length,
       eligible: list.length >= MIN_FORMAT_POSTS,
       best: false,
     };
   });
-  stats.sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.avg - a.avg);
+  stats.sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.typical - a.typical);
   if (stats[0]?.eligible) stats[0].best = true;
   return stats;
 }
@@ -89,33 +97,9 @@ export function topHashtags(posts: OverviewPost[], limit = 8): TagCount[] {
 }
 
 // ───────────────────────────────────────────── best times (US Eastern, day parts)
-export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-export type Weekday = (typeof WEEKDAYS)[number];
-
-export type DayPart = { key: string; label: string; short: string; long: string; range: string };
-/** Morn 6–11 am · Midday 11 am–2 pm · Aft 2–6 pm · Eve 6–11 pm · Night 11 pm–6 am (US Eastern). */
-export const DAY_PARTS: DayPart[] = [
-  { key: "morn", label: "Morn", short: "morn", long: "morning", range: "6–11 am" },
-  { key: "midday", label: "Midday", short: "noon", long: "midday", range: "11 am–2 pm" },
-  { key: "aft", label: "Aft", short: "aft", long: "afternoon", range: "2–6 pm" },
-  { key: "eve", label: "Eve", short: "eve", long: "evening", range: "6–11 pm" },
-  { key: "night", label: "Night", short: "night", long: "night", range: "11 pm–6 am" },
-];
-
-export function dayPartIndex(hour: number): number {
-  if (hour >= 6 && hour < 11) return 0;
-  if (hour >= 11 && hour < 14) return 1;
-  if (hour >= 14 && hour < 18) return 2;
-  if (hour >= 18 && hour < 23) return 3;
-  return 4;
-}
-
-const EASTERN = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/New_York",
-  weekday: "short",
-  hour: "numeric",
-  hourCycle: "h23",
-});
+// The day parts live with Overview's metrics now (polish #22: one bucketing everywhere).
+export { DAY_PARTS, dayPartIndex, WEEKDAYS };
+export type { DayPart, Weekday };
 
 export type HeatCell = { day: Weekday; part: DayPart; n: number; avg: number };
 export type Heatmap = {
@@ -131,17 +115,15 @@ export function heatmap(posts: OverviewPost[]): Heatmap {
   const buckets = WEEKDAYS.map(() => DAY_PARTS.map(() => [] as number[]));
   for (const p of posts.filter(countable)) {
     if (!p.posted_at) continue;
-    const parts = EASTERN.formatToParts(new Date(p.posted_at));
-    const day = WEEKDAYS.indexOf(parts.find((x) => x.type === "weekday")!.value as Weekday);
-    const hour = Number(parts.find((x) => x.type === "hour")!.value);
-    if (day >= 0) buckets[day][dayPartIndex(hour)].push(engagement(p));
+    const slot = easternSlot(p.posted_at);
+    if (slot) buckets[WEEKDAYS.indexOf(slot.day)][slot.part].push(engagement(p));
   }
   const rows = buckets.map((cols, d) =>
     cols.map((list, i) => ({
       day: WEEKDAYS[d],
       part: DAY_PARTS[i],
       n: list.length,
-      avg: avg(list),
+      avg: median(list),
     })),
   );
   const cells = rows.flat();
@@ -162,7 +144,7 @@ export const cellLabel = (c: Pick<HeatCell, "day" | "part">) => `${DAY_LONG[c.da
 
 // ───────────────────────────────────────────── KPI strip (06a / 06b)
 /**
- * Posts · Avg engagement · Best format · Best time. One brand → "#2 of 6 brands" (rank among all brands
+ * Posts · Typical engagement · Best format · Best time. One brand → "#2 of 6 brands" (rank among all brands
  * on this platform, same date range). TikTok → views in the caption, LinkedIn → reposts, Facebook → shares.
  */
 export function socialKpis(args: {
@@ -177,7 +159,7 @@ export function socialKpis(args: {
   const { posts, allBrandPosts, brands, selected, platform, days } = args;
   const single = selected.length === 1;
   const counted = posts.filter(countable);
-  const avgEng = avg(counted.map(engagement));
+  const typicalEng = median(counted.map(engagement));
   const views = counted.map((p) => p.views).filter((v): v is number => v !== null);
 
   const postsKpi: Kpi = {
@@ -209,14 +191,14 @@ export function socialKpis(args: {
   if (platform === "x" && reposts.length)
     engCaption += ` · ${formatCompact(avg(reposts))} avg reposts`;
   const engKpi: Kpi = {
-    label: "Avg engagement",
-    value: counted.length ? formatCompact(avgEng) : "—",
+    label: "Typical engagement",
+    value: counted.length ? formatCompact(typicalEng) : "—",
     caption: engCaption,
   };
 
   const best = formatStats(posts).find((f) => f.best);
   const formatKpi: Kpi = best
-    ? { label: "Best format", value: best.label, caption: `${formatCompact(best.avg)} avg` }
+    ? { label: "Best format", value: best.label, caption: `${formatCompact(best.typical)} typical` }
     : { label: "Best format", value: "—", caption: "Not enough posts yet" };
 
   const strongest = heatmap(posts).strongest;
@@ -235,7 +217,11 @@ export function socialKpis(args: {
 export type HeadToHeadColumn = {
   brand: BrandRef;
   posts: number;
-  avgEngagement: number;
+  /** Posts whose counts can be read (none → "—"). */
+  counted: number;
+  /** The typical (median) post's likes + comments (#10). */
+  typicalEngagement: number;
+  viral: boolean;
   bestFormat: string;
   /** "Tue 6–11 pm" (desktop) */
   bestTime: string;
@@ -264,7 +250,9 @@ export function headToHead(
     return {
       brand,
       posts: own.length,
-      avgEngagement: avg(counted.map(engagement)),
+      counted: counted.length,
+      typicalEngagement: median(counted.map(engagement)),
+      viral: mostlyOnePost(counted.map(engagement)),
       bestFormat: formatStats(own).find((f) => f.best)?.label ?? "—",
       bestTime: strongest ? `${strongest.day} ${strongest.part.range}` : "—",
       bestTimeShort: strongest ? `${strongest.day} ${strongest.part.short}` : "—",
@@ -276,14 +264,14 @@ export function headToHead(
       engagementRate: engagementRate(own, followers, brand.id),
     };
   });
-  const leader = (key: "posts" | "avgEngagement") => {
+  const leader = (key: "posts" | "typicalEngagement") => {
     const top = Math.max(...cols.map((c) => c[key]));
     const winners = cols.filter((c) => c[key] === top);
     return top > 0 && winners.length === 1 ? winners[0] : null;
   };
   const p = leader("posts");
   if (p) p.aheadPosts = true;
-  const e = leader("avgEngagement");
+  const e = leader("typicalEngagement");
   if (e) e.aheadEngagement = true;
   return cols;
 }
@@ -291,10 +279,10 @@ export function headToHead(
 export type FormatCompareRow = {
   format: Format;
   label: string;
-  values: { brandId: string; avg: number; n: number; eligible: boolean }[];
+  values: { brandId: string; typical: number; n: number; eligible: boolean }[];
 };
 
-/** Formats side by side: every format any selected brand used, avg engagement per brand. */
+/** Formats side by side: every format any selected brand used, the typical post's engagement per brand. */
 export function formatsByBrand(posts: OverviewPost[], brands: BrandRef[]): FormatCompareRow[] {
   const perBrand = new Map(
     brands.map((b) => [b.id, formatStats(posts.filter((p) => p.competitor_id === b.id))]),
@@ -310,7 +298,12 @@ export function formatsByBrand(posts: OverviewPost[], brands: BrandRef[]): Forma
     ),
     values: brands.map((b) => {
       const s = perBrand.get(b.id)!.find((x) => x.format === format);
-      return { brandId: b.id, avg: s?.avg ?? 0, n: s?.n ?? 0, eligible: s?.eligible ?? false };
+      return {
+        brandId: b.id,
+        typical: s?.typical ?? 0,
+        n: s?.n ?? 0,
+        eligible: s?.eligible ?? false,
+      };
     }),
   }));
 }

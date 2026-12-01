@@ -129,7 +129,9 @@ test("06a / M05 Instagram — all brands", async ({ page }, info) => {
     mobile ? /Social/ : /Instagram/,
   );
   await expect(currentPlatform(page, "Instagram", mobile)).toBeVisible();
-  await expect(page.getByText("Avg engagement").filter({ visible: true }).first()).toBeVisible();
+  await expect(
+    page.getByText("Typical engagement").filter({ visible: true }).first(),
+  ).toBeVisible(); // the median post (audit 1 Dec, #10)
   await expect(page.getByRole("heading", { name: "Top posts on Instagram" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Formats" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Top hashtags" })).toBeVisible();

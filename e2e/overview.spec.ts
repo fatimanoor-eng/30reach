@@ -539,8 +539,8 @@ test("KPI tiles: values never cut off, all the same height", async ({ page }, in
   expect(new Set(report.map((r) => r.height)).size, `heights ${report.map((r) => r.height)}`).toBe(
     1,
   );
-  // Best time: short value; meridiem in the caption (or the mobile suffix).
-  expect(report[3].text).toMatch(/^[A-Z][a-z]{2} \d{1,2}–\d{1,2}$/);
+  // Best time: weekday + day part, like the platform pages and Blip (polish #22); hours in the caption.
+  expect(report[3].text).toMatch(/^[A-Z][a-z]{2} (morning|midday|afternoon|evening|night)$/);
   await expect(page).toHaveScreenshot(`kpis-long-values.png`, { fullPage: false });
   void info;
 });
@@ -632,13 +632,19 @@ test("leaderboard: followers, growth since the last pull, engagement rate and it
   const card = page
     .getByRole("heading", { name: "Leaderboard" })
     .locator("xpath=ancestor::section[1]");
+  // All (audit 1 Dec, #9): followers per platform, never summed (no 532K), and "Vs. average".
   if (info.project.name === "mobile-390") {
-    await expect(page.getByText(/532K followers · \+2\.1K/)).toBeVisible(); // Hims: IG + TikTok
+    const hims = card.getByRole("button").filter({ hasText: "Hims" }).filter({ visible: true });
+    await expect(hims).toContainText("412K");
+    await expect(hims).toContainText("120K");
+    await expect(hims).not.toContainText("532K");
   } else {
     const hims = page.getByRole("row").filter({ hasText: "Hims" });
-    await expect(hims).toContainText("532K"); // 412K Instagram + 120K TikTok
-    await expect(hims).toContainText("+2.1K"); // +3.2K Instagram, −1.1K TikTok
-    await expect(page.getByRole("row").filter({ hasText: "Ro" }).first()).toContainText("61K");
+    await expect(hims).toContainText("412K"); // Instagram
+    await expect(hims).toContainText("120K"); // TikTok
+    await expect(hims).not.toContainText("532K");
+    await expect(hims).toContainText("×"); // Vs. average
+    await expect(card.getByRole("columnheader", { name: "Vs. average" })).toBeVisible();
   }
   // Sort by engagement rate: small accounts with strong posts move up.
   await page.getByRole("radio", { name: "Engagement rate" }).click();
