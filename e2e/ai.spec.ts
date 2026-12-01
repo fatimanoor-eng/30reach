@@ -1246,3 +1246,44 @@ test("Ask Blip — Groq's daily limit says so (not “a minute”), with Try aga
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog.getByText(ANSWER.lead)).toBeVisible({ timeout: 15_000 });
 });
+
+test("B5: Plan works without a saved pull, from the brand's pillars and dates", async ({
+  page,
+}) => {
+  const { sent } = await setup(page, {
+    "plan-month": (r) =>
+      r.fulfill(
+        json({
+          ...PLAN,
+          ideas: PLAN.ideas.map((i) => ({
+            ...i,
+            reason: "Based on the Myth-busting pillar and New Year.",
+            sources: [],
+          })),
+          facts: {
+            events: 3,
+            bestFormat: null,
+            bestTime: null,
+            boardIdeas: 0,
+            basis: "brand",
+            pillars: 4,
+          },
+        }),
+      ),
+  });
+  // No pull at all: an empty list (registered last, so it wins over setup's).
+  await page.route("**/rest/v1/pulls**", (r) =>
+    r.fulfill(json(r.request().url().includes("status=eq.running") ? null : [])),
+  );
+  await open(page, "/calendar?date=2026-12-24");
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
+  await expect(dialog.getByRole("heading", { name: "6 ideas for the next 30 days" })).toBeVisible();
+  await expect(dialog.getByText("Based on OBU Health’s pillars and dates")).toBeVisible();
+  await expect(dialog.getByText(/^\d+ events? in the next 30 days$/)).toBeVisible();
+  await expect(dialog.getByText(/I need a saved pull/)).toBeHidden();
+  await expect(
+    dialog.getByText("Based on the Myth-busting pillar and New Year.").first(),
+  ).toBeVisible();
+  expect(sent["plan-month"]).toHaveLength(1);
+});

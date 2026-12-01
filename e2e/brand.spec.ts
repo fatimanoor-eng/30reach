@@ -1317,3 +1317,55 @@ test("no pull yet: says when the comparison comes", async ({ page }) => {
     ),
   ).toBeVisible();
 });
+
+// ───────────────────────────────────────────── B5: photos from the website, Instagram or both
+
+test("Find the brand: website photos only skips Instagram (about 1 credit)", async ({ page }) => {
+  const { setBrand } = await setup(page);
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/functions/v1/scan-site") && req.method() === "POST")
+      bodies.push(req.postDataJSON() as Record<string, unknown>);
+  });
+  const scan = await stubScan(page, setBrand);
+  await ready(page, "/brand");
+  const choice = page.getByRole("group", { name: "Photos from" });
+  await expect(choice.getByRole("checkbox", { name: /Their website/ })).toBeChecked();
+  await expect(choice.getByRole("checkbox", { name: /Instagram \(@obuhealth\)/ })).toBeChecked();
+  await expect(page.getByText("About 3 credits", { exact: true })).toBeVisible();
+  await choice.getByRole("checkbox", { name: /Instagram/ }).click();
+  await expect(page.getByText("About 1 credit", { exact: true })).toBeVisible();
+  // The last box can't be unticked.
+  await expect(choice.getByRole("checkbox", { name: /Their website/ })).toBeDisabled();
+  await page.getByRole("button", { name: "Find the brand" }).click();
+  await expect(page.getByText("Blip found OBU Health’s brand 🎉")).toBeVisible();
+  expect(scan.calls).toEqual(["site", "voice", "finish"]);
+  expect(bodies[0]).toMatchObject({ step: "site", photos: ["website"] });
+});
+
+test("Scan again: pick where photos come from", async ({ page }, info) => {
+  const { setBrand } = await setup(page, { brand: READY });
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/functions/v1/scan-site") && req.method() === "POST")
+      bodies.push(req.postDataJSON() as Record<string, unknown>);
+  });
+  const calls = await stubRescan(page, setBrand);
+  await ready(page, "/brand");
+  await page.getByRole("button", { name: "Scan again" }).click();
+  const ask = page.getByRole("dialog", { name: "Scan obuhealth.com again?" });
+  await ask.getByRole("checkbox", { name: /Instagram/ }).click();
+  await expect(
+    ask.getByText(
+      "Blip reads the website again (about 1 credit). Nothing changes until you pick what to use.",
+    ),
+  ).toBeVisible();
+  if (!isPhone(page))
+    await expect(ask).toHaveScreenshot(`brand-scan-again-${info.project.name}.png`);
+  await ask.getByRole("button", { name: "Scan again" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "OBU Health’s brand changed a little" }),
+  ).toBeVisible();
+  expect(calls.map((c) => c.step)).toEqual(["site", "voice", "finish"]);
+  expect(bodies[0]).toMatchObject({ step: "site", rescan: true, photos: ["website"] });
+});
