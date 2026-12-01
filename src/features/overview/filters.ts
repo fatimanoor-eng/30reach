@@ -1,3 +1,4 @@
+import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import type { Platform } from "../../lib/platforms";
 import type { Filters } from "./metrics";
@@ -11,7 +12,20 @@ import { useClientPath } from "../../lib/useClient";
  */
 export function useOverviewFilters() {
   const [params, setParams] = useSearchParams();
-  const days: Filters["days"] = params.get("days") === "7" ? 7 : 30;
+  const raw = params.get("days");
+  const days: Filters["days"] = raw === "7" ? 7 : 30;
+  // Polish #19: "?days=90" (or anything but 7) isn't kept in the URL while 30 days are shown.
+  useEffect(() => {
+    if (raw === null || raw === "7") return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("days");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [raw, setParams]);
 
   return {
     days,
@@ -69,3 +83,16 @@ export function platformHref(
 }
 
 export const NINETY_DAYS_TOOLTIP = "Needs a 90-day pull, coming later";
+
+/**
+ * Polish #19: the sidebar, rail and tabs keep a 7-day view when they go to another Research page
+ * (Overview, Instagram, TikTok…). Other pages get their link as it is.
+ */
+export function useKeepDays() {
+  const [params] = useSearchParams();
+  const seven = params.get("days") === "7";
+  return useCallback(
+    (to: string) => (seven && Object.values(PATH).includes(to) ? `${to}?days=7` : to),
+    [seven],
+  );
+}

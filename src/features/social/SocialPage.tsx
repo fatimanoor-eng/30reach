@@ -72,7 +72,8 @@ export function SocialPage({ platform }: { platform: Platform }) {
     chosen.length === 0
       ? NAME[platform]
       : `${chosen.map((b) => b.name).join(" vs ")} on ${NAME[platform]}`;
-  const mobileTitle = chosen.length >= 2 ? chosen.map((b) => b.name).join(" vs ") : "Social";
+  // Polish #18: one brand picked shows its name on phones too (the lit pill may be scrolled away).
+  const mobileTitle = chosen.length >= 1 ? chosen.map((b) => b.name).join(" vs ") : "Social";
   const crumbs = [NAME[platform], ...(chosen.length >= 2 ? ["Compare"] : [])];
   const latest = saved.data?.latest ?? null;
 
@@ -219,8 +220,16 @@ function SocialBody({
     : allBrandPosts;
 
   const hasHandle = (c: Competitor) => !!c[TARGET_KEY[platform]];
-  const missingHandle =
-    chosen.length === 1 && competitors.some((c) => c.id === chosen[0].id && !hasHandle(c));
+  // Polish #17: the picked brands with no account here (any number of them, not only one).
+  const noAccount = chosen.filter((b) => competitors.some((c) => c.id === b.id && !hasHandle(c)));
+  const listNames = (bs: BrandRef[]) =>
+    bs.length === 1
+      ? bs[0].name
+      : `${bs
+          .slice(0, -1)
+          .map((b) => b.name)
+          .join(", ")} and ${bs.at(-1)!.name}`;
+  const missingHandle = chosen.length > 0 && noAccount.length === chosen.length;
   // Opened by link while no competitor has an account here (the switch hides it then, Slice 16b).
   const nobody = !competitors.some(hasHandle);
 
@@ -233,7 +242,7 @@ function SocialBody({
             nobody
               ? `No competitor has a ${NAME[platform]} ${targetNoun(platform)} yet`
               : missingHandle
-                ? `${chosen[0].name} has no ${NAME[platform]} ${targetNoun(platform)}`
+                ? `${listNames(chosen)} ${chosen.length === 1 ? "has" : "have"} no ${NAME[platform]} ${targetNoun(platform)}`
                 : `No ${NAME[platform]} posts in the last ${days} days`
           }
           text={
@@ -263,12 +272,20 @@ function SocialBody({
     </p>
   );
 
+  // Polish #17: in compare mode, a picked brand with no account here is said, not an empty column.
+  const noAccountNote = noAccount.length > 0 && (
+    <p className="mt-3 flex items-start gap-2 text-small text-muted">
+      <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+      {`${listNames(noAccount)} ${noAccount.length === 1 ? "has" : "have"} no ${NAME[platform]} ${targetNoun(platform)}, so ${noAccount.length === 1 ? "its" : "their"} column is empty. Add one on Competitors.`}
+    </p>
+  );
   if (chosen.length >= 2) {
     return (
       <div className="mt-6 flex flex-col gap-6">
         <div>
           <HeadToHeadCard cols={headToHead(posts, chosen, followers.data, platform)} days={days} />
           {cap}
+          {noAccountNote}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
           <FormatsSideBySideCard rows={formatsByBrand(posts, chosen)} brands={chosen} />

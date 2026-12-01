@@ -13,7 +13,8 @@ const poses = { success: BlipSuccess, error: BlipError, idle: BlipIdle };
 /**
  * Toast (Figma 05d): ink card, Blip pose + text + action. One at a time; a new toast replaces the old.
  * Auto-hides after ~8 s; hovering or focusing it pauses the timer.
- * Desktop/tablet: bottom-right. Mobile: bottom, above the tab bar.
+ * Desktop/tablet: bottom-right. Mobile: bottom, above the tab bar and above the floating Blip button
+ * (polish #25: it covered it).
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<(ToastInput & { id: number }) | null>(null);
@@ -60,7 +61,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 flex justify-center md:inset-x-auto md:right-6 md:bottom-6"
+        className="pointer-events-none fixed inset-x-3 bottom-[calc(9.25rem+env(safe-area-inset-bottom))] z-40 flex justify-center md:inset-x-auto md:right-6 md:bottom-6"
       >
         {toast && (
           <div

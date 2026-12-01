@@ -41,13 +41,20 @@ export function DataCard({ isAdmin }: { isAdmin: boolean }) {
   const [clearOpen, setClearOpen] = useState(false);
   const [deleteAllOpen, setDeleteAllOpen] = useState(false);
   const hasPull = !!pulls.data?.latest;
+  // Polish #24: after a failed load we don't know what's there, so neither action is offered.
   const clearBlocked = !isAdmin
     ? "Only admins can clear the saved pull"
-    : pulls.isSuccess && !hasPull
-      ? "There’s no saved pull to clear"
-      : null;
+    : pulls.isError
+      ? "Couldn’t load the saved pulls. Reload the page and try again"
+      : pulls.isSuccess && !hasPull
+        ? "There’s no saved pull to clear"
+        : null;
   const count = ideaCount.data ?? 0;
-  const deleteAllBlocked = ideaCount.isSuccess && count === 0 ? "The idea board is empty" : null;
+  const deleteAllBlocked = ideaCount.isError
+    ? "Couldn’t count the ideas. Reload the page and try again"
+    : ideaCount.isSuccess && count === 0
+      ? "The idea board is empty"
+      : null;
 
   return (
     <Card title="Data">

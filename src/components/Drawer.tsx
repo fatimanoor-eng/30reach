@@ -44,8 +44,13 @@ export function Drawer({
   // data-autofocus (e.g. the handle "Fix handle" points at) gets focus instead. Runs after the
   // modal effect above, because effects run in order.
   const { ref } = modal;
+  // Polish #25: with no such field, the drawer itself takes focus (its name is read out), not the
+  // "‹ Calendar" back button, which showed a hard focus box on phones as soon as a card opened.
   useEffect(() => {
-    if (open) ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    if (!open) return;
+    const field = ref.current?.querySelector<HTMLElement>("[data-autofocus]");
+    if (field) field.focus();
+    else ref.current?.focus();
   }, [open, ref]);
   return (
     <dialog
@@ -54,7 +59,8 @@ export function Drawer({
       aria-label={header ? title : undefined}
       aria-describedby={description && !header ? descId : undefined}
       data-motion="drawer"
-      className={`m-0 h-dvh w-full bg-surface text-ink md:ml-auto md:shadow-xl ${wide ? "md:w-150" : "md:w-120"}`}
+      tabIndex={-1}
+      className={`m-0 h-dvh w-full bg-surface text-ink outline-none md:ml-auto md:shadow-xl ${wide ? "md:w-150" : "md:w-120"}`}
     >
       <div className="flex h-full flex-col">
         {backLabel && (

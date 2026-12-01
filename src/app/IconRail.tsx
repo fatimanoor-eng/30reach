@@ -1,3 +1,4 @@
+import { useKeepDays } from "../features/overview/filters";
 import { Link, NavLink } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { BlipError, BlipIdle } from "../components/blip/BlipPoses";
@@ -29,6 +30,7 @@ export function IconRail({
   const credits = useCredits();
   const navSections = useNavSections();
   const path = useClientPath();
+  const keepDays = useKeepDays(); // polish #19
 
   return (
     <aside
@@ -50,7 +52,7 @@ export function IconRail({
                 <Tooltip side="right" content={label}>
                   {(t) => (
                     <NavLink
-                      to={path(to)}
+                      to={path(keepDays(to))}
                       aria-label={label}
                       aria-describedby={t["aria-describedby"]}
                       className={({ isActive }) =>

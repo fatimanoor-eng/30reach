@@ -128,3 +128,44 @@ test("credits — load error shows Blip/Error and Retry", async ({ page }, info)
   }
   await expect(page).toHaveScreenshot(`error-credits-${info.project.name}.png`);
 });
+
+// ───────────────────────────── polish #24: the pages states.spec didn't cover
+test("usage — a failed load says so, with Try again", async ({ page }) => {
+  await setup(page, "ideas", "hold");
+  await page.route("**/rest/v1/rpc/usage_overview**", (r) =>
+    r.fulfill(json({ message: "boom" }, 500)),
+  );
+  await page.goto(appUrl("/usage"));
+  const alert = page.getByRole("alert").filter({ hasText: "Usage didn’t load" });
+  await expect(alert).toBeVisible({ timeout: 15_000 });
+  await expect(alert.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("notifications — a failed load says so; the bell says it too", async ({ page }) => {
+  await setup(page, "notifications", "fail");
+  await page.goto(appUrl("/notifications"));
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Couldn’t load notifications." }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByRole("button", { name: "Try again" }).filter({ visible: true }).first(),
+  ).toBeVisible();
+  // The bell (sidebar, rail or app bar) names the problem instead of showing nothing.
+  await expect(
+    page
+      .getByRole("link", { name: "Notifications, couldn’t load" })
+      .or(page.getByRole("button", { name: "Notifications, couldn’t load" }))
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+});
+
+test("client settings — competitors that didn't load say so (not “…” for ever)", async ({
+  page,
+}) => {
+  await setup(page, "competitors", "fail");
+  await page.goto(appUrl("/client-settings"));
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Competitors didn’t load" }).first(),
+  ).toBeVisible({ timeout: 15_000 });
+});

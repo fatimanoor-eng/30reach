@@ -10,12 +10,22 @@ const GAP = 8;
 const WIDTH = 420;
 
 /** "3 unread notifications" / "Notifications" for the bell's name. */
-function bellLabel(unread: number) {
+function bellLabel(unread: number, failed = false) {
+  if (failed) return "Notifications, couldn’t load";
   return unread ? `Notifications, ${unread} unread` : "Notifications";
 }
 
-/** The yellow count on the bell (20a). */
-function Badge({ unread }: { unread: number }) {
+/** The yellow count on the bell (20a). Polish #24: a grey "!" when they couldn't load. */
+function Badge({ unread, failed = false }: { unread: number; failed?: boolean }) {
+  if (failed)
+    return (
+      <span
+        aria-hidden="true"
+        className="absolute -top-0.5 -right-0.5 inline-flex size-4 items-center justify-center rounded-full bg-muted font-mono text-[11px] leading-none text-white"
+      >
+        !
+      </span>
+    );
   if (!unread) return null;
   return (
     <span
@@ -75,7 +85,7 @@ export function NotificationBell({ className = "" }: { className?: string }) {
         ref={triggerRef}
         type="button"
         onClick={toggle}
-        aria-label={bellLabel(unread)}
+        aria-label={bellLabel(unread, list.isError)}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-haspopup="dialog"
@@ -84,7 +94,7 @@ export function NotificationBell({ className = "" }: { className?: string }) {
         } ${className}`}
       >
         <Bell size={18} aria-hidden="true" />
-        <Badge unread={unread} />
+        <Badge unread={unread} failed={list.isError} />
       </button>
       {open &&
         createPortal(
@@ -113,11 +123,11 @@ export function NotificationBellLink() {
   return (
     <Link
       to={path("/notifications")}
-      aria-label={bellLabel(unread)}
+      aria-label={bellLabel(unread, list.isError)}
       className="relative inline-flex size-11 items-center justify-center rounded-control text-white"
     >
       <Bell size={20} aria-hidden="true" />
-      <Badge unread={unread} />
+      <Badge unread={unread} failed={list.isError} />
     </Link>
   );
 }

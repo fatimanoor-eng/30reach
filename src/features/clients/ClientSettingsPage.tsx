@@ -499,13 +499,18 @@ function CompetitorsCard() {
   const platforms = platformsWithAccounts(list.length ? list : []);
   return (
     <Card title="Competitors">
-      <p className="text-body-sm">
-        {competitors.data
-          ? list.length
-            ? `${list.length} ${list.length === 1 ? "brand" : "brands"} · ${platforms.map((p) => PLATFORM_NAME[p]).join(", ") || "no accounts yet"}`
-            : "None yet"
-          : "…"}
-      </p>
+      {/* Polish #24: a failed load says so (it showed "…" for ever). */}
+      {competitors.isError ? (
+        <LoadError title="Competitors didn’t load" onRetry={() => void competitors.refetch()} />
+      ) : (
+        <p className="text-body-sm">
+          {competitors.data
+            ? list.length
+              ? `${list.length} ${list.length === 1 ? "brand" : "brands"} · ${platforms.map((p) => PLATFORM_NAME[p]).join(", ") || "no accounts yet"}`
+              : "None yet"
+            : "…"}
+        </p>
+      )}
       <Link
         to={path("/competitors")}
         className="mt-2 inline-flex min-h-11 items-center text-small font-medium text-blue hover:underline md:min-h-8"

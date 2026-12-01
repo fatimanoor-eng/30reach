@@ -1,3 +1,4 @@
+import { useKeepDays } from "../features/overview/filters";
 import { SlidersVertical } from "lucide-react";
 import { Link, NavLink } from "react-router";
 import { Avatar } from "../components/Avatar";
@@ -23,6 +24,7 @@ export function Sidebar({
   const credits = useCredits();
   const navSections = useNavSections();
   const path = useClientPath();
+  const keepDays = useKeepDays(); // polish #19
   return (
     <aside
       aria-label="Sidebar"
@@ -43,7 +45,7 @@ export function Sidebar({
               {section.items.map(({ to, label, icon: Icon }) => (
                 <li key={to}>
                   <NavLink
-                    to={path(to)}
+                    to={path(keepDays(to))}
                     className={({ isActive }) =>
                       `relative flex h-10 items-center gap-3 rounded-control px-3 text-body-sm transition-colors ${
                         isActive

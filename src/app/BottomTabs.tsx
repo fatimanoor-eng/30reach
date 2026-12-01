@@ -1,3 +1,4 @@
+import { useKeepDays } from "../features/overview/filters";
 import { Link, useLocation } from "react-router";
 import { appPathOf } from "../lib/client-path";
 import { useClientPath } from "../lib/useClient";
@@ -9,6 +10,7 @@ export function BottomTabs({ className = "" }: { className?: string }) {
   const { pathname } = useLocation();
   const mobileTabs = useMobileTabs();
   const path = useClientPath();
+  const keepDays = useKeepDays(); // polish #19
 
   return (
     <nav
@@ -21,7 +23,7 @@ export function BottomTabs({ className = "" }: { className?: string }) {
           return (
             <li key={to}>
               <Link
-                to={path(to)}
+                to={path(keepDays(to))}
                 aria-current={active ? "page" : undefined}
                 className={`relative flex h-full flex-col items-center justify-center gap-1 text-label ${
                   active
