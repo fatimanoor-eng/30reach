@@ -739,3 +739,269 @@ test("Studio is in the nav (Create) and under More on phones", async ({ page }) 
   // Look + Voice confirmed: Studio's own page comes with S2.
   await expect(page.getByRole("heading", { name: "The brand is ready" })).toBeVisible();
 });
+
+// ───────────────────────────────────────────── B3: Scan again, what changed, history
+
+const READY = {
+  ...SCANNED,
+  status: "ready",
+  confirmed: { look: at, voice: at, pillars: at, rules: at },
+  pending: null,
+};
+const CHANGES = [
+  {
+    id: "logo",
+    old: null,
+    path: "client-1/pending-logo-1.svg",
+    hash: "a".repeat(64),
+    bytes: 900,
+  },
+  { id: "colour:accent", role: "accent", old: "#F2684F", new: "#E5501E" },
+  {
+    id: "photos",
+    items: [1, 2, 3, 4].map((i) => ({
+      path: `client-1/pending-ig-${i}.jpg`,
+      hash: String(i).repeat(64),
+      bytes: 1000,
+      type: "image/jpeg",
+    })),
+  },
+];
+const WAITING = {
+  ...READY,
+  pending: {
+    by: at.by,
+    started_at: "2026-12-01T09:00:00Z",
+    finished_at: "2026-12-01T09:01:00Z",
+    sources: { website: "obuhealth.com", instagram: "obuhealth" },
+    steps: { site: "done", voice: "same", photos: "done" },
+    credits: 3,
+    changes: CHANGES,
+    problems: [],
+  },
+};
+
+/** scan-site with rescan: true. The brand row follows along; `finish` leaves `changes` waiting. */
+async function stubRescan(
+  page: Page,
+  setBrand: (b: Record<string, unknown> | null) => void,
+  o: { changes?: unknown[] } = {},
+) {
+  const calls: { step: string; use?: string[] }[] = [];
+  const changes = o.changes ?? CHANGES;
+  const running = (steps: Record<string, string>) => ({
+    ...READY,
+    pending: { ...WAITING.pending, finished_at: undefined, steps, changes: [] },
+  });
+  await page.route("**/functions/v1/scan-site", async (r) => {
+    const body = r.request().postDataJSON() as { rescan?: boolean; step: string; use?: string[] };
+    expect(body.rescan).toBe(true);
+    calls.push({ step: body.step, ...(body.use ? { use: body.use } : {}) });
+    const ok = (extra: Record<string, unknown>) =>
+      r.fulfill(json({ status: "ok", step: body.step, found: {}, ...extra }));
+    if (body.step === "site") {
+      setBrand(running({ site: "done" }));
+      return ok({ credits: 1, steps: { site: "done" }, changes: 2 });
+    }
+    if (body.step === "voice") {
+      setBrand(running({ site: "done", voice: "same" }));
+      return ok({ credits: 0, steps: { voice: "same" } });
+    }
+    if (body.step === "photos") {
+      setBrand(running({ site: "done", voice: "same", photos: "done" }));
+      return ok({ credits: 2, steps: { photos: "done" } });
+    }
+    if (body.step === "finish") {
+      setBrand(changes.length ? { ...WAITING, pending: { ...WAITING.pending, changes } } : READY);
+      return ok({ credits: 3, changes: changes.length });
+    }
+    if (body.step === "discard") {
+      setBrand(READY);
+      return ok({});
+    }
+    // apply
+    const used = CHANGES.filter((c) => body.use!.includes(c.id));
+    setBrand({ ...READY, pending: null });
+    const label = (c: (typeof CHANGES)[number]) =>
+      c.id === "photos" ? "4 photos" : c.id === "logo" ? "logo" : "accent colour";
+    return ok({
+      applied: used.map(label),
+      kept: CHANGES.filter((c) => !body.use!.includes(c.id)).map(label),
+    });
+  });
+  await page.route("**/storage/v1/object/sign/client-logos**", (r) => {
+    const req = r.request();
+    if (req.method() === "POST") {
+      const { paths } = req.postDataJSON() as { paths: string[] };
+      return r.fulfill(
+        json(
+          paths.map((p) => ({
+            path: p,
+            signedURL: `/object/sign/client-logos/${p}?token=t`,
+            error: null,
+          })),
+        ),
+      );
+    }
+    return r.fulfill({ status: 200, contentType: "image/svg+xml", body: svg(60, 30, "#E5501E") });
+  });
+  return calls;
+}
+
+test("Scan again: asks first, checks, then 18h shows only what changed", async ({ page }, info) => {
+  const { setBrand } = await setup(page, { brand: READY, photos: 5 });
+  const calls = await stubRescan(page, setBrand);
+  await ready(page, "/brand");
+  await page.getByRole("button", { name: "Scan again" }).click();
+  const ask = page.getByRole("dialog", { name: "Scan obuhealth.com again?" });
+  await expect(
+    ask.getByText(
+      "Blip reads the website and Instagram again (about 3 credits). Nothing changes until you pick what to use.",
+    ),
+  ).toBeVisible();
+  await ask.getByRole("button", { name: "Scan again" }).click();
+
+  const review = page.getByRole("dialog", { name: "OBU Health’s brand changed a little" });
+  await expect(review).toBeVisible();
+  expect(calls.map((c) => c.step)).toEqual(["site", "voice", "photos", "finish"]);
+  const rows = review.getByRole("list", { name: "What changed" }).getByRole("listitem");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(1)).toContainText("#F2684F");
+  await expect(rows.nth(1)).toContainText("#E5501E");
+  await expect(rows.nth(2)).toContainText("4 new photos");
+  await expect(rows.nth(3)).toContainText("FontsNo change");
+  await expect(rows.nth(4)).toContainText("VoiceNo change");
+  await expect(review.getByRole("button", { name: "Apply 3 changes" })).toBeVisible();
+  await expect(review.getByText("Posts already made keep their old look")).toBeVisible();
+  await expect(review.getByRole("img", { name: "The new logo" })).toBeVisible();
+  await expect(page).toHaveScreenshot(`brand-what-changed-${info.project.name}.png`);
+
+  // Keep the photos, use the rest.
+  await review
+    .getByRole("radiogroup", { name: "Photos: keep or use new" })
+    .getByRole("radio", { name: "Keep" })
+    .click();
+  await review.getByRole("button", { name: "Apply 2 changes" }).click();
+  await expect(review).toBeHidden();
+  expect(calls.at(-1)).toEqual({ step: "apply", use: ["logo", "colour:accent"] });
+  await expect(page.getByText("Used the new logo and accent colour")).toBeVisible();
+});
+
+test("18h closed: a calm bar keeps the changes waiting; Keep everything uses none", async ({
+  page,
+}) => {
+  const { setBrand } = await setup(page, { brand: WAITING });
+  const calls = await stubRescan(page, setBrand);
+  await ready(page, "/brand");
+  const review = page.getByRole("dialog", { name: "OBU Health’s brand changed a little" });
+  await expect(review).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(review).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "3 changes from the new scan are waiting" }),
+  ).toBeVisible();
+  // Scan again while changes wait opens them instead of spending credits.
+  await page.getByRole("button", { name: "Scan again" }).click();
+  await expect(review).toBeVisible();
+  await review.getByRole("button", { name: "Keep everything" }).click();
+  await expect(review).toBeHidden();
+  expect(calls).toEqual([{ step: "apply", use: [] }]);
+  await expect(page.getByText("Kept the brand as it was")).toBeVisible();
+});
+
+test("Scan again with nothing changed says so", async ({ page }) => {
+  const { setBrand } = await setup(page, { brand: READY });
+  await stubRescan(page, setBrand, { changes: [] });
+  await ready(page, "/brand");
+  await page.getByRole("button", { name: "Scan again" }).click();
+  await page
+    .getByRole("dialog", { name: "Scan obuhealth.com again?" })
+    .getByRole("button", { name: "Scan again" })
+    .click();
+  await expect(page.getByText("Nothing’s changed")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /changed a little/ })).toBeHidden();
+});
+
+test("a re-scan that stopped part way: Carry on, or Drop it", async ({ page }) => {
+  const stopped = {
+    ...READY,
+    pending: { ...WAITING.pending, finished_at: undefined, steps: { site: "done" }, changes: [] },
+  };
+  const { setBrand } = await setup(page, { brand: stopped });
+  const calls = await stubRescan(page, setBrand);
+  await ready(page, "/brand");
+  await expect(page.getByRole("heading", { name: "Scan again stopped part way" })).toBeVisible();
+  await page.getByRole("button", { name: "Drop it" }).click();
+  await expect(page.getByRole("heading", { name: "Scan again stopped part way" })).toBeHidden();
+  expect(calls.map((c) => c.step)).toEqual(["discard"]);
+
+  setBrand(stopped);
+  await page.reload();
+  await page.getByRole("button", { name: "Carry on" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "OBU Health’s brand changed a little" }),
+  ).toBeVisible();
+  expect(calls.map((c) => c.step)).toEqual(["discard", "voice", "photos", "finish"]);
+});
+
+test("History: who changed what, newest first", async ({ page }, info) => {
+  await setup(page, { brand: READY });
+  const who = { full_name: "Fatima Noor" };
+  await page.route("**/rest/v1/brand_events**", (r) =>
+    r.fulfill(
+      json([
+        {
+          id: 5,
+          kind: "apply_changes",
+          parts: ["look"],
+          detail: { applied: ["logo", "accent colour"], kept: ["4 photos"], credits: 3 },
+          created_at: "2026-12-01T09:05:00Z",
+          actor: who,
+        },
+        {
+          id: 4,
+          kind: "scan",
+          parts: [],
+          detail: { again: true, changes: 0, credits: 1 },
+          created_at: "2026-11-30T15:20:00Z",
+          actor: { full_name: "Ryan Lee" },
+        },
+        {
+          id: 3,
+          kind: "confirm",
+          parts: ["voice", "rules"],
+          detail: null,
+          created_at: "2026-11-27T11:00:00Z",
+          actor: who,
+        },
+        {
+          id: 2,
+          kind: "edit",
+          parts: ["look"],
+          detail: null,
+          created_at: "2026-11-26T12:00:00Z",
+          actor: who,
+        },
+        {
+          id: 1,
+          kind: "scan",
+          parts: ["look", "voice", "pillars"],
+          detail: null,
+          created_at: "2026-11-26T10:00:00Z",
+          actor: null,
+        },
+      ]),
+    ),
+  );
+  await ready(page, "/brand");
+  await page.getByRole("button", { name: "History" }).click();
+  const drawer = page.getByRole("dialog", { name: "Brand history" });
+  await expect(drawer.getByRole("listitem")).toHaveCount(5);
+  await expect(drawer.getByText("Fatima used the new logo and accent colour")).toBeVisible();
+  await expect(drawer.getByText("Kept: 4 photos")).toBeVisible();
+  await expect(drawer.getByText("Ryan scanned again: nothing had changed")).toBeVisible();
+  await expect(drawer.getByText("Fatima confirmed the voice and rules")).toBeVisible();
+  await expect(drawer.getByText("Someone found the brand with a scan")).toBeVisible();
+  if (!isPhone(page))
+    await expect(drawer).toHaveScreenshot(`brand-history-${info.project.name}.png`);
+});
