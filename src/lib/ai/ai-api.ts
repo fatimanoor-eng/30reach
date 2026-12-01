@@ -134,6 +134,9 @@ export type PlanFacts = {
   bestFormat: string | null;
   bestTime: string | null;
   boardIdeas: number;
+  /** B5: "brand" = no saved pull yet, planned from the brand's pillars and the dates. */
+  basis?: "pull" | "brand";
+  pillars?: number;
 };
 export type MonthPlan = {
   from: string;

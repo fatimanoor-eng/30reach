@@ -2,6 +2,11 @@
 // handle, the credits check, brand row writes, and resolving a site's font to one Studio can use.
 
 import {
+  imageSize,
+  PHOTO_MAX_BYTES,
+  PHOTO_TYPES,
+  sha256Hex,
+  sitePhotoOk,
   cleanFamily,
   googleCssUrl,
   safeFamily,
@@ -89,4 +94,42 @@ export async function resolveFont(raw: string | null, role: "heading" | "body"):
       if (await onGoogleFonts(family, weight)) return { family, weight };
   }
   return standInFor(family, role);
+}
+
+// ───────────────────────────────────────────── website photos (B5)
+
+export type SitePhoto = { bytes: Uint8Array; type: string; hash: string };
+
+/**
+ * Downloads the site's candidate pictures (4 at a time) and keeps real photos: JPEG / WebP (what the
+ * brand-assets bucket takes; WebP is asked for), ≤ 300 KB as delivered (rule 8), and big enough by the
+ * file's own header (no decoding). Stops at `max`. No credits: plain downloads from their site.
+ */
+export async function fetchSitePhotos(urls: readonly string[], max: number): Promise<SitePhoto[]> {
+  const out: SitePhoto[] = [];
+  for (let i = 0; i < urls.length && out.length < max; i += 4) {
+    const batch = await Promise.all(
+      urls.slice(i, i + 4).map(async (url) => {
+        try {
+          const res = await fetch(url, {
+            headers: { Accept: "image/webp,image/jpeg;q=0.9,*/*;q=0.5" },
+            signal: AbortSignal.timeout(15_000),
+          });
+          const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+          if (!res.ok || !PHOTO_TYPES.test(type)) {
+            await res.body?.cancel();
+            return null;
+          }
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          if (bytes.byteLength > PHOTO_MAX_BYTES || !sitePhotoOk(imageSize(bytes))) return null;
+          return { bytes, type, hash: await sha256Hex(bytes) };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const p of batch)
+      if (p && out.length < max && !out.some((x) => x.hash === p.hash)) out.push(p);
+  }
+  return out;
 }

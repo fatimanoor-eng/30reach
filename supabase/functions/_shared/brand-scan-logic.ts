@@ -33,7 +33,10 @@ export type ScanProblem =
   | { part: "colours"; reason: "few" }
   | { part: "font"; role: "heading" | "body"; original: string }
   | { part: "voice"; reason: "ai" | "no_text" }
-  | { part: "photos"; reason: "no_handle" | "not_found" | "blocked" | "none_saved" };
+  | {
+      part: "photos";
+      reason: "no_handle" | "not_found" | "blocked" | "none_saved" | "none_on_site";
+    };
 
 // ───────────────────────────────────────────── colours
 
@@ -321,7 +324,7 @@ export type ScanNotes = {
   by?: string;
   started_at?: string;
   finished_at?: string;
-  sources?: { website?: string | null; instagram?: string | null };
+  sources?: { website?: string | null; instagram?: string | null; photos?: PhotoSource[] };
   steps?: Partial<Record<Exclude<ScanStep, "finish">, "done" | "failed" | "skipped">>;
   found?: { logos?: number; colours?: number; fonts?: string[]; pillars?: number; photos?: number };
   credits?: number;
@@ -380,7 +383,14 @@ export function textFingerprint(text: string): Promise<string> {
 }
 
 export type ScanVoiceValue = ScanVoice["voice"];
-export type PendingPhoto = { path: string; hash: string; bytes: number; type: string };
+export type PendingPhoto = {
+  path: string;
+  hash: string;
+  bytes: number;
+  type: string;
+  /** B5: where it came from (older pending scans: Instagram). */
+  source?: PhotoSource;
+};
 
 /** One row of 18h. Ids are stable so the browser can say which ones to use. */
 export type PendingChange =
@@ -405,7 +415,7 @@ export type Pending = {
   by?: string;
   started_at?: string;
   finished_at?: string;
-  sources?: { website?: string | null; instagram?: string | null };
+  sources?: { website?: string | null; instagram?: string | null; photos?: PhotoSource[] };
   steps?: Partial<Record<"site" | "voice" | "photos", "done" | "same" | "failed" | "skipped">>;
   credits?: number;
   changes?: PendingChange[];
@@ -543,3 +553,124 @@ export function pendingFiles(
         : [],
   );
 }
+
+// ───────────────────────────────────────────── Website photos (B5)
+
+/** Where the scan takes photos from (the team picks one or both; Instagram costs 2 credits). */
+export type PhotoSource = "website" | "instagram";
+export const MAX_SITE_PHOTOS = 8;
+
+/** The team's choice from a request: website and / or Instagram; nothing valid → both (the old default). */
+export function photoChoice(v: unknown): PhotoSource[] {
+  const list = Array.isArray(v)
+    ? (["website", "instagram"] as const).filter((x) => v.includes(x))
+    : [];
+  return list.length ? [...list] : ["website", "instagram"];
+}
+
+/** Page decoration, not photos: background glows, blurs, gradients, patterns, dividers. */
+const DECORATION =
+  /(^|[-_/])(bg|backgrounds?|glow|blur|gradient|pattern|texture|overlay|divider|shape|wave|noise|grain)([-_.]|$)/i;
+const NOT_A_PHOTO =
+  /logo|icon|favicon|sprite|badge|payment|visa|master-?card|paypal|amex|apple-?pay|google-?pay|klarna|afterpay|trustpilot|stars?[-_.]|rating|arrow|chevron|caret|placeholder|spacer|pixel|tracking|spinner|loader|flag|emoji|qr-?code|app-?store|google-?play|social|instagram|facebook|tiktok|youtube|twitter|linkedin|pinterest/i;
+
+/**
+ * The page's own pictures from its markdown (the scrape we already do, so 0 credits): hero, product and
+ * team images. Icons, logos, payment marks, SVG / GIF / ICO and tiny Shopify sizes are left out; Shopify
+ * images are asked for at 1000 px. Relative links are made absolute. In page order, no repeats.
+ */
+export function siteImageCandidates(
+  markdown: string,
+  pageUrl: string,
+  /** The site's logo / icon URLs (from branding): never offered as photos. */
+  exclude: readonly string[] = [],
+  max = 16,
+): string[] {
+  const out: string[] = [];
+  const pathOf = (u: string) => {
+    try {
+      const x = new URL(u, pageUrl);
+      return `${x.host}${x.pathname}`;
+    } catch {
+      return u;
+    }
+  };
+  const seen = new Set<string>(exclude.map(pathOf));
+  const re = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
+  for (const m of markdown.matchAll(re)) {
+    const [, alt, raw] = m;
+    let url: URL;
+    try {
+      url = new URL(raw, pageUrl);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(url.protocol)) continue;
+    if (/\.(svg|gif|ico)$/i.test(url.pathname)) continue;
+    if (NOT_A_PHOTO.test(url.pathname) || NOT_A_PHOTO.test(alt)) continue;
+    const file = url.pathname.split("/").pop() ?? "";
+    if (DECORATION.test(file.replace(/\.[a-z0-9]+$/i, ""))) continue;
+    const shopify = url.pathname.includes("/cdn/shop/") || url.host === "cdn.shopify.com";
+    if (shopify) {
+      // Old Shopify size suffixes ("_300x", "_96x", "_small") are part of the file name: drop them
+      // and ask for 1000 px instead.
+      url.pathname = url.pathname.replace(
+        /_(\d+x\d*|x\d+|pico|icon|thumb|small|compact|medium|large|grande|original|master)(?=\.[a-z0-9]+$)/i,
+        "",
+      );
+      const w = Number(url.searchParams.get("width") ?? url.searchParams.get("w") ?? 0);
+      if (w && w < 300) continue;
+      url.searchParams.set("width", "1000");
+      url.searchParams.delete("height");
+      url.searchParams.delete("crop");
+    }
+    const key = `${url.host}${url.pathname}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(url.toString());
+    if (out.length === max) break;
+  }
+  return out;
+}
+
+/** Width and height from a JPEG, PNG or WebP file's header (no decoding); null if it can't tell. */
+export function imageSize(b: Uint8Array): { width: number; height: number } | null {
+  const u16 = (i: number) => (b[i] << 8) | b[i + 1];
+  const le16 = (i: number) => b[i] | (b[i + 1] << 8);
+  const le24 = (i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+  if (b[0] === 0x89 && b[1] === 0x50) {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return b.length >= 24 ? { width: dv.getUint32(16), height: dv.getUint32(20) } : null;
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1];
+      const len = u16(i + 2);
+      // SOF0–SOF15, except DHT (C4), JPG (C8) and DAC (CC)
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+        return { height: u16(i + 5), width: u16(i + 7) };
+      i += 2 + len;
+    }
+    return null;
+  }
+  const tag = String.fromCharCode(...b.slice(0, 4), ...b.slice(8, 12));
+  if (tag === "RIFFWEBP" && b.length >= 30) {
+    const chunk = String.fromCharCode(...b.slice(12, 16));
+    if (chunk === "VP8 ") return { width: le16(26) & 0x3fff, height: le16(28) & 0x3fff };
+    if (chunk === "VP8L") {
+      const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === "VP8X") return { width: le24(24) + 1, height: le24(27) + 1 };
+  }
+  return null;
+}
+
+/** Big enough to be a real photo (not a thumbnail or a thin banner strip). */
+export const sitePhotoOk = (s: { width: number; height: number } | null) =>
+  !!s &&
+  Math.min(s.width, s.height) >= 300 &&
+  Math.max(s.width, s.height) >= 500 &&
+  Math.max(s.width, s.height) / Math.min(s.width, s.height) <= 3.5;

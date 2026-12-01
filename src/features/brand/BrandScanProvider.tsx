@@ -7,7 +7,13 @@ import { clientPath } from "../../lib/client-path";
 import { plural } from "../../lib/format";
 import { CREDITS_QUERY_KEY } from "../../lib/useCredits";
 import { assetsKey, brandKey, historyKey, runScanStep, scanErrorText } from "./brand-api";
-import { rescanStepsLeft, type ScanNotes, type ScanStep, scanStepsLeft } from "./brand-rules";
+import {
+  readsInstagram,
+  rescanStepsLeft,
+  type ScanNotes,
+  type ScanStep,
+  scanStepsLeft,
+} from "./brand-rules";
 import { BrandScanDialog } from "./BrandScanDialog";
 import { type ScanApi, ScanContext, type ScanOwner, type ScanState } from "./scan-context";
 
@@ -59,7 +65,7 @@ export function BrandScanProvider({ children }: { children: ReactNode }) {
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i];
           set(step, "running", null);
-          const r = await runScanStep(owner.id, step, owner.again);
+          const r = await runScanStep(owner.id, step, owner.again, owner.photos);
           refresh(owner.id);
           if (r.kind === "unreadable") {
             // The site didn't answer: the brand is back to 18a (Find the brand / a starter look).
@@ -141,7 +147,11 @@ export function BrandScanProvider({ children }: { children: ReactNode }) {
       state,
       start: (owner, notes) => {
         cardOpen.current = true;
-        void drive(owner, scanStepsLeft(notes, !!owner.instagram), notes);
+        void drive(
+          owner,
+          scanStepsLeft(notes, readsInstagram(owner.instagram, owner.photos)),
+          notes,
+        );
       },
       startAgain: (owner, pending) => {
         cardOpen.current = true;
@@ -150,7 +160,7 @@ export function BrandScanProvider({ children }: { children: ReactNode }) {
         const steps = Object.fromEntries(
           Object.entries(pending?.steps ?? {}).map(([k, v]) => [k, v === "same" ? "done" : v]),
         ) as ScanNotes["steps"];
-        void drive(again, rescanStepsLeft(pending, !!owner.instagram), {
+        void drive(again, rescanStepsLeft(pending, readsInstagram(owner.instagram, owner.photos)), {
           steps,
           credits: pending?.credits ?? 0,
         });

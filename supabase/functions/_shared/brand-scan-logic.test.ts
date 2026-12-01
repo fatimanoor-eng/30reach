@@ -5,8 +5,12 @@ import {
   cleanFamily,
   colourChanges,
   fontsChange,
+  imageSize,
   newPhotos,
   partsOf,
+  photoChoice,
+  siteImageCandidates,
+  sitePhotoOk,
   type PendingChange,
   pendingFiles,
   pillarsChange,
@@ -375,5 +379,85 @@ describe("scan again: what changed", () => {
       { bucket: "client-logos", path: "c/pending-logo-1.png" },
       { bucket: "brand-assets", path: "c/pending-ig-1.jpg" },
     ]);
+  });
+});
+
+// ───────────────────────────────────────────── B5: website photos
+
+describe("website photos", () => {
+  it("the team's choice: website, Instagram or both (both if nothing valid)", () => {
+    expect(photoChoice(["website"])).toEqual(["website"]);
+    expect(photoChoice(["instagram", "website", "x"])).toEqual(["website", "instagram"]);
+    expect(photoChoice(undefined)).toEqual(["website", "instagram"]);
+    expect(photoChoice([])).toEqual(["website", "instagram"]);
+  });
+
+  it("finds the page's real pictures; drops logos, icons, payment marks and decoration", () => {
+    const md = [
+      "![All the Best,](https://www.all-the-best.co/cdn/shop/files/ATB-STAMP.png?v=1&width=600)",
+      "![](https://www.all-the-best.co/cdn/shop/files/Holiday_Boxes.jpg?v=1&width=3840)",
+      "![](https://www.all-the-best.co/cdn/shop/files/Holiday_Boxes_300x.jpg?v=1)", // same picture, smaller
+      "![Payment](https://www.all-the-best.co/cdn/shop/files/payment_card_large.png?v=1)",
+      "![Instagram](https://www.all-the-best.co/cdn/shop/files/Frame_349_96x.svg?v=1)",
+      "![](/assets/bg-glow-wide.webp)",
+      "![](/assets/meal-card.webp)",
+      "![](https://www.all-the-best.co/cdn/shop/files/tiny.png?width=120)",
+      '![Gift box "deluxe"](https://cdn.example.com/box.jpg "Box")',
+      "![](data:image/png;base64,AAAA)",
+    ].join("\n");
+    expect(
+      siteImageCandidates(md, "https://www.all-the-best.co", [
+        "https://www.all-the-best.co/cdn/shop/files/ATB-STAMP.png?v=2",
+      ]),
+    ).toEqual([
+      "https://www.all-the-best.co/cdn/shop/files/Holiday_Boxes.jpg?v=1&width=1000",
+      "https://www.all-the-best.co/assets/meal-card.webp",
+      "https://cdn.example.com/box.jpg",
+    ]);
+  });
+
+  it("works on a real home page (fixture): product and gift photos, not the logo", () => {
+    const md = site.data.markdown as string;
+    const found = siteImageCandidates(md, "https://www.all-the-best.co", [site.data.branding.logo]);
+    expect(found.length).toBeGreaterThanOrEqual(6);
+    expect(found.some((u) => u.includes("STAMP"))).toBe(false);
+    expect(found.every((u) => !/\.svg|icon/i.test(u))).toBe(true);
+  });
+
+  it("reads sizes from JPEG, PNG and WebP headers", () => {
+    const png = new Uint8Array(24);
+    png.set([0x89, 0x50, 0x4e, 0x47], 0);
+    new DataView(png.buffer).setUint32(16, 1200);
+    new DataView(png.buffer).setUint32(20, 800);
+    expect(imageSize(png)).toEqual({ width: 1200, height: 800 });
+
+    // JPEG: SOI, an APP0 segment, then SOF0 with height 750 and width 1000
+    const jpg = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0xee,
+      0x03, 0xe8, 0x03,
+    ]);
+    expect(imageSize(jpg)).toEqual({ width: 1000, height: 750 });
+
+    // WebP VP8X: canvas width-1 and height-1 as 24-bit little-endian at 24 and 27
+    const webp = new Uint8Array(30);
+    webp.set(
+      [..."RIFF"].map((c) => c.charCodeAt(0)),
+      0,
+    );
+    webp.set(
+      [..."WEBPVP8X"].map((c) => c.charCodeAt(0)),
+      8,
+    );
+    webp.set([0xe7, 0x03, 0x00, 0xdf, 0x02, 0x00], 24); // 999+1 × 735+1
+    expect(imageSize(webp)).toEqual({ width: 1000, height: 736 });
+
+    expect(imageSize(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+
+  it("keeps real photos, not thumbnails or thin banner strips", () => {
+    expect(sitePhotoOk({ width: 1000, height: 750 })).toBe(true);
+    expect(sitePhotoOk({ width: 911, height: 188 })).toBe(false); // a strip
+    expect(sitePhotoOk({ width: 200, height: 200 })).toBe(false); // too small
+    expect(sitePhotoOk(null)).toBe(false);
   });
 });

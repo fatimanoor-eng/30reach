@@ -37,6 +37,7 @@ import {
   changesWaiting,
   hasVoice,
   listWords,
+  readsInstagram,
   rescanStopped,
   scanCostLabel,
   isSetUp,
@@ -61,6 +62,8 @@ import { BrandSetup } from "./BrandSetup";
 import { EditLookDrawer } from "./EditLookDrawer";
 import { starterLook } from "./starter-looks";
 import { StarterLookPicker } from "./StarterLookPicker";
+import { PhotoChoice } from "./PhotoChoice";
+import { defaultPhotos, type PhotoSource } from "./brand-rules";
 
 type Editor = "look" | "voice" | "pillars" | "rules" | "rules-new" | null;
 type Section = "competitors" | "pillars" | "voice" | "assets" | "rules" | null;
@@ -99,6 +102,8 @@ export function BrandPage() {
   const [reviewClosedFor, setReviewClosedFor] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // B5: photos from the website, Instagram or both (null = the default for this client).
+  const [photoPick, setPhotoPick] = useState<PhotoSource[] | null>(null);
   // B4: Next to competitors + pillar stats, from the latest real pull (made once per pull).
   const path = useClientPath();
   const pulls = useSavedPulls();
@@ -204,13 +209,17 @@ export function BrandPage() {
   // A scan running or stopped part way (read before the isSetUp guard narrows `b`).
   const scanning = b?.status === "scanning" ? b : null;
   const setUp = isSetUp(b);
+  const photoSources = photoPick ?? defaultPhotos(instagram);
   const owner = {
     id: clientId!,
     slug: client.data!.slug,
     shortName,
     website: d.website,
     instagram,
+    photos: photoSources,
   };
+  /** A stopped scan carries on with the photo choice it started with. */
+  const ownerFor = (saved?: PhotoSource[]) => (saved ? { ...owner, photos: saved } : owner);
   const scanHere = scanningHere(scan.state, clientId);
   const problems = setUp ? openProblems(b, { photos: photos.length, logos: logos.length }) : [];
   const photosProblem = setUp ? b.scan?.problems?.find((p) => p.part === "photos") : undefined;
@@ -226,7 +235,7 @@ export function BrandPage() {
   function scanAgain() {
     if (!setUp) return;
     if (waiting.length) return setReviewClosedFor(null);
-    if (rescanStopped(b)) return scan.startAgain(owner, b.pending);
+    if (rescanStopped(b)) return scan.startAgain(ownerFor(b.pending?.sources?.photos), b.pending);
     setAskAgain(true);
   }
 
@@ -365,7 +374,7 @@ export function BrandPage() {
           running={scanHere}
           name={shortName}
           onShow={scan.showCard}
-          onContinue={() => scan.start(owner, scanning.scan)}
+          onContinue={() => scan.start(ownerFor(scanning.scan?.sources?.photos), scanning.scan)}
           onStartOver={() => setPicker(true)}
         />
       ) : !setUp ? (
@@ -378,6 +387,8 @@ export function BrandPage() {
           onSeeLooks={() => setPicker(true)}
           onFind={() => scan.start(owner)}
           finding={scanHere}
+          photos={photoSources}
+          onPhotosChange={setPhotoPick}
         />
       ) : (
         <div className="flex flex-col gap-4 md:gap-6">
@@ -385,7 +396,7 @@ export function BrandPage() {
             <RescanBar
               waiting={stoppedAgain ? null : waiting.length}
               onReview={() => setReviewClosedFor(null)}
-              onCarryOn={() => scan.startAgain(owner, b.pending)}
+              onCarryOn={() => scan.startAgain(ownerFor(b.pending?.sources?.photos), b.pending)}
               onDiscard={() => discardRescan.mutate()}
               busy={discardRescan.isPending}
             />
@@ -575,7 +586,7 @@ export function BrandPage() {
             open={askAgain}
             onClose={() => setAskAgain(false)}
             title={`Scan ${site} again?`}
-            description={`Blip reads the website${instagram ? " and Instagram" : ""} again (${scanCostLabel(!!instagram)}). Nothing changes until you pick what to use.`}
+            description={`Blip reads the website${readsInstagram(instagram, photoSources) ? " and Instagram" : ""} again (${scanCostLabel(readsInstagram(instagram, photoSources))}). Nothing changes until you pick what to use.`}
             primary={{
               label: "Scan again",
               onClick: () => {
@@ -583,7 +594,9 @@ export function BrandPage() {
                 scan.startAgain(owner);
               },
             }}
-          />
+          >
+            <PhotoChoice value={photoSources} onChange={setPhotoPick} instagram={instagram} />
+          </ResponsiveDialog>
           <ModalPresence open={reviewOpen}>
             {b.pending && (
               <WhatChangedDialog

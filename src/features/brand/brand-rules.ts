@@ -47,7 +47,12 @@ export type ScanProblem =
   | { part: "colours"; reason: "few" }
   | { part: "font"; role: "heading" | "body"; original: string }
   | { part: "voice"; reason: "ai" | "no_text" }
-  | { part: "photos"; reason: "no_handle" | "not_found" | "blocked" | "none_saved" };
+  | {
+      part: "photos";
+      reason: "no_handle" | "not_found" | "blocked" | "none_saved" | "none_on_site";
+    };
+/** B5: where the scan takes photos from (the team picks one or both). */
+export type PhotoSource = "website" | "instagram";
 export type ScanFound = {
   logos?: number;
   colours?: number;
@@ -59,7 +64,7 @@ export type ScanNotes = {
   by?: string;
   started_at?: string;
   finished_at?: string;
-  sources?: { website?: string | null; instagram?: string | null };
+  sources?: { website?: string | null; instagram?: string | null; photos?: PhotoSource[] };
   steps?: Partial<Record<Exclude<ScanStep, "finish">, "done" | "failed" | "skipped">>;
   found?: ScanFound;
   credits?: number;
@@ -358,9 +363,12 @@ export function scanChecklist(
   found: ScanFound,
   steps: ScanNotes["steps"],
   current: ScanStep | null,
+  /** The scan reads Instagram photos (a handle, and the team chose Instagram). */
   hasInstagram: boolean,
   /** Scan again (B3): done rows say "Checked"; what changed is shown after (18h). */
   again = false,
+  /** B5: the team chose the website's photos too (they come with the website read). */
+  fromWebsite = false,
 ): ChecklistRow[] {
   const s = steps ?? {};
   const siteDone = s.site === "done";
@@ -410,21 +418,42 @@ export function scanChecklist(
       "Writing…",
       s.voice === "failed" ? (again ? "Couldn’t check" : "Write it after") : null,
     ),
-    row(
-      "photos",
-      "Photos",
-      s.photos === "done",
-      current === "photos",
-      n(found.photos, "photo", "photos"),
-      "Copying…",
-      !hasInstagram
-        ? "No Instagram"
-        : s.photos === "failed" || s.photos === "skipped"
-          ? "Couldn’t get them"
-          : null,
-    ),
+    hasInstagram
+      ? row(
+          "photos",
+          "Photos",
+          s.photos === "done",
+          current === "photos",
+          n(found.photos, "photo", "photos"),
+          "Copying…",
+          s.photos === "failed" || s.photos === "skipped"
+            ? found.photos
+              ? null
+              : "Couldn’t get them"
+            : null,
+        )
+      : fromWebsite
+        ? // Website photos only: they arrive with the website read.
+          row(
+            "photos",
+            "Photos",
+            siteDone,
+            false,
+            n(found.photos, "photo", "photos"),
+            "",
+            siteDone && !found.photos && !again ? "None on their site" : null,
+          )
+        : row("photos", "Photos", false, false, "", "", "No Instagram"),
   ];
 }
+
+/** B5: the photo choice to start with: both when there's an Instagram handle, else the website. */
+export const defaultPhotos = (instagram: string | null): PhotoSource[] =>
+  instagram ? ["website", "instagram"] : ["website"];
+
+/** Does this scan read Instagram? A handle, and the team chose Instagram photos (B5). */
+export const readsInstagram = (instagram: string | null | undefined, photos?: PhotoSource[]) =>
+  !!instagram && (photos ?? ["website", "instagram"]).includes("instagram");
 
 /** Rough cost shown before and during a scan (decision 1 Dec): website 1, Instagram 2. */
 export const scanCostLabel = (hasInstagram: boolean) =>
@@ -481,7 +510,9 @@ export function openProblems(
           ? "Their Instagram account wasn’t found"
           : photos.reason === "none_saved"
             ? "Their Instagram photos couldn’t be copied"
-            : "Instagram blocked the visit";
+            : photos.reason === "none_on_site"
+              ? "Their website had no photos Blip could use"
+              : "Instagram blocked the visit";
     out.push({
       part: "photos",
       text: `${why}, so there are no photos yet.`,
@@ -514,7 +545,13 @@ export const notFreeFont = (fonts: Partial<BrandFonts>) =>
 
 // ───────────────────────────────────────────── Scan again (B3: 18h) and history
 
-export type PendingPhoto = { path: string; hash: string; bytes: number; type: string };
+export type PendingPhoto = {
+  path: string;
+  hash: string;
+  bytes: number;
+  type: string;
+  source?: PhotoSource;
+};
 export type PendingChange =
   | {
       id: "logo";
@@ -532,7 +569,7 @@ export type Pending = {
   by?: string;
   started_at?: string;
   finished_at?: string;
-  sources?: { website?: string | null; instagram?: string | null };
+  sources?: { website?: string | null; instagram?: string | null; photos?: PhotoSource[] };
   steps?: Partial<Record<"site" | "voice" | "photos", "done" | "same" | "failed" | "skipped">>;
   credits?: number;
   changes?: PendingChange[];
@@ -598,10 +635,12 @@ export function unchangedRows(p: Pending): QuietRow[] {
     steps.voice === "done" || steps.voice === "same",
     "Couldn’t check this time",
   );
+  // A re-scan from before B5 has no choice saved: it only read Instagram.
+  const fromSite = (p.sources?.photos ?? ["instagram"]).includes("website");
   add(
     "photos",
     "Photos",
-    steps.photos === "done",
+    steps.photos === "done" || (steps.photos === "skipped" && fromSite && steps.site === "done"),
     steps.photos === "skipped" ? "No Instagram account" : "Instagram blocked the visit",
   );
   return rows;

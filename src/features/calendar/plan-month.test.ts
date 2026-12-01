@@ -43,6 +43,23 @@ describe("planEvents: code rules + Nager, never AI", () => {
 });
 
 describe("factChips", () => {
+  it("B5: no saved pull → based on the client's pillars and dates", () => {
+    expect(
+      factChips(
+        { events: 2, bestFormat: null, bestTime: null, boardIdeas: 0, basis: "brand", pillars: 4 },
+        "December",
+        "ABCU",
+      ),
+    ).toEqual(["Based on ABCU’s pillars and dates", "2 events in December"]);
+    expect(
+      factChips(
+        { events: 0, bestFormat: null, bestTime: null, boardIdeas: 1, basis: "brand", pillars: 0 },
+        "December",
+        "ABCU",
+      )[0],
+    ).toBe("Based on ABCU’s dates (no pillars or pull yet)");
+  });
+
   it("reads like the 10 frame", () => {
     expect(
       factChips(
@@ -97,6 +114,9 @@ describe("ideaFromSuggestion: idea board, never the calendar", () => {
 });
 
 describe("planLoadingLines: what Blip/Scanning says while planning", () => {
+  it("B5: no saved pull → the brand, not competitors", () => {
+    expect(planLoadingLines("December", false)[1]).toBe("Reading the brand’s pillars…");
+  });
   it("events, competitors, then writing, in turn", () => {
     expect(planLoadingLines("the next 30 days")).toEqual([
       "Scanning the events in the next 30 days…",

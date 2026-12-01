@@ -160,6 +160,8 @@ export function planSystem(o: {
   /** Round 3: how many ideas and how they're split ("4 instagram, 3 tiktok"); default 6, spread freely. */
   count?: number;
   shares?: { platform: string; ideas: number }[];
+  /** B5: no saved pull yet: plan from the brand (pillars, voice), the dates and general knowledge. */
+  noPull?: boolean;
 }) {
   const count = o.count ?? 6;
   const split = o.shares?.length
@@ -169,9 +171,15 @@ export function planSystem(o: {
 ${FACTS(o.client)}
 ${BLIP_VOICE_JSON}
 ${clientRules(o.ctx)}
-Inputs: upcoming events (holidays, health months, marketing dates), what works for competitors now (<data>, a 30-day pull), and ideas already on the idea board. There is no data from last year, so don't refer to last year.
-Suggest ${count} post ideas. Each is tied to a date from ${o.from} to ${o.to} and has a one-sentence reason grounded in the inputs (an event, a competitor post, a format or time that works, or a board idea).
-Prefer the best-performing formats and posting times from the data. Spread the ideas across those dates, no two on the same day and platform. Never repeat an idea in <already_suggested>. ${split}
+${
+  o.noPull
+    ? `Inputs: the client's brand (<brand>: content pillars and voice), upcoming events (holidays, health months, marketing dates), ideas already on the idea board, and your general knowledge of what works on each platform. There is NO competitor data yet: never mention competitors, their posts, or numbers. There is no data from last year, so don't refer to last year.
+Suggest ${count} post ideas. Each is tied to a date from ${o.from} to ${o.to} and fits one of the pillars where it can. Its reason starts with "Based on" and names the pillar, the date or the board idea it comes from.
+Spread the ideas across those dates, no two on the same day and platform. Never repeat an idea in <already_suggested>. ${split}`
+    : `Inputs: upcoming events (holidays, health months, marketing dates), what works for competitors now (<data>, a 30-day pull), the client's brand (<brand>: content pillars and voice, if set), and ideas already on the idea board. There is no data from last year, so don't refer to last year.
+Suggest ${count} post ideas. Each is tied to a date from ${o.from} to ${o.to} and has a one-sentence reason grounded in the inputs (an event, a competitor post, a format or time that works, a pillar, or a board idea).
+Prefer the best-performing formats and posting times from the data. Spread the ideas across those dates, no two on the same day and platform. Never repeat an idea in <already_suggested>. ${split}`
+}
 Formats: instagram = reel, carousel or image; tiktok = video or carousel; linkedin = text, image, document, video, article (a link post) or poll; facebook = reel, video, image, carousel (an album), article (a link post) or text; x = text, image, video or carousel (several photos); youtube = video or short. LinkedIn ideas are professional: insights, team, research, behind the scenes; not trends. Facebook ideas are warm and community-minded: questions, tips, everyday moments. X ideas are short and timely: a clear take, a quick tip or a question. YouTube ideas are searchable and useful: how-tos, explainers, myths, Q&As; a short is one quick tip or moment. For youtube the title is the video title: keyword first, specific, no clickbait.
 title: max 60 characters. reason: max 140 characters, starting with what it's based on. source_refs: refs of top_posts used ([] if none).
 ${ALL_KEYS}
@@ -179,17 +187,28 @@ ${ALL_KEYS}
 }
 
 export function planUser(o: {
-  summaryJson: string;
+  /** null: no saved pull yet (B5). */
+  summaryJson: string | null;
   events: PlanEvent[];
   boardIdeas: { note: string; platform: string | null; format: string | null }[];
   /** Batch 5: titles from earlier batches of this plan. */
   avoid?: string[];
+  /** B5: the client's pillars and voice (from the Brand page), if set. */
+  brand?: PlanBrand | null;
 }) {
   return `<events>${JSON.stringify(o.events)}</events>
 <board_ideas>${JSON.stringify(o.boardIdeas)}</board_ideas>
-${o.avoid?.length ? `<already_suggested>${JSON.stringify(o.avoid)}</already_suggested>\n` : ""}
-<data>${o.summaryJson}</data>`;
+${o.avoid?.length ? `<already_suggested>${JSON.stringify(o.avoid)}</already_suggested>\n` : ""}${
+    o.brand ? `<brand>${JSON.stringify(o.brand)}</brand>\n` : ""
+  }${o.summaryJson ? `<data>${o.summaryJson}</data>` : "<data>no competitor data yet</data>"}`;
 }
+
+/** B5: what the plan prompt gets from the brand (short: pillars and how they sound). */
+export type PlanBrand = {
+  pillars: { name: string; description: string }[];
+  voice: string;
+  traits: string[];
+};
 
 // ───────────────────────────────────────────── 3. Health-claim check
 /** What each check flags (Slice 17e: the checks follow the client's regulated topics). */

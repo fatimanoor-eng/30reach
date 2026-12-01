@@ -12,6 +12,7 @@ import type {
   BrandFonts,
   BrandPart,
   Pillar,
+  PhotoSource,
   ScanFound,
   ScanNotes,
   ScanProblem,
@@ -224,6 +225,8 @@ export async function runScanStep(
   clientId: string,
   step: ScanStep,
   again = false,
+  /** B5: sent with the site step (the scan remembers it for the photos step). */
+  photos?: PhotoSource[],
 ): Promise<ScanStepResult> {
   const res = await callFunction<{
     status: "ok" | "unreadable";
@@ -233,7 +236,13 @@ export async function runScanStep(
     steps?: ScanNotes["steps"];
     problems?: ScanProblem[];
     changes?: number;
-  }>("scan-site", { mode: "brand", clientId, step, ...(again ? { rescan: true } : {}) });
+  }>("scan-site", {
+    mode: "brand",
+    clientId,
+    step,
+    ...(again ? { rescan: true } : {}),
+    ...(step === "site" && photos ? { photos } : {}),
+  });
   if (res.ok)
     return res.data.status === "unreadable"
       ? { kind: "unreadable", credits: res.data.credits ?? 0 }

@@ -99,9 +99,19 @@ export function planEvents(
   }));
 }
 
-/** The "30reach looked at" chips, from code facts (never the model). `period`: "December", "the next 30 days". */
-export function factChips(facts: PlanFacts, period: string): string[] {
+/**
+ * The "30reach looked at" chips, from code facts (never the model). `period`: "December", "the next 30 days".
+ * B5: without a saved pull the plan comes from the brand, so the first chip says so (`client`: "OBU Health").
+ */
+export function factChips(facts: PlanFacts, period: string, client = "the client"): string[] {
+  const basis =
+    facts.basis === "brand"
+      ? facts.pillars
+        ? `Based on ${client}’s pillars and dates`
+        : `Based on ${client}’s dates (no pillars or pull yet)`
+      : null;
   return [
+    basis,
     facts.events === 0
       ? `No events in ${period}`
       : `${facts.events} ${facts.events === 1 ? "event" : "events"} in ${period}`,
@@ -137,9 +147,10 @@ export function ideaFromSuggestion(s: PlanSuggestion): NewIdea {
 }
 
 /** While Blip plans: Blip/Scanning with these lines, one after another (they loop). */
-export const planLoadingLines = (period: string) => [
+export const planLoadingLines = (period: string, hasPull = true) => [
   `Scanning the events in ${period}…`,
-  "Checking what’s working for competitors…",
+  // B5: without a saved pull Blip plans from the brand, not from competitors.
+  hasPull ? "Checking what’s working for competitors…" : "Reading the brand’s pillars…",
   "Writing ideas…",
 ];
 export const PLAN_LINE_MS = 2200;

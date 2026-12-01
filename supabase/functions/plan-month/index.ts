@@ -8,7 +8,10 @@
 // month, Next month, Custom). More than 15 ideas come as several calls from the browser (each ≈ 6.7K
 // tokens, under Groq's 8K a minute), `avoid` carrying the titles already suggested. An older page's
 // { month } still works (that whole month).
-//   409 { error: "no_pull" } · 429 { error: "rate_limited", retryAfter } · 502 { error: "ai_*" }
+//   429 { error: "rate_limited", retryAfter } · 502 { error: "ai_*" }
+// B5 (1 Dec): no saved pull yet → no error. Blip plans from the brand (pillars, voice), the dates, the
+// board and general knowledge; reasons start "Based on…", there are no source posts, and `facts.basis` is
+// "brand" (the panel says "Based on {client}'s pillars and dates"). The brand goes in with a pull too.
 //
 // Events come from the browser: they're computed by the calendar's code rules + the Nager cache
 // (CALENDAR_EVENTS.md), never by AI. The model only SUGGESTS: nothing is written here. The browser
@@ -31,7 +34,7 @@ import {
   todayContext,
   validatePlan,
 } from "../_shared/ai-logic.ts";
-import { planSystem, planUser } from "../_shared/ai-prompts.ts";
+import { type PlanBrand, planSystem, planUser } from "../_shared/ai-prompts.ts";
 import {
   aiFailure,
   groqJson,
@@ -53,7 +56,7 @@ export default {
     const input = parsePlanInput(await readJson(req), today);
     if ("error" in input) return json(input, 400);
 
-    const [loaded, board] = await Promise.all([
+    const [loaded, board, brandRow, tracked] = await Promise.all([
       loadPull(ctx.supabase, input.clientId, { previous: false }),
       ctx.supabase
         .from("ideas")
@@ -63,24 +66,44 @@ export default {
         .not("note", "is", null)
         .order("created_at", { ascending: false })
         .limit(LIMITS.boardIdeas),
+      ctx.supabase
+        .from("brands")
+        .select("pillars, voice")
+        .eq("client_id", input.clientId)
+        .maybeSingle(),
+      ctx.supabase
+        .from("client_platforms")
+        .select("platform, state")
+        .eq("client_id", input.clientId),
     ]);
-    if (!loaded.ok) return loadFailure(loaded.error);
+    if (!loaded.ok && loaded.error !== "no_pull") return loadFailure(loaded.error);
+    const pull = loaded.ok ? loaded : null;
+    const brand = planBrand(brandRow.data);
+    const clientCtx = await loadClientContext(ctx.supabase, input.clientId);
+    if (!pull && !clientCtx) return loadFailure("no_client");
 
     const boardIdeas = (
       (board.data ?? []) as { note: string; platform: string | null; format: string | null }[]
     )
       .map((i) => ({ ...i, note: clip(i.note, LIMITS.ideaNoteChars) }))
       .filter((i) => i.note);
-    const { refs, labels, json: summaryJson } = buildSummary(loaded.data);
+    const summary = pull ? buildSummary(pull.data) : null;
+    const refs = summary?.refs ?? [];
+    const labels = summary?.labels ?? [];
+    const posts = pull?.data.posts ?? [];
     // Round 3: the count the team picked, split over the client's platforms by competitors' rhythm.
+    // No pull: the client's tracked platforms (else Instagram), evenly.
+    const trackedPlatforms = PLATFORMS.filter((p) =>
+      (tracked.data ?? []).some((r) => r.platform === p && r.state === "on"),
+    );
     const platforms = input.platforms.length
       ? input.platforms
-      : PLATFORMS.filter((p) => loaded.data.posts.some((x) => x.platform === p));
-    const shares = planShares(
-      input.count,
-      platforms,
-      platformCadence(loaded.data.posts, platforms),
-    );
+      : pull
+        ? PLATFORMS.filter((p) => posts.some((x) => x.platform === p))
+        : trackedPlatforms.length
+          ? trackedPlatforms
+          : (["instagram"] as typeof PLATFORMS);
+    const shares = planShares(input.count, platforms, platformCadence(posts, platforms));
     const period = periodLabel(input.from, input.to);
 
     const result = await groqJson({
@@ -89,16 +112,23 @@ export default {
       clientId: input.clientId,
       actor: userIdOf(ctx),
       system: planSystem({
-        client: loaded.data.clientName,
+        client: pull?.data.clientName ?? clientCtx!.name,
         period,
         from: input.from,
         to: input.to,
         today: todayLabel,
-        ctx: (await loadClientContext(ctx.supabase, input.clientId)) ?? undefined,
+        ctx: clientCtx ?? undefined,
         count: input.count,
         shares,
+        noPull: !pull,
       }),
-      user: planUser({ summaryJson, events: input.events, boardIdeas, avoid: input.avoid }),
+      user: planUser({
+        summaryJson: summary?.json ?? null,
+        events: input.events,
+        boardIdeas,
+        avoid: input.avoid,
+        brand,
+      }),
       schema: PLAN_SCHEMA,
       // ~170 tokens per idea plus reasoning: 6 → 2.5K, 10 → 2.5K, 15 → 3.25K (≈ 6.7K with the input,
       // under Groq's 8K a minute).
@@ -129,12 +159,37 @@ export default {
         format: i.format,
         title: i.title,
         reason: i.reason,
-        sources: i.sourcePostIds
-          .map((id) => loaded.posts.get(id))
-          .filter((p) => !!p)
-          .map((p) => sourcePost(p!, loaded.data.brands)),
+        sources: pull
+          ? i.sourcePostIds
+              .map((id) => pull.posts.get(id))
+              .filter((p) => !!p)
+              .map((p) => sourcePost(p!, pull.data.brands))
+          : [],
       })),
-      facts: planFacts(loaded.data.posts, input.events.length, boardIdeas.length),
+      facts: {
+        ...planFacts(posts, input.events.length, boardIdeas.length),
+        basis: pull ? "pull" : "brand",
+        pillars: brand?.pillars.length ?? 0,
+      },
     });
   }),
 };
+
+/** B5: the brand's pillars and voice, short, for the prompt; null when there's nothing to use. */
+function planBrand(row: { pillars?: unknown; voice?: unknown } | null): PlanBrand | null {
+  if (!row) return null;
+  const pillars = (Array.isArray(row.pillars) ? row.pillars : [])
+    .map((p) => p as { name?: unknown; description?: unknown })
+    .filter((p) => typeof p.name === "string" && p.name)
+    .slice(0, 6)
+    .map((p) => ({
+      name: clip(String(p.name), 40),
+      description: clip(typeof p.description === "string" ? p.description : "", 140),
+    }));
+  const v = (row.voice ?? {}) as { description?: unknown; traits?: unknown };
+  const voice = typeof v.description === "string" ? clip(v.description, 300) : "";
+  const traits = Array.isArray(v.traits)
+    ? v.traits.filter((t) => typeof t === "string").slice(0, 5)
+    : [];
+  return pillars.length || voice ? { pillars, voice, traits: traits as string[] } : null;
+}

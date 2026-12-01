@@ -29,6 +29,10 @@ import {
   type PendingChange,
   type PendingPhoto,
   pendingFiles,
+  photoChoice,
+  type PhotoSource,
+  MAX_SITE_PHOTOS,
+  siteImageCandidates,
   PHOTO_MAX_BYTES,
   PHOTO_TYPES,
   photoSources,
@@ -68,6 +72,7 @@ import {
   LOGO_TYPES,
   MAX_LOGOS,
   MAX_PHOTOS,
+  fetchSitePhotos,
   resolveFont,
   saveNotes,
 } from "./scan-io.ts";
@@ -93,7 +98,7 @@ export async function rescan(
   body: Record<string, unknown>,
   actor: string | null,
 ): Promise<Response> {
-  if (step === "site") return siteStep(admin, clientId, website, actor);
+  if (step === "site") return siteStep(admin, clientId, website, photoChoice(body.photos), actor);
   const { data: brand } = await admin
     .from("brands")
     .select("status, palette, fonts, voice, pillars, confirmed, scan, pending")
@@ -179,18 +184,19 @@ async function siteStep(
   admin: SupabaseClient,
   clientId: string,
   website: string | null,
+  photos: PhotoSource[],
   actor: string | null,
 ): Promise<Response> {
   const host = website ? domainOf(website) : null;
   if (!website || !host) return json({ error: "no_website" }, 400);
   const instagram = await instagramHandle(admin, clientId);
-  const gate = await creditsGate(admin, instagram ? SCAN_FLOOR : 2);
+  const gate = await creditsGate(admin, instagram && photos.includes("instagram") ? SCAN_FLOOR : 2);
   if (gate) return gate;
 
   const { data: claimed, error } = await admin.rpc("claim_brand_rescan", {
     p_client: clientId,
     p_actor: actor,
-    p_sources: { website: host, instagram },
+    p_sources: { website: host, instagram, photos },
   });
   if (error) throw new Error(`claim_brand_rescan failed (${error.code})`);
   if (!claimed) {
@@ -268,6 +274,37 @@ async function siteStep(
     }
   }
   changes.push(...colourChanges(brand?.palette ?? [], palette));
+  // B5: the site's photos we don't have yet (0 credits), waiting like everything else.
+  if (photos.includes("website")) {
+    const images = (branding.images ?? {}) as Record<string, unknown>;
+    const exclude = [branding.logo, images.logo, images.favicon, images.appleTouchIcon].filter(
+      (u): u is string => typeof u === "string",
+    );
+    const known = await knownAssets(admin, clientId, "photo");
+    const room = Math.min(MAX_SITE_PHOTOS, MAX_PHOTOS - known.length);
+    const found =
+      room > 0
+        ? await fetchSitePhotos(siteImageCandidates(page.markdown, `https://${host}`, exclude), 16)
+        : [];
+    const knownHashes = new Set(known.map((k) => k.hash).filter((h): h is string => !!h));
+    const items: PendingPhoto[] = [];
+    for (const photo of newPhotos(found, knownHashes).slice(0, Math.max(0, room))) {
+      const ext = photo.type === "image/webp" ? "webp" : "jpg";
+      const path = `${clientId}/pending-web-${crypto.randomUUID()}.${ext}`;
+      const { error: up } = await admin.storage
+        .from("brand-assets")
+        .upload(path, photo.bytes, { contentType: photo.type, upsert: false });
+      if (!up)
+        items.push({
+          path,
+          hash: photo.hash,
+          bytes: photo.bytes.byteLength,
+          type: photo.type,
+          source: "website",
+        });
+    }
+    if (items.length) changes.push({ id: "photos", items });
+  }
   const fontChange = fontsChange(brand?.fonts ?? {}, fonts, brand?.scan?.site_fonts, raw);
   if (fontChange) changes.push(fontChange);
 
@@ -351,7 +388,8 @@ async function photosStep(
     await savePending(admin, clientId, next);
     return reply("photos", next, credits);
   };
-  const handle = await instagramHandle(admin, clientId);
+  const wanted = p.sources?.photos ?? ["website", "instagram"];
+  const handle = wanted.includes("instagram") ? await instagramHandle(admin, clientId) : null;
   if (!handle) return done({ steps: { photos: "skipped" } });
   const gate = await creditsGate(admin, PHOTOS_FLOOR);
   if (gate) return gate;
@@ -383,13 +421,18 @@ async function photosStep(
     );
 
   const known = await knownAssets(admin, clientId, "photo");
-  const room = MAX_PHOTOS - known.length;
+  // Website photos found by the site step wait in the same "photos" change: they take room too.
+  const fromSite = (p.changes ?? []).find((c) => c.id === "photos");
+  const siteItems = fromSite && fromSite.id === "photos" ? fromSite.items : [];
+  const room = MAX_PHOTOS - known.length - siteItems.length;
   const found: { hash: string; bytes: Uint8Array; type: string }[] = [];
   for (const url of photoSources(result.posts, MAX_SCAN_PHOTOS)) {
     const file = await download(url, (t) => PHOTO_TYPES.test(t), PHOTO_MAX_BYTES);
     if (file) found.push({ hash: await sha256Hex(file.bytes), bytes: file.bytes, type: file.type });
   }
-  const knownHashes = new Set(known.map((k) => k.hash).filter((h): h is string => !!h));
+  const knownHashes = new Set(
+    [...known.map((k) => k.hash), ...siteItems.map((x) => x.hash)].filter((h): h is string => !!h),
+  );
   // Never offer more than there's room for (24 photos per client).
   const fresh = newPhotos(found, knownHashes).slice(0, Math.max(0, room));
   const items: PendingPhoto[] = [];
@@ -400,14 +443,22 @@ async function photosStep(
       .from("brand-assets")
       .upload(path, photo.bytes, { contentType: photo.type, upsert: false });
     if (!error)
-      items.push({ path, hash: photo.hash, bytes: photo.bytes.byteLength, type: photo.type });
+      items.push({
+        path,
+        hash: photo.hash,
+        bytes: photo.bytes.byteLength,
+        type: photo.type,
+        source: "instagram",
+      });
   }
   return done(
     {
       steps: { photos: "done" },
       changes: [
         ...(p.changes ?? []).filter((c) => c.id !== "photos"),
-        ...(items.length ? [{ id: "photos" as const, items }] : []),
+        ...(items.length || siteItems.length
+          ? [{ id: "photos" as const, items: [...siteItems, ...items] }]
+          : []),
       ],
     },
     credits,
@@ -523,7 +574,7 @@ async function apply(
       const rows = c.items.slice(0, room).map((x, i) => ({
         client_id: clientId,
         kind: "photo",
-        source: "instagram",
+        source: x.source ?? "instagram",
         bucket: "brand-assets",
         path: x.path,
         bytes: x.bytes,

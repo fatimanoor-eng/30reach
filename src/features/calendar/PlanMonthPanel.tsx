@@ -45,7 +45,7 @@ const formatPerWeek = (n: number) =>
   n < 1.25 ? "once" : `${Math.round(n * 2) / 2} times`.replace(".0 ", " ");
 import { useEventRules } from "./useEventRules";
 import { useHolidays } from "./useHolidays";
-import { useClientPath } from "../../lib/useClient";
+import { useClient, useClientPath } from "../../lib/useClient";
 
 /** Waits Groq's per-minute limit out between batches (at most this long). */
 const BATCH_WAIT_MAX_S = 75;
@@ -87,6 +87,8 @@ export function PlanMonthPanel({
   );
   // How many ideas: starts on a count from competitors' rhythm × the range's length; 3–30.
   const platforms = useClientPlatforms();
+  const client = useClient();
+  const clientName = client.data?.short_name?.trim() || client.data?.name || "the client";
   const saved = useSavedPulls();
   const posts = usePullPosts(saved.data?.latest?.id);
   const postsSettled = !!posts.data || posts.isError || (saved.isFetched && !saved.data?.latest);
@@ -339,7 +341,7 @@ export function PlanMonthPanel({
           <div className="flex flex-col gap-2 rounded-tile bg-bg px-3.5 py-3">
             <p className="mono-label text-muted">30reach looked at</p>
             <ul className="flex flex-wrap gap-1.5">
-              {factChips(plan.data.facts, period).map((c) => (
+              {factChips(plan.data.facts, period, clientName).map((c) => (
                 <li key={c} className="rounded-full bg-surface px-2.5 py-1 font-mono text-label">
                   {c}
                 </li>
@@ -348,7 +350,13 @@ export function PlanMonthPanel({
           </div>
         )}
 
-        {loading && <PlanLoading period={period} progress={progress} />}
+        {loading && (
+          <PlanLoading
+            period={period}
+            progress={progress}
+            hasPull={!!saved.data?.latest || !saved.isFetched}
+          />
+        )}
         {plan.data?.partial && (
           <p role="status" className="text-small text-muted">
             Groq stopped me after {ideas.length} of {count}. Regenerate in a minute for the full
@@ -415,8 +423,16 @@ export function PlanMonthPanel({
 }
 
 /** Blip/Scanning (static for now, animated in Slice 13) with lines that take turns. */
-function PlanLoading({ period, progress }: { period: string; progress: string | null }) {
-  const lines = planLoadingLines(period);
+function PlanLoading({
+  period,
+  progress,
+  hasPull,
+}: {
+  period: string;
+  progress: string | null;
+  hasPull: boolean;
+}) {
+  const lines = planLoadingLines(period, hasPull);
   const [i, setI] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => setI((n) => (n + 1) % lines.length), PLAN_LINE_MS);

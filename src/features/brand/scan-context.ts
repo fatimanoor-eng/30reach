@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Pending, ScanFound, ScanNotes, ScanStep } from "./brand-rules";
+import type { Pending, PhotoSource, ScanFound, ScanNotes, ScanStep } from "./brand-rules";
 
 /** Whose brand is being found (it keeps going when you switch pages or clients, like a pull). */
 export type ScanOwner = {
@@ -11,6 +11,8 @@ export type ScanOwner = {
   instagram: string | null;
   /** Scan again (B3): results wait for Keep / Use new instead of becoming the brand. */
   again?: boolean;
+  /** B5: photos from the website, Instagram or both (the team picks). */
+  photos: PhotoSource[];
 };
 
 /**

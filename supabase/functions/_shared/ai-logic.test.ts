@@ -78,6 +78,7 @@ import {
   claimsSystem,
   hooksSystem,
   planSystem,
+  planUser,
 } from "./ai-prompts.ts";
 import { contextFromRow } from "./client-context.ts";
 
@@ -1190,6 +1191,33 @@ describe("prompts", () => {
     });
     expect(validateAskAnswer(ins, ["id-1", "id-2", "id-3"])?.type).toBe("insight");
     expect(validateAskAnswer(chat, [])?.type).toBe("chat");
+  });
+
+  it("B5: without a pull, Blip plans from the brand and never mentions competitors", () => {
+    const sys = planSystem({
+      client: "ABCU",
+      period: "1–31 Jan 2027",
+      from: "2027-01-01",
+      to: "2027-01-31",
+      today: TODAY,
+      noPull: true,
+      shares: [{ platform: "instagram", ideas: 6 }],
+    });
+    expect(sys).toContain("There is NO competitor data yet");
+    expect(sys).toContain('starts with "Based on"');
+    expect(sys).not.toContain("what works for competitors now");
+    const user = planUser({
+      summaryJson: null,
+      events: [],
+      boardIdeas: [],
+      brand: { pillars: [{ name: "Myths", description: "" }], voice: "Warm.", traits: ["Warm"] },
+    });
+    expect(user).toContain('<brand>{"pillars":[{"name":"Myths","description":""}]');
+    expect(user).toContain("<data>no competitor data yet</data>");
+    // With a pull: the data goes in as before, and the brand too.
+    expect(planUser({ summaryJson: "{}", events: [], boardIdeas: [], brand: null })).toContain(
+      "<data>{}</data>",
+    );
   });
 
   it("plan and claims prompts show complete examples too (for the json_object fallback)", () => {

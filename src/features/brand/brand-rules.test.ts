@@ -16,6 +16,8 @@ import {
   pillarsSummary,
   readableOn,
   applyLabel,
+  defaultPhotos,
+  readsInstagram,
   askToConfirm,
   type BrandEvent,
   changeTitle,
@@ -516,5 +518,50 @@ describe("scan again and history (B3)", () => {
     expect(historyLine(e({ kind: "starter", actor: null })).text).toBe(
       "Someone started from a starter look",
     );
+  });
+});
+
+describe("photos from the website, Instagram or both (B5)", () => {
+  it("Instagram only when there's a handle and the team chose it", () => {
+    expect(readsInstagram("obu", ["website", "instagram"])).toBe(true);
+    expect(readsInstagram("obu", ["website"])).toBe(false);
+    expect(readsInstagram(null, ["instagram"])).toBe(false);
+    expect(readsInstagram("obu", undefined)).toBe(true); // older scans: both
+    expect(defaultPhotos("obu")).toEqual(["website", "instagram"]);
+    expect(defaultPhotos(null)).toEqual(["website"]);
+  });
+
+  it("website photos only: the photos row finishes with the website read", () => {
+    const waiting = scanChecklist({}, {}, "site", false, false, true);
+    expect(waiting[4]).toMatchObject({ state: "next" });
+    const done = scanChecklist(
+      { photos: 6, logos: 1 },
+      { site: "done" },
+      "voice",
+      false,
+      false,
+      true,
+    );
+    expect(done[4]).toMatchObject({ state: "done", note: "6 photos" });
+    const none = scanChecklist(
+      { photos: 0, logos: 1 },
+      { site: "done" },
+      "voice",
+      false,
+      false,
+      true,
+    );
+    expect(none[4]).toMatchObject({ state: "problem", note: "None on their site" });
+  });
+
+  it("18g says when the website had nothing usable", () => {
+    const b = brand({
+      source: "scan",
+      voice: { description: "Calm." },
+      scan: { problems: [{ part: "photos", reason: "none_on_site" }] },
+    });
+    expect(openProblems(b, { photos: 0, logos: 1 })[0]).toMatchObject({
+      note: "No photos yet. Their website had no photos Blip could use.",
+    });
   });
 });

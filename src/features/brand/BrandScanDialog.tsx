@@ -1,7 +1,13 @@
 import { Check } from "lucide-react";
 import { BlipError, BlipScanning } from "../../components/blip/BlipPoses";
 import { ResponsiveDialog } from "../../components/ResponsiveDialog";
-import { type ChecklistRow, scanChecklist, scanCostLabel, scanSourcesLine } from "./brand-rules";
+import {
+  type ChecklistRow,
+  readsInstagram,
+  scanChecklist,
+  scanCostLabel,
+  scanSourcesLine,
+} from "./brand-rules";
 import { useBrandScan } from "./scan-context";
 
 /**
@@ -14,7 +20,8 @@ export function BrandScanDialog() {
   const { state, hideCard, retry, dismiss } = useBrandScan();
   // Shown by BrandScanProvider inside <ModalPresence>; while it slides out the scan may be idle already.
   const run = state.kind === "idle" ? null : state;
-  const hasInstagram = !!run?.owner.instagram;
+  const hasInstagram = readsInstagram(run?.owner.instagram, run?.owner.photos);
+  const fromWebsite = !!run?.owner.photos.includes("website");
   const again = !!run?.owner.again;
   const rows = scanChecklist(
     run?.found ?? {},
@@ -22,6 +29,7 @@ export function BrandScanDialog() {
     run?.current ?? null,
     hasInstagram,
     again,
+    fromWebsite,
   );
   const total = hasInstagram ? 4 : 3; // site, voice, (photos,) finish
   const done = Object.values(run?.steps ?? {}).filter((s) => s !== "skipped").length;
@@ -44,7 +52,11 @@ export function BrandScanDialog() {
             : `Finding ${whose} brand stopped`
           : `Blip’s reading ${whose} brand${again ? " again" : ""}…`
       }
-      description={run ? scanSourcesLine(run.owner.website, run.owner.instagram) : undefined}
+      description={
+        run
+          ? scanSourcesLine(run.owner.website, hasInstagram ? run.owner.instagram : null)
+          : undefined
+      }
       primary={
         failed
           ? { label: "Try again", onClick: retry }

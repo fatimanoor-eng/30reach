@@ -1,6 +1,8 @@
 import { Check } from "lucide-react";
 import { BlipIdle } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
+import { type PhotoSource, readsInstagram } from "./brand-rules";
+import { PhotoChoice } from "./PhotoChoice";
 import { PostPreview } from "./PostPreview";
 import { STARTER_LOOKS } from "./starter-looks";
 
@@ -17,6 +19,8 @@ export function BrandSetup({
   onSeeLooks,
   onFind,
   finding = false,
+  photos,
+  onPhotosChange,
 }: {
   /** "OBU" in "Find OBU’s real brand". */
   name: string;
@@ -28,15 +32,19 @@ export function BrandSetup({
   onFind: () => void;
   /** A scan is running for this client (the button shows it instead of starting another). */
   finding?: boolean;
+  /** B5: photos from the website, Instagram or both. */
+  photos: PhotoSource[];
+  onPhotosChange: (next: PhotoSource[]) => void;
 }) {
   const site = website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? null;
+  const withInstagram = readsInstagram(instagram, photos);
   const reads = site
-    ? instagram
+    ? withInstagram
       ? `Blip reads ${site} and @${instagram} on Instagram, then shows you what it found to check.`
       : `Blip reads ${site}, then shows you what it found to check.`
     : "Blip reads their website and Instagram, then shows you what it found to check.";
   // Decision 1 Dec: website + Instagram ≈ 3 credits; no Instagram handle → website only, 1 credit.
-  const cost = instagram || !site ? "About 3 credits" : "About 1 credit";
+  const cost = withInstagram || !site ? "About 3 credits" : "About 1 credit";
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       <section
@@ -72,6 +80,7 @@ export function BrandSetup({
             </li>
           ))}
         </ul>
+        {site && <PhotoChoice value={photos} onChange={onPhotosChange} instagram={instagram} />}
         <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-2">
           <span id="brand-find-note" className="mono-label text-muted">
             {site ? cost : "Add their website in Client settings first"}
