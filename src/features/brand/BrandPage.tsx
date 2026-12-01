@@ -1,5 +1,11 @@
 import { ChevronRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCompetitors } from "../../lib/useCompetitors";
+import { useClientPath } from "../../lib/useClient";
+import { usePullPosts, useSavedPulls } from "../overview/useOverviewData";
+import { LookError, useMakeLook, usePullLook } from "./look-api";
+import { statsOutOfDate } from "./look-rules";
+import { type LookState, NextToCompetitors, SeeTheirPosts } from "./NextToCompetitors";
 import { PageHeader } from "../../app/PageHeader";
 import { Card } from "../../components/Card";
 import { Drawer } from "../../components/Drawer";
@@ -57,7 +63,7 @@ import { starterLook } from "./starter-looks";
 import { StarterLookPicker } from "./StarterLookPicker";
 
 type Editor = "look" | "voice" | "pillars" | "rules" | "rules-new" | null;
-type Section = "pillars" | "voice" | "assets" | "rules" | null;
+type Section = "competitors" | "pillars" | "voice" | "assets" | "rules" | null;
 
 /**
  * Brand (B1 + B2; Figma 18a–18g, M26). Not set up → two ways in (18a): Find the brand (the scan, 18b) or a
@@ -93,6 +99,15 @@ export function BrandPage() {
   const [reviewClosedFor, setReviewClosedFor] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // B4: Next to competitors + pillar stats, from the latest real pull (made once per pull).
+  const path = useClientPath();
+  const pulls = useSavedPulls();
+  const latestPull = pulls.data?.latest ?? null;
+  const pullPosts = usePullPosts(latestPull?.id);
+  const competitors = useCompetitors();
+  const look = usePullLook(latestPull?.id);
+  const makeLook = useMakeLook(latestPull?.id);
+  const tried = useRef(new Set<string>());
 
   const logos = (assets.data ?? []).filter((a) => a.kind === "logo");
   const photos = (assets.data ?? []).filter((a) => a.kind === "photo");
@@ -108,6 +123,57 @@ export function BrandPage() {
   const failed = client.isError || brand.isError || details.isError;
   const loading = !failed && (!clientId || brand.isPending || details.isPending);
   const b = brand.data;
+
+  const lookInput = (only?: ("style" | "note" | "pillars")[]) =>
+    clientId && latestPull && b && pullPosts.data && competitors.data
+      ? {
+          clientId,
+          pullId: latestPull.id,
+          posts: pullPosts.data,
+          competitors: competitors.data,
+          brand: b,
+          photos,
+          ...(only?.length ? { only } : {}),
+        }
+      : null;
+  // The first time the page opens on a pull that hasn't been compared yet (not in the background).
+  const canMake =
+    isSetUp(b) &&
+    !!latestPull &&
+    look.data === null &&
+    !!pullPosts.data &&
+    !!competitors.data &&
+    !!assets.data &&
+    !makeLook.isPending;
+  useEffect(() => {
+    if (!canMake || !latestPull || tried.current.has(latestPull.id)) return;
+    const input = lookInput();
+    if (!input) return;
+    tried.current.add(latestPull.id);
+    makeLook.mutate(input);
+    // lookInput reads the same data canMake checks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canMake, latestPull?.id]);
+  const lookState: LookState = !latestPull
+    ? pulls.isPending
+      ? { kind: "making" }
+      : { kind: "no_pull" }
+    : look.data
+      ? { kind: "ready", look: look.data }
+      : makeLook.isError
+        ? {
+            kind: "failed",
+            message:
+              makeLook.error instanceof LookError && makeLook.error.code === "rate_limited"
+                ? "Groq asked Blip to slow down. Try again in a minute."
+                : "Blip couldn’t compare the looks right now.",
+          }
+        : { kind: "making" };
+  const redoLook = (only?: ("style" | "note" | "pillars")[]) => {
+    const input = lookInput(only ?? (look.data?.missing.length ? look.data.missing : undefined));
+    if (input) makeLook.mutate(input);
+  };
+  const lookStale = !!look.data && !!b && statsOutOfDate(look.data, b.pillars);
 
   if (failed)
     return (
@@ -365,6 +431,22 @@ export function BrandPage() {
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:gap-6">
               <div className="flex min-w-0 flex-1 flex-col gap-4">
                 <Card
+                  title="Next to competitors"
+                  action={<SeeTheirPosts to={path("/instagram")} />}
+                >
+                  <Lead>
+                    How everyone in {shortName}’s space looks, from their top posts this month.
+                  </Lead>
+                  <NextToCompetitors
+                    state={lookState}
+                    brand={b}
+                    shortName={shortName}
+                    clientLogoUrl={logoUrl}
+                    competitors={competitors.data ?? []}
+                    onRetry={() => redoLook()}
+                  />
+                </Card>
+                <Card
                   title="Content pillars"
                   action={checkAction(
                     "pillars",
@@ -372,8 +454,19 @@ export function BrandPage() {
                     <EditLink onClick={() => setEditor("pillars")} />,
                   )}
                 >
-                  <Lead>What they talk about. Studio suggests posts for each.</Lead>
-                  <PillarsBody brand={b} onEdit={() => setEditor("pillars")} />
+                  <Lead>
+                    {look.data?.pillars.length && !lookStale
+                      ? `What ${shortName} talks about, and what works for competitors in each.`
+                      : "What they talk about. Studio suggests posts for each."}
+                  </Lead>
+                  <PillarsBody
+                    brand={b}
+                    onEdit={() => setEditor("pillars")}
+                    stats={look.data?.pillars}
+                    stale={lookStale}
+                    onUpdate={() => redoLook(["pillars"])}
+                    updating={makeLook.isPending}
+                  />
                 </Card>
                 <Card
                   title="Voice"
@@ -434,6 +527,19 @@ export function BrandPage() {
           ) : (
             <>
               <ul className="flex flex-col gap-3">
+                <SectionRow
+                  title="Next to competitors"
+                  text={
+                    lookState.kind === "ready"
+                      ? (lookState.look.note ?? "How everyone in their space looks")
+                      : lookState.kind === "no_pull"
+                        ? "After the first Refresh"
+                        : lookState.kind === "making"
+                          ? "Blip’s looking at their top posts…"
+                          : "Couldn’t compare right now"
+                  }
+                  onOpen={() => setSection("competitors")}
+                />
                 <SectionRow
                   title="Content pillars"
                   text={pillarsSummary(b.pillars)}
@@ -521,7 +627,9 @@ export function BrandPage() {
             section={section}
             onClose={() => setSection(null)}
             action={
-              section === "assets" ? (
+              section === "competitors" ? (
+                <SeeTheirPosts to={path("/instagram")} />
+              ) : section === "assets" ? (
                 <UploadPhotos clientId={clientId!} count={photos.length} variant="button" />
               ) : section && askToConfirm(b, section) ? (
                 <div className="flex gap-2">
@@ -552,7 +660,27 @@ export function BrandPage() {
               ) : null
             }
           >
-            {section === "pillars" && <PillarsBody brand={b} onEdit={() => setEditor("pillars")} />}
+            {section === "competitors" && (
+              <NextToCompetitors
+                state={lookState}
+                brand={b}
+                shortName={shortName}
+                clientLogoUrl={logoUrl}
+                competitors={competitors.data ?? []}
+                onRetry={() => redoLook()}
+                compact
+              />
+            )}
+            {section === "pillars" && (
+              <PillarsBody
+                brand={b}
+                onEdit={() => setEditor("pillars")}
+                stats={look.data?.pillars}
+                stale={lookStale}
+                onUpdate={() => redoLook(["pillars"])}
+                updating={makeLook.isPending}
+              />
+            )}
             {section === "voice" && <VoiceBody brand={b} onEdit={() => setEditor("voice")} />}
             {section === "assets" && (
               <AssetsBody
@@ -655,6 +783,7 @@ function SectionRow({ title, text, onOpen }: { title: string; text: string; onOp
 }
 
 const SECTION_TITLES: Record<Exclude<Section, null>, string> = {
+  competitors: "Next to competitors",
   pillars: "Content pillars",
   voice: "Voice",
   assets: "Photos & assets",

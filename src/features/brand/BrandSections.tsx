@@ -1,3 +1,4 @@
+import { type PillarStat, pillarLines } from "./look-rules";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "../../components/Button";
@@ -17,7 +18,25 @@ import { RuleMeta } from "./BrandEditors";
 
 /** Section bodies, shared by the desktop cards (18c) and the phone section pages (M26). */
 
-export function PillarsBody({ brand, onEdit }: { brand: Brand; onEdit: () => void }) {
+/**
+ * The pillars; with B4's stats (18c) each also shows its share of competitors' top posts (a bar) and the
+ * format that wins there. `stale`: the pillars changed since the stats were made.
+ */
+export function PillarsBody({
+  brand,
+  onEdit,
+  stats,
+  stale = false,
+  onUpdate,
+  updating = false,
+}: {
+  brand: Brand;
+  onEdit: () => void;
+  stats?: PillarStat[];
+  stale?: boolean;
+  onUpdate?: () => void;
+  updating?: boolean;
+}) {
   if (!brand.pillars.length)
     return (
       <Empty
@@ -26,15 +45,57 @@ export function PillarsBody({ brand, onEdit }: { brand: Brand; onEdit: () => voi
         onAction={onEdit}
       />
     );
+  const showStats = !!stats?.length && !stale;
   return (
-    <ul>
-      {brand.pillars.map((p) => (
-        <li key={p.id} className="border-t border-line py-3 first:border-t-0 first:pt-0">
-          <p className="text-body font-medium">{p.name}</p>
-          {p.description && <p className="text-small text-muted">{p.description}</p>}
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-3">
+      <ul>
+        {brand.pillars.map((p) => {
+          const stat = showStats ? stats!.find((x) => x.id === p.id) : undefined;
+          const lines = pillarLines(stat);
+          return (
+            <li
+              key={p.id}
+              className="grid gap-x-6 gap-y-2 border-t border-line py-3 first:border-t-0 first:pt-0 md:grid-cols-[minmax(0,1fr)_14rem_10rem] md:items-center"
+            >
+              <div className="min-w-0">
+                <p className="text-body font-medium">{p.name}</p>
+                {p.description && <p className="text-small text-muted">{p.description}</p>}
+              </div>
+              {stat && (
+                <>
+                  <div className="flex flex-col gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="block h-1.5 w-35 overflow-hidden rounded-full bg-soft"
+                    >
+                      <span
+                        className="block h-full rounded-full bg-ink"
+                        style={{ width: `${stat.share}%` }}
+                      />
+                    </span>
+                    <span className="mono-label text-muted">{lines.share}</span>
+                  </div>
+                  <span className="mono-label">{lines.wins ?? "No clear winner"}</span>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {stale && onUpdate && (
+        <p className="text-small text-muted">
+          The pillars changed since Blip compared them with competitors.{" "}
+          <button
+            type="button"
+            onClick={onUpdate}
+            disabled={updating}
+            className="min-h-11 font-medium text-ink underline disabled:opacity-40 md:min-h-0"
+          >
+            {updating ? "Updating…" : "Update"}
+          </button>
+        </p>
+      )}
+    </div>
   );
 }
 

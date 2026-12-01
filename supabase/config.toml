@@ -515,3 +515,9 @@ entrypoint = "./functions/suggest-competitors/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/delete-client/index.ts"
+
+# brand-insights (B4): team only; Groq only (0 Firecrawl credits), once per pull.
+[functions.brand-insights]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/brand-insights/index.ts"

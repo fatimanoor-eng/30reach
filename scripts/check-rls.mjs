@@ -39,6 +39,7 @@ const TABLES = [
   "brands", // Brand B1
   "brand_assets",
   "brand_events",
+  "pull_looks", // Brand B4
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 

@@ -1105,6 +1105,22 @@ describe("json_validate_failed fallback", () => {
     expect(body.max_completion_tokens).toBe(3000);
   });
 
+  it("B4: an image goes after the text, without the reasoning settings", () => {
+    const body = groqRequestBody({
+      model: "qwen/qwen3.8-27b",
+      system: "s",
+      user: "u",
+      schema: ASK_SCHEMA,
+      maxTokens: 400,
+      image: "data:image/jpeg;base64,AAAA",
+    });
+    expect(body.messages[1].content).toEqual([
+      { type: "text", text: "u" },
+      { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } },
+    ]);
+    expect(body).not.toHaveProperty("reasoning_effort");
+  });
+
   it("the mocked fallback answer (insight, no message) passes our validator", () => {
     const answer = { type: "insight", lead: "Carousels lead", points: ["3× the likes [p1]"] };
     expect(validateAskAnswer(answer, ["id-1"])).toMatchObject({

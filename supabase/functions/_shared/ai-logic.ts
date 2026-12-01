@@ -899,21 +899,32 @@ export function groqRequestBody(o: {
   schema: { name: string; schema: Record<string, unknown> };
   maxTokens: number;
   mode?: GroqMode;
+  /** B4: one image (a data URL) after the text, for a vision model (qwen/qwen3.8-27b). */
+  image?: string;
 }) {
+  // The text models reason first; the vision call (spike 1 Dec) is sent without these settings.
+  const reasoning = o.image ? {} : { reasoning_effort: "low", include_reasoning: false };
   return {
     model: o.model,
     temperature: 0.3,
     // Reasoning tokens count here too: too small and Groq can't finish the JSON (400).
     max_completion_tokens: o.maxTokens,
-    reasoning_effort: "low",
-    include_reasoning: false,
+    ...reasoning,
     response_format:
       o.mode === "json_object"
         ? { type: "json_object" }
         : { type: "json_schema", json_schema: { ...o.schema, strict: true } },
     messages: [
       { role: "system", content: o.system },
-      { role: "user", content: o.user },
+      {
+        role: "user",
+        content: o.image
+          ? [
+              { type: "text", text: o.user },
+              { type: "image_url", image_url: { url: o.image } },
+            ]
+          : o.user,
+      },
     ],
   };
 }

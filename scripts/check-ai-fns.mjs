@@ -21,6 +21,7 @@ const FUNCTIONS = [
   "plan-month",
   "check-claims",
   "suggest-hooks",
+  "brand-insights", // Brand B4
   "suggest-caption",
   "suggest-names", // 27 Nov: short names backfill
 ];

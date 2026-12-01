@@ -69,10 +69,13 @@ export async function groqJson<T>(o: {
   /** Usage tracking (Slice 17a): which client the tokens are for, and who asked. */
   clientId?: string | null;
   actor?: string | null;
+  /** B4: another model than GROQ_MODEL (the vision model), and one image for it. */
+  model?: string;
+  image?: string;
 }): Promise<AiResult<T>> {
   const key = Deno.env.get("GROQ_API_KEY");
   if (!key) return { ok: false, error: "not_configured" };
-  const model = groqModel();
+  const model = o.model ?? groqModel();
   let mode: GroqMode = "strict";
   let name: string | null | undefined;
 
@@ -91,6 +94,7 @@ export async function groqJson<T>(o: {
             schema: o.schema,
             maxTokens: o.maxTokens,
             mode,
+            image: o.image,
           }),
         ),
         signal: AbortSignal.timeout(45_000),
@@ -100,7 +104,8 @@ export async function groqJson<T>(o: {
       return { ok: false, error: "ai_unavailable" };
     }
 
-    await saveMeter(o.admin, res.headers, model);
+    // The Usage meter follows the main model; another model's limits would replace it.
+    if (!o.model) await saveMeter(o.admin, res.headers, model);
 
     if (res.status === 429) {
       // #16: per minute or per day (the body says which); the wait comes with it.
