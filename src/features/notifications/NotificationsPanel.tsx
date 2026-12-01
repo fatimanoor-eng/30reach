@@ -19,6 +19,7 @@ import {
   targetOf,
   timeLabel,
 } from "./notify-format";
+import { NOTIFICATION_SETTINGS_ID } from "./notify-settings";
 import { NOTIFICATION_DAYS, unreadCount, useMarkRead, useNotifications } from "./useNotifications";
 
 type Tab = "all" | "mentions";
@@ -172,7 +173,7 @@ export function NotificationsPanel({
         <div className="overflow-hidden rounded-card border border-line bg-surface">{body}</div>
         <div className="flex items-center justify-between gap-3">
           <Link
-            to={path("/settings")}
+            to={`${path("/settings")}#${NOTIFICATION_SETTINGS_ID}`}
             className="inline-flex min-h-11 items-center text-body-sm font-medium text-blue hover:underline"
           >
             Notification settings
@@ -204,7 +205,7 @@ export function NotificationsPanel({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{body}</div>
       <div className="flex items-center justify-between gap-3 border-t border-line px-6 py-3.5">
         <Link
-          to={path("/settings")}
+          to={`${path("/settings")}#${NOTIFICATION_SETTINGS_ID}`}
           onClick={onNavigate}
           className="inline-flex items-center gap-1 text-small font-medium hover:underline"
         >
