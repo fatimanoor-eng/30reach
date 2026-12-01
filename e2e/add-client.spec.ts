@@ -141,10 +141,7 @@ type Calls = {
 };
 
 /** Mocks for the whole flow. `hold` keeps suggest-competitors waiting until released (15c mid-state). */
-async function stubFlow(
-  page: Page,
-  { unreadable = false, hold = false, suggestFails = 0 } = {},
-) {
+async function stubFlow(page: Page, { unreadable = false, hold = false, suggestFails = 0 } = {}) {
   const calls: Calls = { scans: [], suggest: [], inserts: {}, starts: [] };
   let release!: () => void;
   const gate = hold ? new Promise<void>((r) => (release = r)) : Promise.resolve();
@@ -585,7 +582,7 @@ test("discovery failed: an error with Try again, not “none found” (audit 1 D
     { timeout: 10_000 },
   );
   expect(calls.suggest).toHaveLength(2);
-  expect(calls.scans.filter((s) => s.mode === "client")).toHaveLength(1); // the site isn't read again
+  expect(calls.scans.filter((s) => (s as { mode: string }).mode === "client")).toHaveLength(1); // the site isn't read again
   await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(4);
 });
 
@@ -597,6 +594,8 @@ test("discovery failed: Add competitors by hand goes on to Review (audit 1 Dec)"
   await page.getByLabel("Website").fill("all-the-best.co");
   await page.getByRole("button", { name: "Scan website" }).click();
   await page.getByRole("button", { name: "Add competitors by hand" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Review All The Best Co" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Review All The Best Co" }),
+  ).toBeVisible();
   await expect(page.getByText(/Add them here or later in Competitors/)).toBeVisible();
 });
