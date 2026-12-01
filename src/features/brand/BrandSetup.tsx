@@ -5,8 +5,8 @@ import { PostPreview } from "./PostPreview";
 import { STARTER_LOOKS } from "./starter-looks";
 
 /**
- * 18a Brand · not set up: two ways in, never a dead end. "Find the brand" (recommended) is the scan, which
- * arrives with B2 — until then its button is off and says so. "Start with a simple look" opens 18f.
+ * 18a Brand · not set up: two ways in, never a dead end. "Find the brand" (recommended) runs the scan (18b);
+ * without a website it says where to add one. "Start with a simple look" opens 18f.
  */
 export function BrandSetup({
   name,
@@ -15,6 +15,8 @@ export function BrandSetup({
   brandName,
   logoUrl,
   onSeeLooks,
+  onFind,
+  finding = false,
 }: {
   /** "OBU" in "Find OBU’s real brand". */
   name: string;
@@ -23,6 +25,9 @@ export function BrandSetup({
   brandName: string;
   logoUrl?: string | null;
   onSeeLooks: () => void;
+  onFind: () => void;
+  /** A scan is running for this client (the button shows it instead of starting another). */
+  finding?: boolean;
 }) {
   const site = website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? null;
   const reads = site
@@ -69,10 +74,10 @@ export function BrandSetup({
         </ul>
         <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-2">
           <span id="brand-find-note" className="mono-label text-muted">
-            Coming soon · {cost}
+            {site ? cost : "Add their website in Client settings first"}
           </span>
-          <Button disabled aria-describedby="brand-find-note">
-            Find the brand
+          <Button disabled={!site || finding} onClick={onFind} aria-describedby="brand-find-note">
+            {finding ? "Finding…" : "Find the brand"}
           </Button>
         </div>
       </section>

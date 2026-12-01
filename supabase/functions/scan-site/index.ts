@@ -14,6 +14,7 @@
 //   200 { status: "ok", credits, name, website, accounts[], logoPath, logoUrl } · { status: "not_found", credits }
 //   400 { error: "bad_url" } · 409 { error: "low_credits", remaining } (client: < 20 left; accounts: < 2; find: < 4)
 //   429 { error: "rate_limited", retryAfter } · 502 { error: "credits_unavailable" }
+// POST { mode: "brand", clientId, step } → Find the brand (B2), one step at a time: see brand.ts.
 //
 // Content rules must quote the page word for word (validateProfile drops the rest). Every credit is
 // logged to usage_events (kind scan / competitor_search, client_id null until the client exists).
@@ -36,6 +37,7 @@ import { saveLogoSafely, signedLogoUrlSafely } from "../_shared/logo-safe.ts";
 import { logoCandidates } from "../_shared/logo-logic.ts";
 import { cleanResults, isNotCompetitor } from "../_shared/site-logic.ts";
 import { groqJson } from "../_shared/ai-server.ts";
+import { brandScan } from "./brand.ts";
 import { isUuid } from "../_shared/ai-logic.ts";
 import {
   userIdOf,
@@ -97,6 +99,7 @@ export default {
     if (denied) return denied;
 
     const body = await readJson(req);
+    if (body.mode === "brand") return brandScan(ctx.supabaseAdmin, body, userIdOf(ctx));
     const mode = body.mode === "accounts" ? "accounts" : body.mode === "find" ? "find" : "client";
     const findName = typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
     // Accounts mode (27 Nov): the competitor's name, to check the page is really theirs.

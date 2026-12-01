@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * Slice 17d check: scan-site and suggest-competitors (team only, they spend credits) must refuse callers who aren't signed in.
+ * B2: also scan-site's brand mode (Find the brand), with a client id that isn't one.
  *
  *   node --env-file=.env.local scripts/check-scan-fns.mjs
  *
@@ -15,19 +16,23 @@ if (!URL_ || !KEY) {
   process.exit(1);
 }
 
-const FUNCTIONS = ["scan-site", "suggest-competitors"];
+const REQUESTS = [
+  ["scan-site", { url: "", name: "" }],
+  ["scan-site", { mode: "brand", clientId: "not-a-client", step: "site" }],
+  ["suggest-competitors", { url: "", name: "" }],
+];
 const cases = [
   ["no token (publishable key only)", { apikey: KEY }],
   ["garbage bearer token", { apikey: KEY, Authorization: "Bearer not-a-real-jwt" }],
 ];
 
 let failures = 0;
-for (const fn of FUNCTIONS) {
+for (const [fn, body] of REQUESTS) {
   for (const [label, headers] of cases) {
     const res = await fetch(`${URL_}/functions/v1/${fn}`, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ url: "", name: "" }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
     await res.body?.cancel();
@@ -39,7 +44,7 @@ for (const fn of FUNCTIONS) {
     const ok = res.status === 401 || res.status === 403;
     if (!ok) failures++;
     console.log(
-      `${ok ? "✓" : "✗"} ${fn.padEnd(20)} ${label.padEnd(34)} HTTP ${res.status}${ok ? " (refused)" : ""}`,
+      `${ok ? "✓" : "✗"} ${(body.mode ? `${fn} (${body.mode})` : fn).padEnd(20)} ${label.padEnd(34)} HTTP ${res.status}${ok ? " (refused)" : ""}`,
     );
   }
 }

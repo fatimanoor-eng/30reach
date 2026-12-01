@@ -1,0 +1,512 @@
+// scan-site, mode "brand" (B2, Figma 18b / 18d / 18g): "Find the brand". Team only (checked in index.ts).
+// The browser calls one step at a time, in order, so 18b's checklist is live and a reload loses one step:
+//
+// POST { mode: "brand", clientId, step: "site" }    claims the scan, reads the website (1 credit): logos
+//        (≤ 3, client-logos/{client}/…), colours by role, fonts (Google Fonts as is; system fonts → a free
+//        stand-in; anything else → a stand-in + "pick the closest match"). Keeps the page text for "voice".
+//   200 { status: "ok", step, credits, found: {logos, colours, fonts[]}, steps }
+//   200 { status: "unreadable", credits }            the site didn't answer: the brand goes back to 18a
+//   409 { error: "busy" }                            already set up, or someone else is scanning right now
+// POST { …, step: "voice" }    Groq over the page (free): voice + 3–5 pillars.   200 { status, step, found }
+// POST { …, step: "photos" }   their Instagram (2 credits): ≤ 12 photos, as delivered (≤ 300 KB; rule 8).
+//        Also later, alone: "Try Instagram again" (18g), for a scanned brand.    200 { status, step, credits, found }
+// POST { …, step: "finish" }   status to_check (the team confirms each part, 18d); one "scan" history event.
+//   400 { error: "bad_request" | "no_website" } · 409 { error: "low_credits", remaining } (start < 4, photos < 3)
+//   409 { error: "not_scanning" } · 429 { error: "rate_limited", retryAfter } · 502 { error: "credits_unavailable" }
+//
+// Every credit is logged to usage_events (kind scan, this client). Nothing here posts anywhere (rule 4).
+
+import {
+  cleanFamily,
+  googleCssUrl,
+  mergeNotes,
+  MAX_SCAN_PHOTOS,
+  paletteFromBranding,
+  PHOTO_MAX_BYTES,
+  PHOTO_TYPES,
+  photoSources,
+  photosProblem,
+  PHOTOS_FLOOR,
+  safeFamily,
+  SCAN_FLOOR,
+  SCAN_TEXT_MAX,
+  type ScanFont,
+  type ScanNotes,
+  type ScanProblem,
+  siteFonts,
+  standInFor,
+  systemStandIn,
+  validateVoice,
+  voiceSystem,
+  voiceUser,
+  VOICE_SCHEMA,
+  weightsToTry,
+  withProblems,
+} from "../_shared/brand-scan-logic.ts";
+import { groqJson } from "../_shared/ai-server.ts";
+import { isUuid } from "../_shared/ai-logic.ts";
+import { parsePage } from "../_shared/pull-logic.ts";
+import { domainOf, sitePage } from "../_shared/site-logic.ts";
+import {
+  fetchCreditUsage,
+  FirecrawlHttpError,
+  FirecrawlRateLimited,
+  json,
+  recordUsage,
+  saveCreditsCache,
+  scrapePage,
+  scrapeSite,
+  type SupabaseClient,
+} from "../_shared/server.ts";
+
+const LOGO_MAX = 200 * 1024; // = client-logos bucket limit
+const LOGO_TYPES: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/svg+xml": "svg",
+};
+const MAX_LOGOS = 3;
+const MAX_PHOTOS = 24; // = brand_assets_limit
+
+type BrandRow = { status: string; source: string | null; scan: ScanNotes | null };
+
+export async function brandScan(
+  admin: SupabaseClient,
+  body: Record<string, unknown>,
+  actor: string | null,
+): Promise<Response> {
+  const clientId = isUuid(body.clientId) ? (body.clientId as string) : null;
+  const step = body.step;
+  if (!clientId || !["site", "voice", "photos", "finish"].includes(step as string))
+    return json({ error: "bad_request" }, 400);
+
+  const { data: client } = await admin
+    .from("clients")
+    .select("id, website")
+    .eq("id", clientId)
+    .maybeSingle();
+  if (!client) return json({ error: "bad_request" }, 400);
+
+  if (step === "site") return siteStep(admin, clientId, client.website, actor);
+
+  const { data: brand } = await admin
+    .from("brands")
+    .select("status, source, scan")
+    .eq("client_id", clientId)
+    .maybeSingle<BrandRow>();
+  const scanning = brand?.status === "scanning";
+  // Photos may also be tried again later on a scanned brand (18g "Try Instagram again").
+  const retryPhotos = step === "photos" && brand?.source === "scan" && !scanning;
+  if (!brand || (!scanning && !retryPhotos)) return json({ error: "not_scanning" }, 409);
+  const notes = brand.scan ?? {};
+
+  if (step === "voice") return voiceStep(admin, clientId, notes, actor);
+  if (step === "photos") return photosStep(admin, clientId, notes, actor);
+  return finishStep(admin, clientId, notes, actor);
+}
+
+async function instagramHandle(admin: SupabaseClient, clientId: string): Promise<string | null> {
+  const { data } = await admin
+    .from("client_platforms")
+    .select("account_handle, state")
+    .eq("client_id", clientId)
+    .eq("platform", "instagram")
+    .maybeSingle();
+  return data?.state === "on" && data.account_handle ? String(data.account_handle) : null;
+}
+
+/** Credits check before spending; a Response when we can't go on. */
+async function creditsGate(admin: SupabaseClient, floor: number): Promise<Response | null> {
+  const credits = await fetchCreditUsage();
+  if (!credits) return json({ error: "credits_unavailable" }, 502);
+  await saveCreditsCache(admin, credits);
+  if (credits.remaining < floor)
+    return json({ error: "low_credits", remaining: credits.remaining }, 409);
+  return null;
+}
+
+async function saveNotes(admin: SupabaseClient, clientId: string, patch: Record<string, unknown>) {
+  const { error } = await admin
+    .from("brands")
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq("client_id", clientId);
+  if (error) throw new Error(`brands update failed (${error.code})`);
+}
+
+// ───────────────────────────────────────────── site: logo, colours, fonts
+
+async function siteStep(
+  admin: SupabaseClient,
+  clientId: string,
+  website: string | null,
+  actor: string | null,
+): Promise<Response> {
+  const host = website ? domainOf(website) : null;
+  if (!website || !host) return json({ error: "no_website" }, 400);
+  const instagram = await instagramHandle(admin, clientId);
+  const gate = await creditsGate(admin, instagram ? SCAN_FLOOR : 2);
+  if (gate) return gate;
+
+  const { data: claimed, error: claimError } = await admin.rpc("claim_brand_scan", {
+    p_client: clientId,
+    p_actor: actor,
+    p_sources: { website: host, instagram },
+  });
+  if (claimError) throw new Error(`claim_brand_scan failed (${claimError.code})`);
+  if (!claimed) return json({ error: "busy" }, 409);
+  let notes = claimed as ScanNotes;
+
+  let page;
+  try {
+    page = await scrapeSite(`https://${host}`, { branding: true, markdown: true });
+  } catch (e) {
+    if (e instanceof FirecrawlRateLimited)
+      return json({ error: "rate_limited", retryAfter: e.retryAfter ?? 30 }, 429);
+    throw e;
+  }
+  if (page) {
+    await recordUsage(admin, {
+      kind: "scan",
+      credits: page.credits,
+      fn: "scan-site",
+      clientId,
+      actor,
+    });
+  }
+  if (!page || (page.statusCode && page.statusCode >= 400)) {
+    // Nothing to show: back to 18a ("Find the brand" / a starter look), with the reason kept.
+    await saveNotes(admin, clientId, {
+      status: "none",
+      scan: mergeNotes(notes, { steps: { site: "failed" }, credits: page?.credits ?? 0 }),
+    });
+    return json({ status: "unreadable", step: "site", credits: page?.credits ?? 0 });
+  }
+
+  const branding = page.branding ?? {};
+  const palette = paletteFromBranding(branding.colors as Record<string, unknown> | undefined);
+  const raw = siteFonts(branding);
+  const heading = await resolveFont(raw.heading, "heading");
+  const body = await resolveFont(raw.body, "body");
+  const logos = await saveLogos(admin, clientId, branding);
+
+  const problems: ScanProblem[] = [];
+  if (!logos) problems.push({ part: "logo", reason: "none" });
+  if (palette.length < 3) problems.push({ part: "colours", reason: "few" });
+  for (const [role, f] of [
+    ["heading", heading],
+    ["body", body],
+  ] as const) {
+    if (f.original) problems.push({ part: "font", role, original: f.original });
+  }
+  const meta = page.metadata;
+  const s = (v: unknown) => (typeof v === "string" ? v : null);
+  notes = mergeNotes(notes, {
+    steps: { site: "done" },
+    found: { logos, colours: palette.length, fonts: [heading.family, body.family] },
+    credits: page.credits,
+    problems: withProblems(notes, ["logo", "colours", "font"], problems),
+    text: sitePage({
+      title: s(meta.title),
+      description: s(meta.description),
+      markdown: page.markdown,
+    }).slice(0, SCAN_TEXT_MAX),
+  });
+  await saveNotes(admin, clientId, { palette, fonts: { heading, body }, scan: notes });
+  return json({
+    status: "ok",
+    step: "site",
+    credits: page.credits,
+    found: notes.found,
+    steps: notes.steps,
+  });
+}
+
+/** Is this family on Google Fonts at this weight? (The CSS API answers 400 for an unknown family.) */
+async function onGoogleFonts(family: string, weight: number): Promise<boolean> {
+  try {
+    const res = await fetch(googleCssUrl(family, weight), { signal: AbortSignal.timeout(5_000) });
+    await res.body?.cancel();
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The site's font → what Studio uses. A Google font is used as is; a system font (Arial, Georgia) gets a
+ * near-identical free stand-in; anything else (a paid font like Gilroy) gets a stand-in and keeps its
+ * name in `original`, so 18g asks the team to pick the closest match. Nothing found → Inter.
+ */
+async function resolveFont(raw: string | null, role: "heading" | "body"): Promise<ScanFont> {
+  const fallbackWeight = role === "heading" ? 500 : 400;
+  const family = cleanFamily(raw);
+  if (!family) return { family: "Inter", weight: fallbackWeight };
+  const standIn = systemStandIn(family);
+  if (standIn) return { family: standIn, weight: fallbackWeight };
+  if (safeFamily(family)) {
+    for (const weight of weightsToTry(role))
+      if (await onGoogleFonts(family, weight)) return { family, weight };
+  }
+  return standInFor(family, role);
+}
+
+/** The site's logo(s) as delivered (≤ 200 KB, PNG / JPEG / WebP / SVG) into client-logos/{client}/. */
+async function saveLogos(
+  admin: SupabaseClient,
+  clientId: string,
+  branding: Record<string, unknown>,
+): Promise<number> {
+  const images = (branding.images ?? {}) as Record<string, unknown>;
+  const urls = [branding.logo, images.logo, images.appleTouchIcon].filter(
+    (u, i, all): u is string =>
+      typeof u === "string" && /^https?:\/\//i.test(u) && all.indexOf(u) === i,
+  );
+  const { count } = await admin
+    .from("brand_assets")
+    .select("id", { count: "exact", head: true })
+    .eq("client_id", clientId)
+    .eq("kind", "logo");
+  let saved = 0;
+  for (const url of urls.slice(0, Math.max(0, MAX_LOGOS - (count ?? 0)))) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+      const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      const ext = LOGO_TYPES[type];
+      if (!res.ok || !ext) {
+        await res.body?.cancel();
+        continue;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.byteLength > LOGO_MAX) continue;
+      const path = `${clientId}/brand-${crypto.randomUUID()}.${ext}`;
+      const { error } = await admin.storage
+        .from("client-logos")
+        .upload(path, bytes, { contentType: type, upsert: false });
+      if (error) continue;
+      const { error: rowError } = await admin.from("brand_assets").insert({
+        client_id: clientId,
+        kind: "logo",
+        source: "website",
+        bucket: "client-logos",
+        path,
+        bytes: bytes.byteLength,
+        position: saved,
+      });
+      if (rowError) {
+        await admin.storage.from("client-logos").remove([path]);
+        continue;
+      }
+      saved++;
+    } catch {
+      // a logo that won't download is skipped; the hero shows initials
+    }
+  }
+  return saved + (count ?? 0);
+}
+
+// ───────────────────────────────────────────── voice + pillars
+
+async function voiceStep(
+  admin: SupabaseClient,
+  clientId: string,
+  notes: ScanNotes,
+  actor: string | null,
+): Promise<Response> {
+  const text = notes.text ?? "";
+  const site = notes.sources?.website ?? "";
+  if (!text.trim()) {
+    const next = mergeNotes(notes, {
+      steps: { voice: "failed" },
+      problems: withProblems(notes, "voice", [{ part: "voice", reason: "no_text" }]),
+    });
+    await saveNotes(admin, clientId, { scan: next });
+    return json({ status: "ok", step: "voice", found: next.found, steps: next.steps });
+  }
+  const ai = await groqJson({
+    admin,
+    fn: "scan-site",
+    label: "scan-site voice",
+    system: voiceSystem(),
+    user: voiceUser(site, text),
+    schema: VOICE_SCHEMA,
+    maxTokens: 900,
+    validate: (raw) => validateVoice(raw),
+    clientId,
+    actor,
+  });
+  if (!ai.ok) {
+    const next = mergeNotes(notes, {
+      steps: { voice: "failed" },
+      problems: withProblems(notes, "voice", [{ part: "voice", reason: "ai" }]),
+    });
+    await saveNotes(admin, clientId, { scan: next });
+    return json({ status: "ok", step: "voice", found: next.found, steps: next.steps });
+  }
+  const next = mergeNotes(notes, {
+    steps: { voice: "done" },
+    found: { pillars: ai.value.pillars.length },
+    problems: withProblems(notes, "voice", []),
+  });
+  await saveNotes(admin, clientId, {
+    voice: ai.value.voice,
+    pillars: ai.value.pillars,
+    scan: next,
+  });
+  return json({ status: "ok", step: "voice", found: next.found, steps: next.steps });
+}
+
+// ───────────────────────────────────────────── photos
+
+async function photosStep(
+  admin: SupabaseClient,
+  clientId: string,
+  notes: ScanNotes,
+  actor: string | null,
+): Promise<Response> {
+  const handle = await instagramHandle(admin, clientId);
+  const finish = async (patch: Partial<ScanNotes>, credits = 0) => {
+    const next = mergeNotes(notes, { ...patch, credits });
+    await saveNotes(admin, clientId, { scan: next });
+    return json({ status: "ok", step: "photos", credits, found: next.found, steps: next.steps });
+  };
+  if (!handle)
+    return finish({
+      steps: { photos: "skipped" },
+      problems: withProblems(notes, "photos", [{ part: "photos", reason: "no_handle" }]),
+    });
+
+  const gate = await creditsGate(admin, PHOTOS_FLOOR);
+  if (gate) return gate;
+
+  let body: unknown;
+  try {
+    body = await scrapePage("instagram", handle, null);
+  } catch (e) {
+    if (e instanceof FirecrawlRateLimited)
+      return json({ error: "rate_limited", retryAfter: e.retryAfter ?? 30 }, 429);
+    if (e instanceof FirecrawlHttpError)
+      return finish({
+        steps: { photos: "failed" },
+        problems: withProblems(notes, "photos", [{ part: "photos", reason: "blocked" }]),
+      });
+    throw e;
+  }
+  const result = parsePage("instagram", body, 0);
+  const credits = result.creditsCost;
+  if (credits > 0)
+    await recordUsage(admin, { kind: "scan", credits, fn: "scan-site", clientId, actor });
+  if (result.kind === "error")
+    return finish(
+      {
+        steps: { photos: "failed" },
+        problems: withProblems(notes, "photos", [
+          { part: "photos", reason: photosProblem(result.code) },
+        ]),
+      },
+      credits,
+    );
+
+  const { count } = await admin
+    .from("brand_assets")
+    .select("id", { count: "exact", head: true })
+    .eq("client_id", clientId)
+    .eq("kind", "photo");
+  const room = Math.min(MAX_SCAN_PHOTOS, MAX_PHOTOS - (count ?? 0));
+  const sources = photoSources(result.posts).slice(0, Math.max(0, room));
+  let saved = 0;
+  for (let i = 0; i < sources.length; i += 4) {
+    const batch = await Promise.all(
+      sources.slice(i, i + 4).map((url, j) => copyPhoto(admin, clientId, url, i + j)),
+    );
+    saved += batch.filter(Boolean).length;
+  }
+  return finish(
+    {
+      steps: { photos: saved ? "done" : "failed" },
+      found: { photos: saved + (count ?? 0) },
+      problems: withProblems(
+        notes,
+        "photos",
+        saved || (count ?? 0) ? [] : [{ part: "photos", reason: "none_saved" }],
+      ),
+    },
+    credits,
+  );
+}
+
+/** One Instagram image into brand-assets/{client}/ (JPEG / WebP ≤ 300 KB as delivered). */
+async function copyPhoto(
+  admin: SupabaseClient,
+  clientId: string,
+  url: string,
+  position: number,
+): Promise<boolean> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!res.ok || !PHOTO_TYPES.test(type)) {
+      await res.body?.cancel();
+      return false;
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > PHOTO_MAX_BYTES) return false;
+    const path = `${clientId}/ig-${crypto.randomUUID()}.${type === "image/webp" ? "webp" : "jpg"}`;
+    const { error } = await admin.storage
+      .from("brand-assets")
+      .upload(path, bytes, { contentType: type, upsert: false });
+    if (error) return false;
+    const { error: rowError } = await admin.from("brand_assets").insert({
+      client_id: clientId,
+      kind: "photo",
+      source: "instagram",
+      bucket: "brand-assets",
+      path,
+      bytes: bytes.byteLength,
+      position,
+    });
+    if (rowError) {
+      await admin.storage.from("brand-assets").remove([path]);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ───────────────────────────────────────────── finish
+
+async function finishStep(
+  admin: SupabaseClient,
+  clientId: string,
+  notes: ScanNotes,
+  actor: string | null,
+): Promise<Response> {
+  // The page text was only for the voice step.
+  const scan: ScanNotes = { ...notes, finished_at: new Date().toISOString() };
+  delete scan.text;
+  // Nothing is confirmed yet: the team checks each part (18d). Leaving "scanning" isn't history; the
+  // one event below is.
+  await saveNotes(admin, clientId, {
+    status: "to_check",
+    source: "scan",
+    starter_look: null,
+    confirmed: {},
+    scan,
+    updated_by: actor,
+  });
+  const { error } = await admin.from("brand_events").insert({
+    client_id: clientId,
+    actor_id: actor,
+    kind: "scan",
+    parts: ["look", "voice", "pillars"],
+  });
+  if (error) console.error(`brand_events write failed (${error.code ?? "unknown"})`);
+  return json({
+    status: "ok",
+    step: "finish",
+    credits: scan.credits ?? 0,
+    problems: scan.problems,
+  });
+}

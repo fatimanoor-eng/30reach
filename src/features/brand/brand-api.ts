@@ -1,7 +1,9 @@
-// Brand data (B1): the brand row (read; written only through save_brand), its photos and logos.
+// Brand data (B1; scan B2): the brand row (read; written only through save_brand), its photos and logos.
 // SQL: supabase/migrations/*_brand.sql. Team only on the server.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { callFunction } from "../../lib/pulls/api";
 import { supabase } from "../../lib/supabase";
+import { CREDITS_QUERY_KEY } from "../../lib/useCredits";
 import { uploadLogo } from "../clients/clients-api";
 import { compressImage, imageExtension } from "../ideas/compress-image";
 import type {
@@ -9,6 +11,10 @@ import type {
   BrandFonts,
   BrandPart,
   Pillar,
+  ScanFound,
+  ScanNotes,
+  ScanProblem,
+  ScanStep,
   StarterLookId,
   Swatch,
   Voice,
@@ -18,7 +24,7 @@ export const brandKey = (clientId: string | undefined) => ["brand", clientId] as
 export const assetsKey = (clientId: string | undefined) => ["brand_assets", clientId] as const;
 
 const BRAND_COLUMNS =
-  "client_id, status, source, starter_look, palette, fonts, voice, pillars, confirmed, updated_at";
+  "client_id, status, source, starter_look, palette, fonts, voice, pillars, confirmed, scan, updated_at";
 
 /** The client's brand, or null when it hasn't been started (18a). */
 export function useBrand(clientId: string | undefined) {
@@ -185,5 +191,93 @@ export function useRemoveAsset(clientId: string | undefined) {
       if (error) throw error;
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: assetsKey(clientId) }),
+  });
+}
+
+// ───────────────────────────────────────────── Find the brand (B2)
+
+export type ScanStepResult =
+  | {
+      kind: "ok";
+      step: ScanStep;
+      credits: number;
+      found: ScanFound;
+      steps: ScanNotes["steps"];
+      problems?: ScanProblem[];
+    }
+  | { kind: "unreadable"; credits: number }
+  | { kind: "busy" }
+  | { kind: "no_website" }
+  | { kind: "not_scanning" }
+  | { kind: "low_credits"; remaining: number }
+  | { kind: "rate_limited"; retryAfter: number }
+  | { kind: "failed" };
+
+/** One step of the scan (scan-site, mode brand). Never throws: every outcome is a result. */
+export async function runScanStep(clientId: string, step: ScanStep): Promise<ScanStepResult> {
+  const res = await callFunction<{
+    status: "ok" | "unreadable";
+    step: ScanStep;
+    credits?: number;
+    found?: ScanFound;
+    steps?: ScanNotes["steps"];
+    problems?: ScanProblem[];
+  }>("scan-site", { mode: "brand", clientId, step });
+  if (res.ok)
+    return res.data.status === "unreadable"
+      ? { kind: "unreadable", credits: res.data.credits ?? 0 }
+      : {
+          kind: "ok",
+          step,
+          credits: res.data.credits ?? 0,
+          found: res.data.found ?? {},
+          steps: res.data.steps ?? {},
+          problems: res.data.problems,
+        };
+  const error = res.data?.error;
+  if (res.status === 409 && error === "low_credits")
+    return { kind: "low_credits", remaining: Number(res.data?.remaining) || 0 };
+  if (res.status === 409 && error === "busy") return { kind: "busy" };
+  if (res.status === 409 && error === "not_scanning") return { kind: "not_scanning" };
+  if (res.status === 400 && error === "no_website") return { kind: "no_website" };
+  if (res.status === 429)
+    return { kind: "rate_limited", retryAfter: Number(res.data?.retryAfter) || 30 };
+  return { kind: "failed" };
+}
+
+/** Plain words for a step that didn't work (18b / 18g). */
+export function scanErrorText(r: ScanStepResult, site: string): string {
+  switch (r.kind) {
+    case "unreadable":
+      return `Blip couldn’t read ${site}. Check the website in Client settings, or start with a simple look.`;
+    case "busy":
+      return "Someone else is finding this brand right now.";
+    case "no_website":
+      return "Add their website in Client settings first.";
+    case "not_scanning":
+      return "This scan already finished. Reload to see the brand.";
+    case "low_credits":
+      return `Only ${r.remaining} Firecrawl credits left this month, so Blip can’t scan now.`;
+    case "rate_limited":
+      return "Firecrawl is busy. Try again in a minute.";
+    default:
+      return "Something went wrong. Try again.";
+  }
+}
+
+/** 18g "Try Instagram again" / "Try again": the photos step alone, for a scanned brand (2 credits). */
+export function useRetryPhotos(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const r = await runScanStep(clientId!, "photos");
+      if (r.kind !== "ok") throw r;
+      return r;
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: brandKey(clientId) });
+      void queryClient.invalidateQueries({ queryKey: assetsKey(clientId) });
+      void queryClient.invalidateQueries({ queryKey: CREDITS_QUERY_KEY });
+    },
   });
 }

@@ -5,6 +5,7 @@ import {
   Palette,
   SlidersVertical,
   Users,
+  WandSparkles,
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
@@ -50,10 +51,13 @@ export const navSections: { label: string; items: NavItem[] }[] = [
       { to: "/ideas", label: "Idea board", icon: Lightbulb },
     ],
   },
-  // Brand & Studio (B1, Figma 18a): Studio joins this group with its slice (S2).
+  // Brand & Studio (Figma 18a, 19e): Studio shows "set up the brand first" until Look + Voice are confirmed.
   {
     label: "Create",
-    items: [{ to: "/brand", label: "Brand", icon: Palette }],
+    items: [
+      { to: "/brand", label: "Brand", icon: Palette },
+      { to: "/studio", label: "Studio", icon: WandSparkles },
+    ],
   },
 ];
 
@@ -72,7 +76,7 @@ export const mobileTabs: (NavItem & { match: string[] })[] = [
     to: "/more",
     label: "More",
     icon: SlidersVertical,
-    match: ["/more", "/competitors", "/settings", "/brand"],
+    match: ["/more", "/competitors", "/settings", "/brand", "/studio"],
   },
 ];
 

@@ -68,7 +68,14 @@ export function EditLookDrawer({
     try {
       await save.mutateAsync({
         part: "look",
-        value: { palette, fonts: fonts as BrandFonts },
+        // Saving the look is picking the fonts: a scanned font's "isn't free" note goes (18g).
+        value: {
+          palette,
+          fonts: {
+            heading: { family: fonts.heading!.family, weight: fonts.heading!.weight },
+            body: { family: fonts.body!.family, weight: fonts.body!.weight },
+          } satisfies BrandFonts,
+        },
       });
       onClose();
     } catch {

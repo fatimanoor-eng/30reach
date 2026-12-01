@@ -1,4 +1,5 @@
-import { type Brand, colorOf, fontPair, ROLE_SHORT, readableOn } from "./brand-rules";
+import { ChevronRight } from "lucide-react";
+import { type Brand, colorOf, fontPair, notFreeFont, ROLE_SHORT, readableOn } from "./brand-rules";
 import { fontStack, useBrandFonts } from "./fonts";
 
 /**
@@ -12,13 +13,18 @@ export function BrandHero({
   description,
   logoUrl,
   onEditLook,
+  confirm,
 }: {
   brand: Brand;
   name: string;
   description: string | null;
   logoUrl?: string | null;
   onEditLook: () => void;
+  /** 18d: after a scan, "Looks right" beside Edit look until the look is confirmed. */
+  confirm?: { onConfirm: () => void; busy: boolean };
 }) {
+  // 18g: the scan found a font that isn't free; the fix sits where the fonts would be.
+  const original = notFreeFont(brand.fonts);
   const ready = useBrandFonts([brand.fonts.heading, brand.fonts.body]);
   const bg = colorOf(brand.palette, "bg") ?? "#FFFFFF";
   const text = colorOf(brand.palette, "text") ?? "#0B0B0C";
@@ -99,7 +105,17 @@ export function BrandHero({
               </li>
             ))}
           </ul>
-          <div className="hidden gap-10 md:flex">
+          {original && (
+            <button
+              type="button"
+              onClick={onEditLook}
+              className="inline-flex min-h-11 items-center gap-1 self-start rounded-control border border-ink bg-surface px-3 text-left text-small text-ink hover:bg-soft md:min-h-9"
+            >
+              Their font ({original}) isn’t free. Pick the closest match
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          )}
+          <div className={`hidden gap-10 ${original ? "" : "md:flex"}`}>
             {(["heading", "body"] as const).map((k) => {
               const f = brand.fonts[k];
               if (!f) return null;
@@ -119,16 +135,28 @@ export function BrandHero({
               );
             })}
           </div>
-          <p className="mono-label md:hidden">{fontPair(brand.fonts)}</p>
+          {!original && <p className="mono-label md:hidden">{fontPair(brand.fonts)}</p>}
         </div>
       </div>
-      <button
-        type="button"
-        onClick={onEditLook}
-        className="mt-4 inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:mt-2 md:min-h-8"
-      >
-        Edit look
-      </button>
+      <div className="mt-4 flex flex-wrap items-center gap-4 md:mt-2">
+        <button
+          type="button"
+          onClick={onEditLook}
+          className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:min-h-8"
+        >
+          {confirm ? "Fix look" : "Edit look"}
+        </button>
+        {confirm && (
+          <button
+            type="button"
+            onClick={confirm.onConfirm}
+            disabled={confirm.busy}
+            className="inline-flex min-h-11 items-center rounded-control border border-current px-3 text-body-sm font-medium disabled:opacity-40 md:min-h-8"
+          >
+            {confirm.busy ? "Saving…" : "Looks right"}
+          </button>
+        )}
+      </div>
     </section>
   );
 }

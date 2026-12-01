@@ -107,10 +107,13 @@ export function AssetsBody({
   clientId,
   photos,
   logoCount,
+  problem,
 }: {
   clientId: string;
   photos: BrandAsset[];
   logoCount: number;
+  /** 18g: why the scan found no photos, with its fix in place (Upload photos / Try again). */
+  problem?: { text: string; onRetry?: () => void; retrying?: boolean; error?: string | null };
 }) {
   const urls = useAssetUrls(photos);
   const remove = useRemoveAsset(clientId);
@@ -147,6 +150,26 @@ export function AssetsBody({
             </li>
           ))}
         </ul>
+      ) : problem ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-control border border-dashed border-line-dash px-4 py-3">
+          <p className="min-w-0 flex-1 text-body-sm text-muted">{problem.text}</p>
+          <UploadPhotos clientId={clientId} count={0} label="Upload photos" />
+          {problem.onRetry && (
+            <button
+              type="button"
+              onClick={problem.onRetry}
+              disabled={problem.retrying}
+              className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline disabled:opacity-40 md:min-h-8"
+            >
+              {problem.retrying ? "Trying…" : "Try again"}
+            </button>
+          )}
+          {problem.error && (
+            <p role="alert" className="w-full text-small text-spark-text">
+              {problem.error}
+            </p>
+          )}
+        </div>
       ) : (
         <p className="text-body-sm text-muted">No photos yet. Upload their own images.</p>
       )}
@@ -167,10 +190,12 @@ export function UploadPhotos({
   clientId,
   count,
   variant = "text",
+  label = "Upload",
 }: {
   clientId: string;
   count: number;
   variant?: "text" | "button";
+  label?: string;
 }) {
   const add = useAddAsset(clientId);
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({
@@ -208,7 +233,7 @@ export function UploadPhotos({
         aria-disabled={full || state.busy || undefined}
         className={`${look} ${full || state.busy ? "pointer-events-none opacity-40" : "cursor-pointer"}`}
       >
-        {state.busy ? "Uploading…" : "Upload"}
+        {state.busy ? "Uploading…" : label}
       </label>
       <input
         id={id}

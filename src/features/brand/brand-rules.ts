@@ -3,7 +3,12 @@
 
 export type PaletteRole = "text" | "bg" | "primary" | "accent" | "extra";
 export type Swatch = { role: PaletteRole; hex: string };
-export type BrandFont = { family: string; weight: number };
+export type BrandFont = {
+  family: string;
+  weight: number;
+  /** B2: the site's own font when it isn't free; `family` is the stand-in until the team picks (18g). */
+  original?: string;
+};
 export type BrandFonts = { heading: BrandFont; body: BrandFont };
 export type Voice = {
   description: string;
@@ -27,7 +32,36 @@ export type Brand = {
   voice: Partial<Voice>;
   pillars: Pillar[];
   confirmed: Partial<Record<BrandPart, Confirmation>>;
+  /** The last scan (B2); null for a brand made by hand or from a starter look. */
+  scan?: ScanNotes | null;
   updated_at: string;
+};
+
+// ───────────────────────────────────────────── scan (B2)
+
+export type ScanStep = "site" | "voice" | "photos" | "finish";
+export type ScanProblem =
+  | { part: "logo"; reason: "none" }
+  | { part: "colours"; reason: "few" }
+  | { part: "font"; role: "heading" | "body"; original: string }
+  | { part: "voice"; reason: "ai" | "no_text" }
+  | { part: "photos"; reason: "no_handle" | "not_found" | "blocked" | "none_saved" };
+export type ScanFound = {
+  logos?: number;
+  colours?: number;
+  fonts?: string[];
+  pillars?: number;
+  photos?: number;
+};
+export type ScanNotes = {
+  by?: string;
+  started_at?: string;
+  finished_at?: string;
+  sources?: { website?: string | null; instagram?: string | null };
+  steps?: Partial<Record<Exclude<ScanStep, "finish">, "done" | "failed" | "skipped">>;
+  found?: ScanFound;
+  credits?: number;
+  problems?: ScanProblem[];
 };
 
 /** The palette rows, in order (18c hero strip, 18e Edit look). Text and background are required. */
@@ -214,8 +248,9 @@ export function cleanPillars(rows: { id?: string; name: string; description: str
 
 // ───────────────────────────────────────────── states and summaries
 
-/** 18a until the brand has been started (by hand, a starter look or a scan). */
-export const isSetUp = (b: Brand | null | undefined): b is Brand => !!b && b.status !== "none";
+/** 18a until the brand has been started (by hand, a starter look or a finished scan). */
+export const isSetUp = (b: Brand | null | undefined): b is Brand =>
+  !!b && (b.status === "to_check" || b.status === "ready");
 
 /** Studio makes posts once Look and Voice are confirmed (Pillars and Rules are optional). */
 export const studioReady = (b: Brand | null | undefined) =>
@@ -288,3 +323,187 @@ export function samplePosts(brand: Brand, turn: number): SamplePost[] {
   const n = turn % samples.length;
   return [...samples.slice(n), ...samples.slice(0, n)];
 }
+
+// ───────────────────────────────────────────── Find the brand (B2: 18b, 18d, 18g)
+
+/** The steps still to run, in order (a scan that stopped part way carries on from here). */
+export function scanStepsLeft(
+  notes: ScanNotes | null | undefined,
+  hasInstagram: boolean,
+): ScanStep[] {
+  const steps = notes?.steps ?? {};
+  const out: ScanStep[] = [];
+  if (steps.site !== "done") out.push("site");
+  if (!steps.voice) out.push("voice");
+  if (!steps.photos && hasInstagram) out.push("photos");
+  out.push("finish");
+  return out;
+}
+
+export type ChecklistRow = {
+  id: "logo" | "colours" | "fonts" | "voice" | "photos";
+  label: string;
+  state: "done" | "current" | "next" | "problem";
+  /** Mono note on the right: "3 versions", "Writing…", "Next". */
+  note: string;
+};
+
+/**
+ * 18b's live checklist. The website read gives logo, colours and fonts at once (Logo turns while it
+ * runs); then the voice; then Instagram photos (or "No Instagram" without a handle).
+ */
+export function scanChecklist(
+  found: ScanFound,
+  steps: ScanNotes["steps"],
+  current: ScanStep | null,
+  hasInstagram: boolean,
+): ChecklistRow[] {
+  const s = steps ?? {};
+  const siteDone = s.site === "done";
+  const n = (count: number | undefined, one: string, many: string) =>
+    `${count ?? 0} ${count === 1 ? one : many}`;
+  const row = (
+    id: ChecklistRow["id"],
+    label: string,
+    done: boolean,
+    running: boolean,
+    doneNote: string,
+    runningNote: string,
+    problem: string | null = null,
+  ): ChecklistRow =>
+    problem
+      ? { id, label, state: "problem", note: problem }
+      : done
+        ? { id, label, state: "done", note: doneNote }
+        : running
+          ? { id, label, state: "current", note: runningNote }
+          : { id, label, state: "next", note: "Next" };
+  return [
+    row(
+      "logo",
+      "Logo",
+      siteDone,
+      current === "site",
+      n(found.logos, "version", "versions"),
+      "Reading…",
+      siteDone && !found.logos ? "None found" : null,
+    ),
+    row("colours", "Colours", siteDone, false, n(found.colours, "colour", "colours"), ""),
+    row(
+      "fonts",
+      "Fonts",
+      siteDone,
+      false,
+      [...new Set(found.fonts ?? [])].join(", ") || "Inter",
+      "",
+    ),
+    row(
+      "voice",
+      "Voice",
+      s.voice === "done",
+      current === "voice",
+      found.pillars ? n(found.pillars, "pillar", "pillars") : "Written",
+      "Writing…",
+      s.voice === "failed" ? "Write it after" : null,
+    ),
+    row(
+      "photos",
+      "Photos",
+      s.photos === "done",
+      current === "photos",
+      n(found.photos, "photo", "photos"),
+      "Copying…",
+      !hasInstagram
+        ? "No Instagram"
+        : s.photos === "failed" || s.photos === "skipped"
+          ? "Couldn’t get them"
+          : null,
+    ),
+  ];
+}
+
+/** Rough cost shown before and during a scan (decision 1 Dec): website 1, Instagram 2. */
+export const scanCostLabel = (hasInstagram: boolean) =>
+  hasInstagram ? "about 3 credits" : "about 1 credit";
+
+/** "obuhealth.com and @obuhealth on Instagram" (18b subtitle). */
+export function scanSourcesLine(website: string | null, instagram: string | null): string {
+  const site = website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? "their website";
+  return instagram ? `${site} and @${instagram} on Instagram` : site;
+}
+
+/** Header line after a scan: "Found on obuhealth.com and Instagram, 26 Nov." */
+export function scanFoundLine(scan: ScanNotes | null | undefined, date: string | null): string {
+  const site = scan?.sources?.website ?? "their website";
+  const ig = scan?.steps?.photos === "done" ? " and Instagram" : "";
+  return `Found on ${site}${ig}${date ? `, ${date}` : ""}.`;
+}
+
+/** Parts Blip found that nobody has confirmed yet (18d's dark bar). */
+export function partsToConfirm(b: Brand | null | undefined): BrandPart[] {
+  if (!b) return [];
+  return (["look", "voice", "pillars", "rules"] as const).filter((p) => !b.confirmed[p]);
+}
+
+/** 18d: the bar and the Fix / Looks right buttons show for a scanned brand until each part is confirmed. */
+export const askToConfirm = (b: Brand | null | undefined, part: BrandPart) =>
+  !!b && b.source === "scan" && !b.confirmed[part];
+
+export type OpenProblem = {
+  part: "logo" | "colours" | "font" | "voice" | "photos";
+  /** One plain sentence for 18g's bar. */
+  text: string;
+  /** Photos: the line in the empty Photos & assets box ("No photos yet. Instagram blocked the visit."). */
+  note?: string;
+};
+
+/**
+ * What still needs a person after a scan (18g), worked out from the brand as it is now: a problem goes
+ * away when it's fixed (a photo uploaded, a font picked, the voice written), not when it's dismissed.
+ */
+export function openProblems(
+  b: Brand | null | undefined,
+  counts: { photos: number; logos: number },
+): OpenProblem[] {
+  if (!b || b.source !== "scan") return [];
+  const out: OpenProblem[] = [];
+  const problems = b.scan?.problems ?? [];
+  const photos = problems.find((p) => p.part === "photos");
+  if (photos && counts.photos === 0) {
+    const why =
+      photos.reason === "no_handle"
+        ? "There’s no Instagram account for them"
+        : photos.reason === "not_found"
+          ? "Their Instagram account wasn’t found"
+          : photos.reason === "none_saved"
+            ? "Their Instagram photos couldn’t be copied"
+            : "Instagram blocked the visit";
+    out.push({
+      part: "photos",
+      text: `${why}, so there are no photos yet.`,
+      note: `No photos yet. ${why}.`,
+    });
+  }
+  const font = [b.fonts.heading, b.fonts.body].find((f) => f?.original);
+  if (font) out.push({ part: "font", text: `Their font isn’t free, so pick one.` });
+  if (!hasVoice(b)) out.push({ part: "voice", text: "Blip couldn’t write the voice, so add it." });
+  if (problems.some((p) => p.part === "logo") && counts.logos === 0)
+    out.push({ part: "logo", text: "No logo was found on their site, so upload one." });
+  if (problems.some((p) => p.part === "colours") && b.palette.length < 3)
+    out.push({
+      part: "colours",
+      text: "Their site is mostly black and white, so add their brand colours.",
+    });
+  return out;
+}
+
+/** 18g headline: "Blip found most of it. 2 things need you." */
+export function problemsHeadline(n: number): string {
+  return n === 1
+    ? "Blip found most of it. 1 thing needs you."
+    : `Blip found most of it. ${n} things need you.`;
+}
+
+/** The site's font that isn't free, for "Their font (Gilroy) isn’t free. Pick the closest match". */
+export const notFreeFont = (fonts: Partial<BrandFonts>) =>
+  fonts.heading?.original ?? fonts.body?.original ?? null;

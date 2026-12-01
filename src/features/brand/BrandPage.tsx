@@ -11,8 +11,32 @@ import { formatShortDate, plural } from "../../lib/format";
 import { useClient } from "../../lib/useClient";
 import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
 import { useClientDetails, useLogoUrl, usePlatformRows } from "../clients/clients-api";
-import { useAssetUrls, useBrand, useBrandAssets, useSaveBrand } from "./brand-api";
-import { type Brand, isSetUp, pillarsSummary, voiceSummary } from "./brand-rules";
+import {
+  type SaveBrandInput,
+  type ScanStepResult,
+  scanErrorText,
+  useAssetUrls,
+  useBrand,
+  useBrandAssets,
+  useRetryPhotos,
+  useSaveBrand,
+} from "./brand-api";
+import {
+  askToConfirm,
+  type Brand,
+  type BrandFonts,
+  type BrandPart,
+  hasVoice,
+  isSetUp,
+  openProblems,
+  partsToConfirm,
+  pillarsSummary,
+  scanFoundLine,
+  type Voice,
+  voiceSummary,
+} from "./brand-rules";
+import { CheckActions, ConfirmBar, ProblemsBar, ScanStatus } from "./BrandCheck";
+import { scanningHere, useBrandScan } from "./scan-context";
 import { EditPillarsDrawer, EditRulesDrawer, EditVoiceDrawer } from "./BrandEditors";
 import { BrandHero } from "./BrandHero";
 import { BrandInAction } from "./BrandInAction";
@@ -26,11 +50,12 @@ type Editor = "look" | "voice" | "pillars" | "rules" | "rules-new" | null;
 type Section = "pillars" | "voice" | "assets" | "rules" | null;
 
 /**
- * Brand (B1; Figma 18a, 18c, 18e, 18f, M26). Not set up → two ways in (18a); the scan comes in B2, so
- * for now that's a starter look (18f). Set up → the brand page: hero in the client's colours and fonts,
- * Content pillars, Voice, Photos & assets, Rules, and "Brand in action" beside them (sticky). Everything
- * has Edit. Phones (M26): the hero, then tappable rows that open full-screen section pages.
- * "Next to competitors" (B4), Scan again (B2/B3) and Make a post (Studio) arrive with their slices.
+ * Brand (B1 + B2; Figma 18a–18g, M26). Not set up → two ways in (18a): Find the brand (the scan, 18b) or a
+ * starter look (18f). Set up → the brand page: hero in the client's colours and fonts, Content pillars,
+ * Voice, Photos & assets, Rules, and "Brand in action" beside them (sticky). After a scan, a dark bar asks
+ * the team to confirm each part (18d: Fix / Looks right on each card) and a calm bar says what's missing
+ * (18g), with each fix where it belongs. Phones (M26): the hero, then rows that open full-screen pages.
+ * "Next to competitors" (B4), Scan again (B3) and Make a post (Studio) arrive with their slices.
  */
 export function BrandPage() {
   const client = useClient();
@@ -46,6 +71,11 @@ export function BrandPage() {
   const [pickError, setPickError] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
   const [section, setSection] = useState<Section>(null);
+  const scan = useBrandScan();
+  const retryPhotos = useRetryPhotos(clientId);
+  const [photosError, setPhotosError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<BrandPart | "all" | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const logos = (assets.data ?? []).filter((a) => a.kind === "logo");
   const photos = (assets.data ?? []).filter((a) => a.kind === "photo");
@@ -88,7 +118,89 @@ export function BrandPage() {
     );
 
   const d = details.data!;
+  // A scan running or stopped part way (read before the isSetUp guard narrows `b`).
+  const scanning = b?.status === "scanning" ? b : null;
   const setUp = isSetUp(b);
+  const owner = {
+    id: clientId!,
+    slug: client.data!.slug,
+    shortName,
+    website: d.website,
+    instagram,
+  };
+  const scanHere = scanningHere(scan.state, clientId);
+  const problems = setUp ? openProblems(b, { photos: photos.length, logos: logos.length }) : [];
+  const photosProblem = setUp ? b.scan?.problems?.find((p) => p.part === "photos") : undefined;
+  const canRetryPhotos =
+    !!instagram && !!photosProblem && photosProblem.reason !== "no_handle" && !photos.length;
+  const toConfirm = setUp && b.source === "scan" ? partsToConfirm(b) : [];
+  const photosNote = problems.find((p) => p.part === "photos")
+    ? {
+        text: problems.find((p) => p.part === "photos")!.note ?? "No photos yet.",
+        onRetry: canRetryPhotos ? tryPhotosAgain : undefined,
+        retrying: retryPhotos.isPending,
+        error: photosError,
+      }
+    : undefined;
+
+  /** The part as it is now, to confirm it unchanged ("Looks right"). */
+  const asFound = (brand: Brand, part: BrandPart): SaveBrandInput =>
+    part === "look"
+      ? { part, value: { palette: brand.palette, fonts: brand.fonts as BrandFonts } }
+      : part === "voice"
+        ? { part, value: brand.voice as Voice }
+        : part === "pillars"
+          ? { part, value: brand.pillars }
+          : { part: "rules" };
+
+  async function confirm(parts: BrandPart[], key: BrandPart | "all") {
+    if (!b) return;
+    setConfirming(key);
+    setConfirmError(null);
+    const skipped: string[] = [];
+    try {
+      for (const part of parts) {
+        if (part === "voice" && !hasVoice(b)) {
+          skipped.push("Voice");
+          continue;
+        }
+        await save.mutateAsync(asFound(b, part));
+      }
+      if (skipped.length) setConfirmError("Write the voice first, then confirm it.");
+    } catch {
+      setConfirmError("Couldn’t confirm. Please try again.");
+    } finally {
+      setConfirming(null);
+    }
+  }
+
+  function tryPhotosAgain() {
+    setPhotosError(null);
+    retryPhotos.mutate(undefined, {
+      onSuccess: (r) =>
+        toast.show({
+          title: r.found.photos ? "Photos added" : "Still no photos",
+          detail: r.found.photos
+            ? `${plural(r.found.photos, "photo")} from Instagram`
+            : "Upload their own images instead",
+          pose: r.found.photos ? "success" : "idle",
+        }),
+      onError: (r) =>
+        setPhotosError(scanErrorText(r as unknown as ScanStepResult, d.website ?? "their website")),
+    });
+  }
+
+  const checkAction = (part: BrandPart, onFix: () => void, fallback: ReactNode) =>
+    askToConfirm(b, part) ? (
+      <CheckActions
+        onFix={onFix}
+        onConfirm={() => void confirm([part], part)}
+        busy={confirming === part || confirming === "all"}
+        canConfirm={part !== "voice" || hasVoice(b)}
+      />
+    ) : (
+      fallback
+    );
 
   const pickLook = (lookId: Parameters<typeof starterLook>[0]) => {
     const look = starterLook(lookId);
@@ -121,7 +233,15 @@ export function BrandPage() {
         }
       />
 
-      {!setUp ? (
+      {!setUp && scanning ? (
+        <ScanStatus
+          running={scanHere}
+          name={shortName}
+          onShow={scan.showCard}
+          onContinue={() => scan.start(owner, scanning.scan)}
+          onStartOver={() => setPicker(true)}
+        />
+      ) : !setUp ? (
         <BrandSetup
           name={shortName}
           website={d.website}
@@ -129,15 +249,46 @@ export function BrandPage() {
           brandName={shortName}
           logoUrl={logoUrl}
           onSeeLooks={() => setPicker(true)}
+          onFind={() => scan.start(owner)}
+          finding={scanHere}
         />
       ) : (
         <div className="flex flex-col gap-4 md:gap-6">
+          {toConfirm.length > 0 && (
+            <ConfirmBar
+              confirmed={{
+                look: !!b.confirmed.look,
+                voice: !!b.confirmed.voice,
+                pillars: !!b.confirmed.pillars,
+                rules: !!b.confirmed.rules,
+              }}
+              onConfirmAll={() => void confirm(toConfirm, "all")}
+              busy={confirming !== null}
+              error={confirmError}
+            />
+          )}
+          {problems.length > 0 && (
+            <ProblemsBar
+              problems={problems}
+              onRetryPhotos={canRetryPhotos ? tryPhotosAgain : undefined}
+              retrying={retryPhotos.isPending}
+              error={photosError}
+            />
+          )}
           <BrandHero
             brand={b}
             name={name}
             description={d.description}
             logoUrl={logoUrl}
             onEditLook={() => setEditor("look")}
+            confirm={
+              askToConfirm(b, "look")
+                ? {
+                    onConfirm: () => void confirm(["look"], "look"),
+                    busy: confirming === "look" || confirming === "all",
+                  }
+                : undefined
+            }
           />
 
           {tabletUp ? (
@@ -145,12 +296,23 @@ export function BrandPage() {
               <div className="flex min-w-0 flex-1 flex-col gap-4">
                 <Card
                   title="Content pillars"
-                  action={<EditLink onClick={() => setEditor("pillars")} />}
+                  action={checkAction(
+                    "pillars",
+                    () => setEditor("pillars"),
+                    <EditLink onClick={() => setEditor("pillars")} />,
+                  )}
                 >
                   <Lead>What they talk about. Studio suggests posts for each.</Lead>
                   <PillarsBody brand={b} onEdit={() => setEditor("pillars")} />
                 </Card>
-                <Card title="Voice" action={<EditLink onClick={() => setEditor("voice")} />}>
+                <Card
+                  title="Voice"
+                  action={checkAction(
+                    "voice",
+                    () => setEditor("voice"),
+                    <EditLink onClick={() => setEditor("voice")} />,
+                  )}
+                >
                   <Lead>
                     {b.source === "scan"
                       ? "Written by Blip from their site and posts."
@@ -163,19 +325,26 @@ export function BrandPage() {
                   action={<UploadPhotos clientId={clientId!} count={photos.length} />}
                 >
                   <Lead>Their own images. Studio uses these first.</Lead>
-                  <AssetsBody clientId={clientId!} photos={photos} logoCount={logos.length} />
+                  <AssetsBody
+                    clientId={clientId!}
+                    photos={photos}
+                    logoCount={logos.length}
+                    problem={photosNote}
+                  />
                 </Card>
                 <Card
                   title="Rules"
-                  action={
+                  action={checkAction(
+                    "rules",
+                    () => setEditor("rules"),
                     <button
                       type="button"
                       onClick={() => setEditor("rules-new")}
                       className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:min-h-8"
                     >
                       Add rule
-                    </button>
-                  }
+                    </button>,
+                  )}
                 >
                   <Lead>Posts never say these. Health checks use them too.</Lead>
                   <RulesBody
@@ -245,6 +414,24 @@ export function BrandPage() {
             action={
               section === "assets" ? (
                 <UploadPhotos clientId={clientId!} count={photos.length} variant="button" />
+              ) : section && askToConfirm(b, section) ? (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditor(section)}
+                    className="inline-flex min-h-11 flex-1 items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium"
+                  >
+                    Fix
+                  </button>
+                  <button
+                    type="button"
+                    disabled={confirming !== null || (section === "voice" && !hasVoice(b))}
+                    onClick={() => void confirm([section], section)}
+                    className="inline-flex min-h-11 flex-1 items-center justify-center rounded-control bg-ink px-4 text-body-sm font-medium text-white disabled:opacity-40"
+                  >
+                    {confirming === section ? "Saving…" : "Looks right"}
+                  </button>
+                </div>
               ) : section ? (
                 <button
                   type="button"
@@ -259,7 +446,12 @@ export function BrandPage() {
             {section === "pillars" && <PillarsBody brand={b} onEdit={() => setEditor("pillars")} />}
             {section === "voice" && <VoiceBody brand={b} onEdit={() => setEditor("voice")} />}
             {section === "assets" && (
-              <AssetsBody clientId={clientId!} photos={photos} logoCount={logos.length} />
+              <AssetsBody
+                clientId={clientId!}
+                photos={photos}
+                logoCount={logos.length}
+                problem={photosNote}
+              />
             )}
             {section === "rules" && (
               <RulesBody
@@ -315,7 +507,7 @@ function sourceLine(b: Brand): string {
   const look = starterLook(b.starter_look);
   if (b.source === "starter" && look) return `Starter look: ${look.name}. ${edit}`;
   if (b.source === "scan")
-    return `Found on their website, ${formatShortDate(b.updated_at)}. ${edit}`;
+    return `${scanFoundLine(b.scan, formatShortDate(b.scan?.finished_at ?? b.updated_at))} ${edit}`;
   return `Set up by the team. ${edit}`;
 }
 

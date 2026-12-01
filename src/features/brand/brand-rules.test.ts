@@ -15,7 +15,17 @@ import {
   pillarId,
   pillarsSummary,
   readableOn,
+  askToConfirm,
+  notFreeFont,
+  openProblems,
+  partsToConfirm,
+  problemsHeadline,
   samplePosts,
+  scanChecklist,
+  scanCostLabel,
+  scanFoundLine,
+  scanSourcesLine,
+  scanStepsLeft,
   studioReady,
   voiceSummary,
 } from "./brand-rules";
@@ -277,5 +287,132 @@ describe("brand in action (18c samples)", () => {
     expect(samplePosts(b, 2)[0].kind).toBe("list");
     // No tint colours: everything sits on the background.
     expect(samplePosts(brand({ palette: look.slice(0, 2) }), 0)[1].bgRole).toBe("bg");
+  });
+});
+
+describe("find the brand (B2)", () => {
+  const at = { by: "u1", at: "2026-12-01T10:00:00Z" };
+  const scanned = (o: Partial<Brand> = {}) =>
+    brand({ source: "scan", starter_look: null, scan: { problems: [] }, ...o });
+
+  it("a scan that's still running isn't set up (18a stays, with its status)", () => {
+    expect(isSetUp(brand({ status: "scanning" }))).toBe(false);
+    expect(isSetUp(scanned())).toBe(true);
+  });
+
+  it("carries on from where a scan stopped", () => {
+    expect(scanStepsLeft(null, true)).toEqual(["site", "voice", "photos", "finish"]);
+    expect(scanStepsLeft(null, false)).toEqual(["site", "voice", "finish"]);
+    expect(scanStepsLeft({ steps: { site: "done" } }, true)).toEqual(["voice", "photos", "finish"]);
+    // A failed voice isn't asked for again: it shows as a problem to fix by hand.
+    expect(scanStepsLeft({ steps: { site: "done", voice: "failed" } }, true)).toEqual([
+      "photos",
+      "finish",
+    ]);
+    // A site that failed is read again.
+    expect(scanStepsLeft({ steps: { site: "failed" } }, false)[0]).toBe("site");
+  });
+
+  it("18b checklist: done, current, next", () => {
+    const running = scanChecklist({}, {}, "site", true);
+    expect(running.map((r) => r.state)).toEqual(["current", "next", "next", "next", "next"]);
+    expect(running[0].note).toBe("Reading…");
+    const later = scanChecklist(
+      { logos: 3, colours: 5, fonts: ["Fraunces", "Inter Tight"] },
+      { site: "done" },
+      "voice",
+      true,
+    );
+    expect(later.map((r) => [r.state, r.note])).toEqual([
+      ["done", "3 versions"],
+      ["done", "5 colours"],
+      ["done", "Fraunces, Inter Tight"],
+      ["current", "Writing…"],
+      ["next", "Next"],
+    ]);
+  });
+
+  it("18b checklist: problems in place", () => {
+    const rows = scanChecklist(
+      { logos: 0, colours: 2, fonts: ["Inter", "Inter"], photos: 0 },
+      { site: "done", voice: "failed", photos: "failed" },
+      null,
+      true,
+    );
+    expect(rows.map((r) => [r.id, r.state, r.note])).toEqual([
+      ["logo", "problem", "None found"],
+      ["colours", "done", "2 colours"],
+      ["fonts", "done", "Inter"],
+      ["voice", "problem", "Write it after"],
+      ["photos", "problem", "Couldn’t get them"],
+    ]);
+    expect(scanChecklist({}, { site: "done" }, "voice", false)[4]).toMatchObject({
+      state: "problem",
+      note: "No Instagram",
+    });
+  });
+
+  it("says where it reads and what it costs", () => {
+    expect(scanSourcesLine("https://www.abc.com/", "abc")).toBe("abc.com and @abc on Instagram");
+    expect(scanSourcesLine("abc.com", null)).toBe("abc.com");
+    expect(scanCostLabel(true)).toBe("about 3 credits");
+    expect(scanCostLabel(false)).toBe("about 1 credit");
+    expect(
+      scanFoundLine({ sources: { website: "abc.com" }, steps: { photos: "done" } }, "26 Nov"),
+    ).toBe("Found on abc.com and Instagram, 26 Nov.");
+    expect(
+      scanFoundLine({ sources: { website: "abc.com" }, steps: { photos: "failed" } }, null),
+    ).toBe("Found on abc.com.");
+  });
+
+  it("18d: what's left to confirm, only for a scanned brand", () => {
+    const b = scanned({ confirmed: { look: at } });
+    expect(partsToConfirm(b)).toEqual(["voice", "pillars", "rules"]);
+    expect(askToConfirm(b, "look")).toBe(false);
+    expect(askToConfirm(b, "voice")).toBe(true);
+    expect(askToConfirm(brand(), "voice")).toBe(false); // starter look: plain Edit
+  });
+
+  it("18g: problems come from the brand as it is now", () => {
+    const b = scanned({
+      palette: [
+        { role: "text", hex: "#000000" },
+        { role: "bg", hex: "#FFFFFF" },
+      ],
+      fonts: {
+        heading: { family: "Inter", weight: 500, original: "Gilroy" },
+        body: { family: "Inter", weight: 400 },
+      },
+      voice: { description: "Calm." },
+      scan: {
+        problems: [
+          { part: "photos", reason: "blocked" },
+          { part: "font", role: "heading", original: "Gilroy" },
+          { part: "colours", reason: "few" },
+        ],
+      },
+    });
+    const p = openProblems(b, { photos: 0, logos: 1 });
+    expect(p.map((x) => x.part)).toEqual(["photos", "font", "colours"]);
+    expect(p[0]).toMatchObject({
+      text: "Instagram blocked the visit, so there are no photos yet.",
+      note: "No photos yet. Instagram blocked the visit.",
+    });
+    expect(problemsHeadline(2)).toBe("Blip found most of it. 2 things need you.");
+    expect(problemsHeadline(1)).toBe("Blip found most of it. 1 thing needs you.");
+    expect(notFreeFont(b.fonts)).toBe("Gilroy");
+    // Fixed: a photo uploaded, the font picked, colours added → nothing left.
+    const fixed = {
+      ...b,
+      palette: [...b.palette, { role: "accent" as const, hex: "#E07A5F" }],
+      fonts: { heading: { family: "Lora", weight: 500 }, body: { family: "Inter", weight: 400 } },
+    };
+    expect(openProblems(fixed, { photos: 1, logos: 1 })).toEqual([]);
+    // Not a scan: no problems bar.
+    expect(openProblems(brand(), { photos: 0, logos: 0 })).toEqual([]);
+  });
+
+  it("18g: no voice is a problem until it's written", () => {
+    expect(openProblems(scanned(), { photos: 0, logos: 0 }).map((p) => p.part)).toEqual(["voice"]);
   });
 });
