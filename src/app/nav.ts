@@ -2,6 +2,7 @@ import {
   Calendar,
   LayoutGrid,
   Lightbulb,
+  Palette,
   SlidersVertical,
   Users,
   type LucideIcon,
@@ -49,6 +50,11 @@ export const navSections: { label: string; items: NavItem[] }[] = [
       { to: "/ideas", label: "Idea board", icon: Lightbulb },
     ],
   },
+  // Brand & Studio (B1, Figma 18a): Studio joins this group with its slice (S2).
+  {
+    label: "Create",
+    items: [{ to: "/brand", label: "Brand", icon: Palette }],
+  },
 ];
 
 /** Mobile bottom tabs (Figma M02). `match` = routes that light the tab up. */
@@ -66,7 +72,7 @@ export const mobileTabs: (NavItem & { match: string[] })[] = [
     to: "/more",
     label: "More",
     icon: SlidersVertical,
-    match: ["/more", "/competitors", "/settings"],
+    match: ["/more", "/competitors", "/settings", "/brand"],
   },
 ];
 

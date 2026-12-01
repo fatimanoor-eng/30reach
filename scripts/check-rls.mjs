@@ -36,8 +36,11 @@ const TABLES = [
   "card_comments", // Notifications N2 / N3
   "card_reviews",
   "discovery_runs", // audit 1 Dec (#7)
+  "brands", // Brand B1
+  "brand_assets",
+  "brand_events",
 ];
-const BUCKETS = ["post-thumbs", "idea-images", "client-logos"];
+const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 
 // Publishable keys go in the apikey header only (not Authorization: Bearer).
 const headers = { apikey: KEY };
@@ -133,6 +136,7 @@ const RPCS = {
   usage_overview: { p_from: "2026-01-01T00:00:00Z", p_weeks_from: "2026-01-01T00:00:00Z" }, // 17f
   send_card: { p_card: NO_SUCH_ID, p_people: [NO_SUCH_ID], p_kind: "look" }, // Notifications N3
   claim_scan_usage: { p_scan: NO_SUCH_ID, p_client: NO_SUCH_ID }, // 17f
+  save_brand: { p_client: NO_SUCH_ID, p_part: "rules" }, // Brand B1
 };
 for (const [fn, args] of Object.entries(RPCS)) {
   const { status, body } = await call("POST", `/rest/v1/rpc/${fn}`, {

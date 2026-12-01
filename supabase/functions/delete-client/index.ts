@@ -22,7 +22,7 @@ import {
   withSupabase,
 } from "../_shared/server.ts";
 
-const BUCKETS = ["post-thumbs", "idea-images", "client-logos"];
+const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 
 const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 

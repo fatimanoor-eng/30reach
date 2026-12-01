@@ -1,4 +1,4 @@
-import { ChevronRight, SlidersVertical, Users, Gauge } from "lucide-react";
+import { ChevronRight, SlidersVertical, Users, Gauge, Palette } from "lucide-react";
 import { Link, Navigate } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { Avatar } from "../../components/Avatar";
@@ -11,7 +11,7 @@ import { plural } from "../../lib/format";
 import { useCredits } from "../../lib/useCredits";
 import { useClientPath } from "../../lib/useClient";
 
-/** Mobile "More" tab (Figma M12): Competitors, Settings, credits, account. Tablet/desktop use the nav. */
+/** Mobile "More" tab (Figma M12): Competitors, Brand (M26), Usage, Settings, credits, account. Tablet/desktop use the nav. */
 export function MorePage() {
   const tabletUp = useMediaQuery(MQ_TABLET_UP);
   const path = useClientPath();
@@ -27,6 +27,7 @@ export function MorePage() {
         ? `${plural(competitors.data.length, "brand")} · add, edit, remove`
         : "Add, edit, remove",
     },
+    { to: path("/brand"), icon: Palette, title: "Brand", text: "Look, voice, pillars, rules" },
     { to: path("/usage"), icon: Gauge, title: "Usage", text: "Free-tier meters, cost per client" },
     { to: path("/settings"), icon: SlidersVertical, title: "Settings", text: "Team, data" },
   ];

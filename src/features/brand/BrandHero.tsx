@@ -1,0 +1,134 @@
+import { type Brand, colorOf, fontPair, ROLE_SHORT, readableOn } from "./brand-rules";
+import { fontStack, useBrandFonts } from "./fonts";
+
+/**
+ * 18c / M26 hero: the brand at a glance, drawn in the client's own colours and fonts (their data, so
+ * inline styles). Left: logo, name, what they do, voice traits, Edit look. Right (from 768 px): the colour
+ * strip with roles and hex codes, and the two fonts. Phones: a plain strip and a mono font line.
+ */
+export function BrandHero({
+  brand,
+  name,
+  description,
+  logoUrl,
+  onEditLook,
+}: {
+  brand: Brand;
+  name: string;
+  description: string | null;
+  logoUrl?: string | null;
+  onEditLook: () => void;
+}) {
+  const ready = useBrandFonts([brand.fonts.heading, brand.fonts.body]);
+  const bg = colorOf(brand.palette, "bg") ?? "#FFFFFF";
+  const text = colorOf(brand.palette, "text") ?? "#0B0B0C";
+  const heading = {
+    fontFamily: fontStack(brand.fonts.heading?.family),
+    fontWeight: brand.fonts.heading?.weight ?? 500,
+  };
+  const body = {
+    fontFamily: fontStack(brand.fonts.body?.family),
+    fontWeight: brand.fonts.body?.weight ?? 400,
+  };
+  const traits = brand.voice.traits ?? [];
+  return (
+    <section
+      aria-label="Look"
+      className="rounded-card p-5 md:p-8"
+      style={{ background: bg, color: text }}
+    >
+      <div
+        className={`grid gap-6 transition-opacity duration-200 motion-reduce:transition-none md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:gap-10 ${ready ? "opacity-100" : "opacity-0"}`}
+      >
+        <div className="flex min-w-0 flex-col items-start gap-4">
+          <span
+            className="inline-flex size-14 items-center justify-center overflow-hidden rounded-control p-1.5 md:size-18"
+            style={{ background: text, color: bg }}
+          >
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={`${name} logo`}
+                className="max-h-full max-w-full object-contain"
+              />
+            ) : (
+              <span className="text-body font-semibold" style={body}>
+                {name.slice(0, 3).toLowerCase()}
+              </span>
+            )}
+          </span>
+          <h2 className="text-heading-lg" style={heading}>
+            {name}
+          </h2>
+          {description && (
+            <p className="max-w-130 text-body md:text-card md:font-normal" style={body}>
+              {description}
+            </p>
+          )}
+          {traits.length > 0 && (
+            <ul aria-label="Voice in a few words" className="hidden flex-wrap gap-2 md:flex">
+              {traits.map((t) => (
+                <li key={t} className="rounded-full bg-surface px-2.5 py-1 text-small text-ink">
+                  {t}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4 md:gap-5">
+          <ul
+            aria-label="Colours"
+            className="flex h-16 overflow-hidden rounded-control md:h-44 md:rounded-card"
+          >
+            {brand.palette.map((s) => (
+              <li
+                key={s.role}
+                className="flex min-w-0 flex-1 flex-col justify-end p-2 md:p-2.5"
+                style={{ background: s.hex, color: readableOn(s.hex) }}
+              >
+                <span className="sr-only">
+                  {ROLE_SHORT[s.role]} {s.hex}
+                </span>
+                <span aria-hidden="true" className="hidden mono-label md:block">
+                  {ROLE_SHORT[s.role]}
+                </span>
+                <span aria-hidden="true" className="hidden truncate mono-label md:block">
+                  {s.hex}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden gap-10 md:flex">
+            {(["heading", "body"] as const).map((k) => {
+              const f = brand.fonts[k];
+              if (!f) return null;
+              return (
+                <div key={k} className="flex flex-col gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="text-kpi"
+                    style={{ fontFamily: fontStack(f.family), fontWeight: f.weight }}
+                  >
+                    Aa
+                  </span>
+                  <span className="mono-label">
+                    {k === "heading" ? "Headings" : "Body"} · {f.family}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mono-label md:hidden">{fontPair(brand.fonts)}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onEditLook}
+        className="mt-4 inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:mt-2 md:min-h-8"
+      >
+        Edit look
+      </button>
+    </section>
+  );
+}
