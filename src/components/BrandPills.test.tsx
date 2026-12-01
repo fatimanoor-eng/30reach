@@ -39,4 +39,23 @@ describe("BrandPills", () => {
     expect(pill("All brands")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
   });
+
+  it("drops a selected brand that was deleted, freeing its compare slot (audit 1 Dec)", () => {
+    const ids = sampleBrands.map((b) => b.id);
+    const ui = (known: string[]) => (
+      <BrandSelectionProvider knownIds={known}>
+        <BrandPills brands={sampleBrands.filter((b) => known.includes(b.id))} />
+      </BrandSelectionProvider>
+    );
+    const { rerender } = render(ui(ids));
+    const pill = (name: string) =>
+      screen.getByRole("button", { name: new RegExp(`^\\w*\\s*${name}$`) });
+    fireEvent.click(pill("Hims"));
+    fireEvent.click(pill("Ro"));
+    fireEvent.click(pill("Hers"));
+    rerender(ui(ids.filter((id) => id !== "ro")));
+    expect(pill("Found")).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(pill("Found"));
+    expect(pill("Found")).toHaveAttribute("aria-pressed", "true");
+  });
 });

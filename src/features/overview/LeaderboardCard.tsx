@@ -38,11 +38,14 @@ export function LeaderboardCard({
   const compare = selected.length >= 2;
   const max = Math.max(...rows.map((r) => r.share), 0.0001);
 
+  const isPicked = (row: LeaderRow) => selected.includes(row.brand.id);
   const barColor = (row: LeaderRow) => {
     const c = compare ? compareColor(selected, row.brand.id) : null;
     if (c) return FILL[c];
-    return row.rank === 1 ? "bg-ink" : "bg-sidebar-text";
+    return row.rank === 1 || isPicked(row) ? "bg-ink" : "bg-sidebar-text";
   };
+  // One brand picked: its row is marked (audit 1 Dec), like its lit pill.
+  const rowTone = (row: LeaderRow) => (selected.length === 1 && isPicked(row) ? "bg-bg" : "");
 
   // Plain render helpers (not components) so React doesn't remount them on every render.
   const delta = (id: string) => {
@@ -121,13 +124,13 @@ export function LeaderboardCard({
         </thead>
         <tbody className="divide-y divide-line">
           {rows.map((row) => (
-            <tr key={row.brand.id} className="text-body">
+            <tr key={row.brand.id} className={`text-body ${rowTone(row)}`}>
               <td className="py-2.5 pr-3">
                 <button
                   type="button"
                   onClick={() => toggle(row.brand.id)}
                   aria-pressed={selected.includes(row.brand.id)}
-                  className="inline-flex min-h-9 items-center gap-3 text-left hover:underline"
+                  className={`inline-flex min-h-9 items-center gap-3 text-left hover:underline ${isPicked(row) ? "font-medium" : ""}`}
                 >
                   <span className="font-mono text-label text-muted">
                     {String(row.rank).padStart(2, "0")}
@@ -169,7 +172,7 @@ export function LeaderboardCard({
       {/* Mobile: compact list (M02) */}
       <ol className="divide-y divide-line md:hidden">
         {(showAll ? rows : rows.slice(0, MOBILE_ROWS)).map((row) => (
-          <li key={row.brand.id}>
+          <li key={row.brand.id} className={rowTone(row)}>
             <button
               type="button"
               onClick={() => toggle(row.brand.id)}

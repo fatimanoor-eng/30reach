@@ -61,7 +61,7 @@ export type Suggestion = {
   followers?: SnippetFollowers | null;
 };
 
-/** At most this many closest rivals ticked by default: same business model only, accounts found or not. */
+/** At most this many closest rivals ticked by default: same business model with at least one account. */
 export const PRE_TICKED = 4;
 
 /** Closest rivals whose home pages are read during the scan (the rest, and big brands, on tick). */
@@ -316,7 +316,8 @@ export function reviewDefaults(
 function preTicked(suggestions: readonly Suggestion[]): CompetitorDraft[] {
   let ticks = 0;
   return suggestions.map((s) => {
-    const tick = ticks < PRE_TICKED && s.sameModel === true;
+    // Audit 1 Dec: only rivals we can actually pull. No accounts found (or not read) = unticked, "· add".
+    const tick = ticks < PRE_TICKED && s.sameModel === true && (s.accounts?.length ?? 0) > 0;
     if (tick) ticks++;
     return draftOf(s, "rival", tick);
   });

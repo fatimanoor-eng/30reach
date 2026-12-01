@@ -73,6 +73,9 @@ export function ScanningStep({
   const [searching, setSearching] = useState(false);
   const [finished, setFinished] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Audit 1 Dec: suggest-competitors failed (not "found none"). Try again re-runs that step only.
+  const [suggestFailed, setSuggestFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancelled = useRef(false);
   const latest = useRef(state);
@@ -108,14 +111,18 @@ export function ScanningStep({
         const r = await once(`suggest:${s.website}`, () => suggestCompetitors(s.scanId, s.scan!));
         setSearching(false);
         if (halted()) return;
-        const list = isFailure(r) ? [] : r.suggestions;
-        const big = isFailure(r) ? [] : r.big;
-        update((p) => ({
-          suggestions: list,
-          big,
-          credits: p.credits + (isFailure(r) ? 0 : r.credits),
-        }));
-        s = { ...latest.current, suggestions: list, big };
+        if (isFailure(r)) {
+          setSuggestFailed(
+            r.kind === "low_credits"
+              ? `Not enough Firecrawl credits to look for competitors (${r.remaining} left). Add them by hand on the next step.`
+              : r.kind === "rate_limited"
+                ? "Firecrawl is busy right now, so Blip couldn’t look for competitors. Try again in a minute, or add them by hand."
+                : "Blip couldn’t look for competitors just now. Try again, or add them by hand.",
+          );
+          return;
+        }
+        update((p) => ({ suggestions: r.suggestions, big: r.big, credits: p.credits + r.credits }));
+        s = { ...latest.current, suggestions: r.suggestions, big: r.big };
       }
       // 3. The top closest rivals' home pages (1 credit each, accounts + logo), two at a time. The rest,
       //    and Big in your space, are read only if someone ticks them in Review.
@@ -165,9 +172,19 @@ export function ScanningStep({
     return () => {
       stop = true;
     };
-    // Runs once per mount; progress is read from `latest`.
+    // Runs once per mount (and again on "Try again"); progress is read from `latest`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
+
+  const retrySuggest = () => {
+    setSuggestFailed(null);
+    setAttempt((n) => n + 1);
+  };
+  // Go on to Review with no suggestions: competitors are added by hand there.
+  const skipSuggest = () => {
+    const done = latest.current;
+    update({ suggestions: [], big: [], step: "review", draft: reviewDefaults(done.scan!, [], []) });
+  };
 
   const rows = checklistRows(
     {
@@ -217,6 +234,22 @@ export function ScanningStep({
             <Button onClick={onCancelled}>Try again</Button>
           </div>
         </div>
+      ) : suggestFailed ? (
+        <div
+          role="alert"
+          className="mt-6 w-full rounded-card border border-line bg-surface p-5 text-left"
+        >
+          <p className="text-body-sm">{suggestFailed}</p>
+          <p className="mt-2 text-small text-muted">
+            The client’s website was read; that part is kept.
+          </p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={skipSuggest}>
+              Add competitors by hand
+            </Button>
+            <Button onClick={retrySuggest}>Try again</Button>
+          </div>
+        </div>
       ) : (
         <>
           {/* UI polish 26 Nov: where the scan is, in words. */}
@@ -256,7 +289,7 @@ export function ScanningStep({
         {onBack ? <BackButton onClick={onBack} /> : <span />}
         <div className="flex items-center gap-4">
           <p className="mono-label text-muted">{plural(state.credits, "credit")} used so far</p>
-          {!problem && !finished && (
+          {!problem && !suggestFailed && !finished && (
             <Button variant="secondary" onClick={() => setConfirmCancel(true)}>
               Cancel
             </Button>

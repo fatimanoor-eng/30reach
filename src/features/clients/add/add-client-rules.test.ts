@@ -158,13 +158,15 @@ describe("15d review defaults", () => {
       ["youtube", "team", false], // Slice 18
     ]);
   });
-  it("pre-ticks the top 4 closest rivals, accounts found or not (UI polish 26 Nov)", () => {
+  it("pre-ticks the top 4 closest rivals that have an account (audit 1 Dec)", () => {
     expect(d.competitors.filter((c) => c.ticked).map((c) => c.name)).toEqual([
       "Carnaby & Vine",
-      "Giften Market", // no links on its site: ticked, with "No accounts found · add"
+      // Giften Market: no links on its site, so unticked, with "No accounts found · add"
       "Baskits",
       "Gourmet Gift 4U",
+      "Jacob Maarse Florist",
     ]);
+    expect(d.competitors[1]).toMatchObject({ name: "Giften Market", ticked: false });
     expect(summaryLine(d)).toBe("4 COMPETITORS · 2 PLATFORMS · FIRST PULL IS NEXT");
     expect(summaryLine(d, { short: true })).toBe("4 COMPETITORS · 2 PLATFORMS");
     // Discovery 2.0: "no accounts found · add" is its own part of the row, not the meta line.
@@ -208,6 +210,19 @@ describe("relevance: pre-tick only the same business model (26 Nov)", () => {
     });
     expect(d.competitors.find((c) => c.name === "Unknown Deals")?.ticked).toBe(false);
     expect(d.competitors).toHaveLength(8); // nothing dropped
+  });
+  it("skips same-model rivals with no accounts found, or not read yet (audit 1 Dec)", () => {
+    const none = { ...row("Quiet Deals", "quietdeals.com", true), accounts: [] };
+    const unread = { ...row("Later Deals", "laterdeals.com", true), accounts: null };
+    const unreadable = { ...none, domain: "blocked.com", name: "Blocked", unreadable: true };
+    const e = reviewDefaults(scan, [
+      none,
+      unread,
+      unreadable,
+      row("RetailMeNot", "retailmenot.com", true),
+    ]);
+    expect(e.competitors.filter((c) => c.ticked).map((c) => c.name)).toEqual(["RetailMeNot"]);
+    expect(noAccountsFound(e.competitors[0])).toBe(true); // shown with "No accounts found · add"
   });
 });
 

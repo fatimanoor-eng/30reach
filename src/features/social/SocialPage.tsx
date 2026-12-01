@@ -296,11 +296,16 @@ function SocialBody({
         ))}
       </div>
       {cap}
-      {/* 26 Nov: followers, growth and engagement rate per brand on this platform. */}
+      {/* 26 Nov: followers, growth and engagement rate per brand on this platform. Like Overview, it
+          follows the brand pills (audit 1 Dec: it used to list every brand with Oatside picked). */}
       <div className="mt-6">
         <LeaderboardCard
           rowsFor={(sortBy) =>
-            leaderboard(allBrandPosts, onPlatform, { followers: followers.data, platform, sortBy })
+            leaderboard(posts, selected.length ? chosen : onPlatform, {
+              followers: followers.data,
+              platform,
+              sortBy,
+            })
           }
         />
       </div>
