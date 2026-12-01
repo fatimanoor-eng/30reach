@@ -14,7 +14,8 @@ import {
   groqErrorLog,
   type GroqMode,
   groqRequestBody,
-  groqRetryAfter,
+  groqLimit,
+  postsInView,
   ideaFromAnswer,
   type PullData,
   parseGroqJson,
@@ -31,7 +32,7 @@ import { groqTokens } from "./usage.ts";
 export const groqModel = () => Deno.env.get("GROQ_MODEL")?.trim() || DEFAULT_GROQ_MODEL;
 
 export type AiFailure =
-  | { ok: false; error: "rate_limited"; retryAfter: number }
+  | { ok: false; error: "rate_limited"; retryAfter: number; scope: "minute" | "day" }
   | { ok: false; error: "ai_invalid" | "ai_unavailable" | "not_configured" };
 export type AiResult<T> = { ok: true; value: T } | AiFailure;
 
@@ -102,8 +103,9 @@ export async function groqJson<T>(o: {
     await saveMeter(o.admin, res.headers, model);
 
     if (res.status === 429) {
-      await res.body?.cancel();
-      return { ok: false, error: "rate_limited", retryAfter: groqRetryAfter(res.headers) };
+      // #16: per minute or per day (the body says which); the wait comes with it.
+      const text = await res.text().catch(() => "");
+      return { ok: false, error: "rate_limited", ...groqLimit(res.headers, text) };
     }
     if (!res.ok) {
       // Only a strict json_validate_failed gets one json_object retry; anything else would fail again.
@@ -136,7 +138,7 @@ export async function groqJson<T>(o: {
 /** AiFailure → HTTP. 429 keeps Groq's wait time so the UI can say "try again in a minute". */
 export function aiFailure(f: AiFailure): Response {
   if (f.error === "rate_limited")
-    return json({ error: "rate_limited", retryAfter: f.retryAfter }, 429);
+    return json({ error: "rate_limited", retryAfter: f.retryAfter, scope: f.scope }, 429);
   if (f.error === "not_configured") return json({ error: "not_configured" }, 500);
   return json({ error: f.error }, 502);
 }
@@ -187,13 +189,14 @@ export async function loadPull(
     // Both pulls' follower readings (Smart Blip round 1): growth since the previous pull.
     db
       .from("pull_tasks")
-      .select("pull_id, competitor_id, platform, followers, error_code")
+      .select("pull_id, competitor_id, platform, followers, error_code, status")
       .in("pull_id", prev ? [latest.id, prev.id] : [latest.id]),
   ]);
   if (brands.error || posts.error || prevPosts.error || tasks.error) {
     return { ok: false, error: "load_failed" };
   }
-  const rows = (posts.data ?? []) as SummaryPost[];
+  // Polish #20: the same window as the pages (and YouTube's 30-day limit), so the counts agree.
+  const rows = postsInView((posts.data ?? []) as SummaryPost[], latest);
   return {
     ok: true,
     data: {
@@ -207,7 +210,9 @@ export async function loadPull(
       previousFollowers: ((tasks.data ?? []) as (Followers & { pull_id: string })[]).filter(
         (t) => prev && t.pull_id === prev.id,
       ),
-      previous: prev ? { ...prev, posts: (prevPosts.data ?? []) as SummaryPost[] } : null,
+      previous: prev
+        ? { ...prev, posts: postsInView((prevPosts.data ?? []) as SummaryPost[], prev) }
+        : null,
     },
     posts: new Map(rows.map((p) => [p.id, p])),
   };

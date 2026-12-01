@@ -9,17 +9,43 @@ export const AI_COPY = {
   rateLimited: "I need a quick breather. Groq asked me to slow down. Try again in a minute.",
   failed: "Something went wrong on my side. Nothing’s lost, want to try again?",
   noPull: "I need a saved pull to work from. Press Refresh on the Overview first.",
+  /** Polish #23: no competitors yet, so Refresh has nothing to pull. */
+  noCompetitors: "I need competitors to read. Add a few on Competitors, then press Refresh.",
 } as const;
+
+/** "about 40 seconds", "about a minute", "about 3 hours". */
+function waitWords(seconds: number): string {
+  if (seconds < 50) return `about ${Math.max(5, Math.round(seconds / 5) * 5)} seconds`;
+  if (seconds < 90) return "about a minute";
+  if (seconds < 3_000) return `about ${Math.round(seconds / 60)} minutes`;
+  const h = Math.round(seconds / 3600);
+  return h <= 1 ? "about an hour" : `about ${h} hours`;
+}
+
+/**
+ * Audit 1 Dec (#16): the rate-limit line says which limit it was. Per minute: a short wait. Per day:
+ * Groq's free daily allowance is used up, back after its reset (it was always "try again in a minute").
+ */
+export function rateLimitCopy(
+  scope: "minute" | "day" = "minute",
+  retryAfter: number | null = null,
+) {
+  if (scope === "day")
+    return `I’ve used today’s free Groq allowance. It comes back in ${waitWords(retryAfter ?? 3600)}; nothing’s lost meanwhile.`;
+  return `I need a quick breather. Groq asked me to slow down. Try again in ${retryAfter ? waitWords(retryAfter) : "about a minute"}.`;
+}
 
 export type AiErrorKind = "rate_limited" | "no_pull" | "failed";
 export class AiError extends Error {
   constructor(
     public kind: AiErrorKind,
     public retryAfter: number | null = null,
+    /** Rate limits only: Groq's per-minute or per-day limit. */
+    public scope: "minute" | "day" = "minute",
   ) {
     super(
       kind === "rate_limited"
-        ? AI_COPY.rateLimited
+        ? rateLimitCopy(scope, retryAfter)
         : kind === "no_pull"
           ? AI_COPY.noPull
           : AI_COPY.failed,
@@ -33,7 +59,11 @@ async function call<T>(name: string, body: Record<string, unknown>): Promise<T> 
   if (res.ok) return res.data;
   if (res.status === 429) {
     const wait = res.data?.retryAfter;
-    throw new AiError("rate_limited", typeof wait === "number" ? wait : null);
+    throw new AiError(
+      "rate_limited",
+      typeof wait === "number" ? wait : null,
+      res.data?.scope === "day" ? "day" : "minute",
+    );
   }
   if (res.status === 409 && res.data?.error === "no_pull") throw new AiError("no_pull");
   throw new AiError("failed");
@@ -105,14 +135,23 @@ export type PlanFacts = {
   bestTime: string | null;
   boardIdeas: number;
 };
-export type MonthPlan = { month: string; ideas: PlanSuggestion[]; facts: PlanFacts };
-/** Round 3: `count` (6 / 10 / 15) and the client's platforms to spread them over. */
+export type MonthPlan = {
+  from: string;
+  to: string;
+  ideas: PlanSuggestion[];
+  facts: PlanFacts;
+};
+/**
+ * Batch 5 ("Plan for"): ideas for the dates `from`–`to` (inclusive). `count` 3–15 per call (more come
+ * as batches, see planBatches), the client's platforms to spread them over, and `avoid`: titles an
+ * earlier batch already suggested.
+ */
 export const planMonth = (
   clientId: string,
-  month: string,
+  range: { from: string; to: string },
   events: PlanEvent[],
-  opts: { count?: number; platforms?: string[] } = {},
-) => call<MonthPlan>("plan-month", { clientId, month, events, ...opts });
+  opts: { count?: number; platforms?: string[]; avoid?: string[] } = {},
+) => call<MonthPlan>("plan-month", { clientId, ...range, events, ...opts });
 
 // ───────────────────────────── check-claims
 export type ClaimIssue = { quote: string; why: string };

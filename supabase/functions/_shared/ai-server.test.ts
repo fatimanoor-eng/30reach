@@ -56,6 +56,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
   posts: [
     {
       id: "p-obu",
+      posted_at: "2026-11-05T10:00:00Z", // inside each pull's 30 days (polish #20)
       pull_id: "pull-obu-2",
       competitor_id: "c-hims",
       platform: "instagram",
@@ -63,6 +64,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
     },
     {
       id: "p-obu-old",
+      posted_at: "2026-11-05T10:00:00Z", // inside each pull's 30 days (polish #20)
       pull_id: "pull-obu-1",
       competitor_id: "c-hims",
       platform: "instagram",
@@ -70,6 +72,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
     },
     {
       id: "p-atb",
+      posted_at: "2026-11-05T10:00:00Z", // inside each pull's 30 days (polish #20)
       pull_id: "pull-atb-2",
       competitor_id: "c-vine",
       platform: "instagram",
@@ -77,6 +80,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
     },
     {
       id: "p-atb-old",
+      posted_at: "2026-11-05T10:00:00Z", // inside each pull's 30 days (polish #20)
       pull_id: "pull-atb-1",
       competitor_id: "c-vine",
       platform: "tiktok",

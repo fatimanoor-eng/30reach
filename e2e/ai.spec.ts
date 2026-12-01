@@ -68,46 +68,48 @@ const ANSWER = {
   pull: { id: LATEST.id, startedAt: LATEST.started_at },
 };
 
+// Batch 5: "Plan for" defaults to the next 30 days (17 Nov – 16 Dec 2026 here).
 const PLAN = {
-  month: "2027-01",
+  from: "2026-11-17",
+  to: "2026-12-16",
   ideas: [
     [
-      "2027-01-01",
+      "2026-11-20",
       "instagram",
       "reel",
       "New year, no crash diets",
       "New Year’s Day. Reels are winning right now.",
     ],
     [
-      "2027-01-05",
+      "2026-11-24",
       "tiktok",
       "video",
       "Clinician answers: is Dry January worth it?",
       "Q&A videos are Hims’ best TikTok format this month.",
     ],
     [
-      "2027-01-12",
+      "2026-12-01",
       "instagram",
       "carousel",
       "Week 2 check-in: what’s working",
       "Carousels hold attention mid-month; Tue evening works best.",
     ],
     [
-      "2027-01-18",
+      "2026-12-07",
       "instagram",
       "reel",
       "Small steps, big changes",
       "MLK Day. Keep it about service and community, no promos.",
     ],
     [
-      "2027-01-19",
+      "2026-12-08",
       "tiktok",
       "video",
       "Myth vs fact: metabolism",
       "From your idea board. Fits the Myth vs fact series.",
     ],
     [
-      "2027-01-26",
+      "2026-12-15",
       "instagram",
       "carousel",
       "Your first month, honestly",
@@ -566,15 +568,19 @@ test("Ask Blip — rate limit: catches its breath, retries once, then the breath
   const dialog = await openAskBlip(page);
   await dialog.getByRole("button", { name: "What changed since the last pull?" }).click();
   await expect(said(dialog, "One sec, catching my breath…")).toBeVisible();
+  // #16: Groq's own wait (1 s here), not always "a minute"; Try again now comes with it.
   await expect(
-    dialog.getByText("I need a quick breather. Groq asked me to slow down. Try again in a minute."),
+    dialog.getByText(
+      "I need a quick breather. Groq asked me to slow down. Try again in about 5 seconds.",
+    ),
   ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(1);
   expect(sent["ask-blip"]).toHaveLength(2); // one automatic retry, no more
   await dialog.getByRole("button", { name: "What changed since the last pull?" }).click();
   await expect(
     dialog.getByText("Something went wrong on my side. Nothing’s lost, want to try again?"),
   ).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(2);
   expect(sent["ask-blip"]).toHaveLength(3); // other errors aren't retried automatically
 });
 
@@ -629,24 +635,24 @@ test("Ask Blip — “Ask Blip what changed” (05e) opens it with that question
 
 // ───────────────────────────── Plan {month} (10)
 
-test("Plan January — suggestions go to the idea board; nothing reaches the calendar by itself (10)", async ({
+test("Plan — suggestions go to the idea board; nothing reaches the calendar by itself (10)", async ({
   page,
 }, info) => {
   const { added, sent, cardWrites } = await setup(page, {
     "plan-month": (r) => r.fulfill(json(PLAN)),
   });
   await open(page, "/calendar?date=2026-12-24");
-  await page.getByRole("button", { name: "Plan January" }).click();
-  const dialog = page.getByRole("dialog", { name: "Plan January" });
-  await expect(dialog.getByRole("heading", { name: "6 ideas for January 2027" })).toBeVisible();
-  await expect(dialog.getByText("4 events in January")).toBeVisible();
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
+  await expect(dialog.getByRole("heading", { name: "6 ideas for the next 30 days" })).toBeVisible();
+  await expect(dialog.getByText(/^\d+ events? in the next 30 days$/)).toBeVisible();
   await expect(dialog.getByText("Reels win right now")).toBeVisible();
 
-  // Events come from code rules + Nager: New Year's Day (holiday), Resolution season (code rule).
+  // Events come from code rules + Nager (Thanksgiving), only inside the range.
   const events = sent["plan-month"][0].events as { date: string; name: string; kind: string }[];
-  expect(sent["plan-month"][0].month).toBe("2027-01");
-  expect(events).toContainEqual({ date: "2027-01-01", name: "New Year's Day", kind: "holiday" });
-  expect(events.every((e) => e.date.startsWith("2027-01-"))).toBe(true);
+  expect(sent["plan-month"][0]).toMatchObject({ from: "2026-11-17", to: "2026-12-16" });
+  expect(events).toContainEqual({ date: "2026-11-26", name: "Thanksgiving Day", kind: "holiday" });
+  expect(events.every((e) => e.date >= "2026-11-17" && e.date <= "2026-12-16")).toBe(true);
 
   if (isPhone(page)) await tapTargetsOk(page);
   await noSidewaysScroll(page);
@@ -667,12 +673,12 @@ test("Plan January — suggestions go to the idea board; nothing reaches the cal
     note: "Clinician answers: is Dry January worth it?\nWhy: Q&A videos are Hims’ best TikTok format this month.",
     platform: "tiktok",
     format: "video",
-    source_snapshot: { saved_from: "plan", suggested_date: "2027-01-05" },
+    source_snapshot: { saved_from: "plan", suggested_date: "2026-11-24" },
   });
   expect(cardWrites).toEqual([]); // nothing went onto the calendar
 });
 
-test("Plan January — Blip/Scanning with rotating lines while it plans", async ({ page }, info) => {
+test("Plan — Blip/Scanning with rotating lines while it plans", async ({ page }, info) => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await setup(page, {
@@ -682,30 +688,28 @@ test("Plan January — Blip/Scanning with rotating lines while it plans", async 
     },
   });
   await open(page, "/calendar?date=2026-12-24");
-  await page.getByRole("button", { name: "Plan January" }).click();
-  const dialog = page.getByRole("dialog", { name: "Plan January" });
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
   const line = dialog.getByTestId("plan-loading-line");
-  await expect(line).toHaveText("Scanning January’s events…");
+  await expect(line).toHaveText("Scanning the events in the next 30 days…");
   if (isPhone(page)) await tapTargetsOk(page);
   await noSidewaysScroll(page);
   await expect(page).toHaveScreenshot(`plan-month-loading-${info.project.name}.png`);
   await expect(line).toHaveText("Checking what’s working for competitors…", { timeout: 4000 });
   await expect(line).toHaveText("Writing ideas…", { timeout: 4000 });
   release();
-  await expect(dialog.getByRole("heading", { name: "6 ideas for January 2027" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "6 ideas for the next 30 days" })).toBeVisible();
   await expect(line).toHaveCount(0);
 });
 
-test("Plan January — “Add to calendar as Ideas” plans the ticked ones on Blip’s days", async ({
-  page,
-}) => {
+test("Plan — “Add to calendar as Ideas” plans the ticked ones on Blip’s days", async ({ page }) => {
   const { added, planCalls, cardWrites } = await setup(page, {
     "plan-month": (r) => r.fulfill(json(PLAN)),
   });
   await open(page, "/calendar?date=2026-12-24");
-  await page.getByRole("button", { name: "Plan January" }).click();
-  const dialog = page.getByRole("dialog", { name: "Plan January" });
-  await expect(dialog.getByRole("heading", { name: "6 ideas for January 2027" })).toBeVisible();
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
+  await expect(dialog.getByRole("heading", { name: "6 ideas for the next 30 days" })).toBeVisible();
   await dialog.getByText("Small steps, big changes").click(); // untick one → 5
   await dialog.getByRole("button", { name: "Add to calendar as Ideas" }).click();
   await expect(page.getByText("Planned 5 ideas as Idea cards")).toBeVisible();
@@ -717,7 +721,7 @@ test("Plan January — “Add to calendar as Ideas” plans the ticked ones on B
   const planned = PLAN.ideas.filter((i) => i.title !== "Small steps, big changes");
   expect(planCalls.map((c) => c.p_date)).toEqual(planned.map((i) => i.date));
   expect(planCalls[1]).toMatchObject({
-    p_date: "2027-01-05",
+    p_date: "2026-11-24",
     p_platform: "tiktok",
     p_format: "video",
     p_title: "Clinician answers: is Dry January worth it?",
@@ -767,20 +771,98 @@ test("calendar idea panel — suggested day and one-click “Plan on {date}”",
   ]);
 });
 
-test("Plan {month} — only up to 3 months ahead", async ({ page }) => {
-  await setup(page);
-  await open(page, "/calendar?date=2027-02-10");
-  const button = page.getByRole("button", { name: "Plan March" });
-  await expect(button).toHaveAttribute("aria-disabled", "true");
+test("Plan for (Batch 5): presets, custom up to 6 weeks, the button follows the range", async ({
+  page,
+}, info) => {
+  const { sent } = await setup(page, { "plan-month": (r) => r.fulfill(json(PLAN)) });
+  await open(page, "/calendar?date=2026-12-24");
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Plan the next 30 days");
+  await expect(dialog.getByRole("radio", { name: "Next 30 days" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await dialog.getByRole("radio", { name: "Rest of this month" }).click();
+  await expect(dialog).toHaveAccessibleName("Plan the rest of November");
+  await expect.poll(() => sent["plan-month"].length).toBe(2);
+  expect(sent["plan-month"][1]).toMatchObject({ from: "2026-11-17", to: "2026-11-30" });
+  await dialog.getByRole("radio", { name: "Next month" }).click();
+  await expect(dialog).toHaveAccessibleName("Plan December");
+  await expect.poll(() => sent["plan-month"].length).toBe(3);
+  expect(sent["plan-month"][2]).toMatchObject({ from: "2026-12-01", to: "2026-12-31" });
+  // Custom: 7 weeks is refused (nothing sent), 6 weeks plans.
+  await dialog.getByRole("radio", { name: "Custom" }).click();
+  await dialog.getByLabel("From", { exact: true }).fill("2026-12-01");
+  await dialog.getByLabel("To", { exact: true }).fill("2027-01-19");
+  await expect(dialog.getByText("Up to 6 weeks at a time.")).toBeVisible();
+  await dialog.getByLabel("To", { exact: true }).fill("2027-01-11");
+  await expect(dialog).toHaveAccessibleName("Plan 1 Dec – 11 Jan");
+  if (isPhone(page)) await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(page).toHaveScreenshot(`plan-for-custom-${info.project.name}.png`);
+  await dialog
+    .getByRole("button", { name: /Back|Close|Calendar/ })
+    .first()
+    .click();
+  // The Calendar button says what was picked.
+  await expect(page.getByRole("button", { name: "Plan 1 Dec – 11 Jan" }).first()).toBeVisible();
 });
 
-test("Plan {month} — rate limited", async ({ page }) => {
+test("Plan for: over 15 ideas come in two batches, the second waits out Groq's minute", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
+  test.slow();
+  let n = 0;
+  const { sent } = await setup(page, {
+    "plan-month": (r, body) => {
+      n++;
+      if (n === 3)
+        return r.fulfill(json({ error: "rate_limited", retryAfter: 2, scope: "minute" }, 429));
+      const from = body.from as string;
+      return r.fulfill(
+        json({
+          ...PLAN,
+          ideas: PLAN.ideas.map((i) => ({ ...i, date: from, title: `${i.title} ${n}` })),
+        }),
+      );
+    },
+  });
+  await open(page, "/calendar?date=2026-12-24");
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
+  await expect(dialog.getByRole("heading", { name: /ideas for the next 30 days/ })).toBeVisible();
+  await dialog
+    .getByRole("textbox", { name: "Number of ideas" })
+    .or(dialog.getByLabel("Number of ideas"))
+    .fill("24");
+  await expect(dialog.getByText(/writes them in two batches/)).toBeVisible();
+  await expect(dialog.getByText(/Waiting about 2 seconds for Groq/)).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(dialog.getByRole("heading", { name: "12 ideas for the next 30 days" })).toBeVisible({
+    timeout: 15_000,
+  });
+  const batches = sent["plan-month"].slice(1) as {
+    from: string;
+    to: string;
+    count: number;
+    avoid: string[];
+  }[];
+  expect(batches[0]).toMatchObject({ from: "2026-11-17", to: "2026-12-01", count: 12 });
+  expect(batches[1]).toMatchObject({ from: "2026-12-02", to: "2026-12-16", count: 12 });
+  expect(batches[2]).toMatchObject({ from: "2026-12-02", count: 12 });
+  expect(batches[2].avoid).toContain("New year, no crash diets 2");
+});
+
+test("Plan — rate limited", async ({ page }) => {
   await setup(page, {
     "plan-month": (r) => r.fulfill(json({ error: "rate_limited", retryAfter: 60 }, 429)),
   });
   await open(page, "/calendar?date=2026-12-24");
-  await page.getByRole("button", { name: "Plan January" }).click();
-  const dialog = page.getByRole("dialog", { name: "Plan January" });
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
   await expect(
     dialog.getByText("I need a quick breather. Groq asked me to slow down."),
   ).toBeVisible();
@@ -1100,22 +1182,67 @@ test("Ask Blip — first pull: no “what changed” chip; asking it gets the fi
   expect(sent["ask-blip"] ?? []).toHaveLength(0); // answered in code, no tokens
 });
 
-test("Plan January — how many ideas: suggested from competitors, 15 asks again (round 3)", async ({
+test("Plan — how many ideas: suggested from competitors, 15 asks again (round 3)", async ({
   page,
 }, info) => {
   test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
   const { sent } = await setup(page, { "plan-month": (r) => r.fulfill(json(PLAN)) });
   await open(page, "/calendar?date=2026-12-24");
-  await page.getByRole("button", { name: "Plan January" }).click();
-  const dialog = page.getByRole("dialog", { name: "Plan January" });
-  await expect(dialog.getByRole("heading", { name: "6 ideas for January 2027" })).toBeVisible();
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
+  await expect(dialog.getByRole("heading", { name: "6 ideas for the next 30 days" })).toBeVisible();
   const first = sent["plan-month"][0] as { count: number; platforms: string[] };
   expect(first.count).toBe(6); // the fixture's competitors post about 1.5 times a week
   expect(first.platforms.length).toBeGreaterThan(0);
   await expect(
-    dialog.getByText(/Suggested 6: competitors post about 1.5 times a week/),
+    dialog.getByText(
+      /Suggested 6: competitors post about 1.5 times a week on your platforms, over 30 days/,
+    ),
   ).toBeVisible();
-  await dialog.getByRole("radio", { name: "15" }).click();
+  // Batch 5: a stepper, 3–30; taps are collected, then Blip is asked once.
+  await dialog.getByRole("button", { name: "More ideas" }).click();
+  await dialog.getByRole("button", { name: "More ideas" }).click();
+  await expect(dialog.getByLabel("Number of ideas")).toHaveValue("8");
   await expect.poll(() => sent["plan-month"].length).toBe(2);
-  expect((sent["plan-month"][1] as { count: number }).count).toBe(15);
+  expect((sent["plan-month"][1] as { count: number }).count).toBe(8);
+});
+
+test("Ask Blip — an answer the pull can't back is flagged, with nothing to save (audit 1 Dec, #14)", async ({
+  page,
+}) => {
+  await setup(page, {
+    "ask-blip": (r) => r.fulfill(json({ ...ANSWER, inData: false, sources: [] })),
+  });
+  await open(page, "/overview");
+  const dialog = await openAskBlip(page);
+  await dialog.getByRole("button", { name: "Give me 3 post ideas for OBU" }).click();
+  await expect(dialog.getByText("Not in this pull.")).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole("button", { name: "Add idea to board" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Plan it" })).toHaveCount(0);
+});
+
+test("Ask Blip — Groq's daily limit says so (not “a minute”), with Try again (audit 1 Dec, #16)", async ({
+  page,
+}) => {
+  let calls = 0;
+  await setup(page, {
+    "ask-blip": (r) => {
+      calls++;
+      return calls === 1
+        ? r.fulfill(json({ error: "rate_limited", retryAfter: 7200, scope: "day" }, 429))
+        : r.fulfill(json(ANSWER));
+    },
+  });
+  await open(page, "/overview");
+  const dialog = await openAskBlip(page);
+  await dialog.getByRole("button", { name: "Give me 3 post ideas for OBU" }).click();
+  // No 30-second breather for a daily limit: the message comes at once.
+  await expect(
+    dialog.getByText("I’ve used today’s free Groq allowance. It comes back in about 2 hours", {
+      exact: false,
+    }),
+  ).toBeVisible({ timeout: 5_000 });
+  expect(calls).toBe(1);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByText(ANSWER.lead)).toBeVisible({ timeout: 15_000 });
 });

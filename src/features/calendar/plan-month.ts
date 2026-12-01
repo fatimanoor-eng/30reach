@@ -6,44 +6,92 @@
 import type { PlanEvent, PlanFacts, PlanSuggestion } from "../../lib/ai/ai-api";
 import type { NewIdea } from "../ideas/ideas-api";
 import { DEFAULT_EVENT_RULES, type EventRules, eventsInRange, type HolidayRow } from "./events";
-import { isoDay, lastDayOfMonth, type IsoDay } from "./events/dates";
+import { addDays, daysBetween, isoDay, lastDayOfMonth, type IsoDay } from "./events/dates";
+import { dayMonth, monthName } from "./format";
 
-/** How far ahead Plan {month} works (the plan-month function allows this month … 3 ahead). */
-export const PLAN_MONTHS_AHEAD = 3;
+// ───────────────────────────── Batch 5 (audit 1 Dec): "Plan for" a range
+export type PlanRangeKind = "next30" | "restOfMonth" | "nextMonth" | "custom";
+export type PlanRange = { kind: PlanRangeKind; from: IsoDay; to: IsoDay };
 
-/** "2027-01" for the month after the one in focus, and whether it can be planned (+ why not). */
-export function planTarget(
-  focus: IsoDay,
-  today: IsoDay,
-): { month: string; first: IsoDay; enabled: boolean; reason: string | null } {
-  const first = isoDay(Number(focus.slice(0, 4)), Number(focus.slice(5, 7)), 1); // month index +1
-  const month = first.slice(0, 7);
-  const diff =
-    (Number(month.slice(0, 4)) - Number(today.slice(0, 4))) * 12 +
-    (Number(month.slice(5, 7)) - Number(today.slice(5, 7)));
-  if (diff < 0) return { month, first, enabled: false, reason: "That month has passed" };
-  if (diff > PLAN_MONTHS_AHEAD)
-    return {
-      month,
-      first,
-      enabled: false,
-      reason: `Blip plans up to ${PLAN_MONTHS_AHEAD} months ahead`,
-    };
-  return { month, first, enabled: true, reason: null };
+/** Custom ranges: up to 6 weeks (= the plan-month function's PLAN_MAX_DAYS), ending within ~4 months. */
+export const PLAN_MAX_DAYS = 42;
+export const PLAN_AHEAD_DAYS = 125;
+/** Ideas: 3–30 in all; a call makes at most 15 (Groq's 8K tokens a minute), so more come in batches. */
+export const PLAN_MIN_IDEAS = 3;
+export const PLAN_MAX_IDEAS = 30;
+export const PLAN_BATCH = 15;
+
+/** The dates for a preset, from today (US Eastern day, like the rest of the calendar). */
+export function planRange(kind: Exclude<PlanRangeKind, "custom">, today: IsoDay): PlanRange {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7)) - 1;
+  if (kind === "restOfMonth") return { kind, from: today, to: lastDayOfMonth(y, m) };
+  if (kind === "nextMonth")
+    return { kind, from: isoDay(y, m + 1, 1), to: lastDayOfMonth(y, m + 1) };
+  return { kind, from: today, to: addDays(today, 29) };
+}
+
+/** A custom range's problem in words, or null when it can be planned. */
+export function customRangeProblem(from: IsoDay, to: IsoDay, today: IsoDay): string | null {
+  if (!from || !to) return "Pick both dates.";
+  if (from < today) return "Start today or later.";
+  if (to < from) return "The end is before the start.";
+  if (daysBetween(from, to) + 1 > PLAN_MAX_DAYS) return "Up to 6 weeks at a time.";
+  if (daysBetween(today, to) > PLAN_AHEAD_DAYS) return "Blip plans up to 4 months ahead.";
+  return null;
+}
+
+/** "the next 30 days", "the rest of December", "January", "3 Dec – 14 Jan" (after "Plan "). */
+export function rangeName(r: PlanRange): string {
+  if (r.kind === "next30") return "the next 30 days";
+  if (r.kind === "restOfMonth") return `the rest of ${monthName(r.from)}`;
+  if (r.kind === "nextMonth") return monthName(r.from);
+  return r.from === r.to ? dayMonth(r.from) : `${dayMonth(r.from)} – ${dayMonth(r.to)}`;
+}
+/** The button and drawer title: "Plan the next 30 days". */
+export const planLabelFor = (r: PlanRange) => `Plan ${rangeName(r)}`;
+/** Days in the range (inclusive). */
+export const rangeDays = (r: Pick<PlanRange, "from" | "to">) => daysBetween(r.from, r.to) + 1;
+
+/**
+ * More than 15 ideas → two calls, each for half the dates (so they don't overlap), the ideas split by
+ * the days in each half. The browser sends them one after the other (Groq's per-minute limit).
+ */
+export function planBatches(
+  r: Pick<PlanRange, "from" | "to">,
+  count: number,
+): { from: IsoDay; to: IsoDay; count: number }[] {
+  const n = Math.min(PLAN_MAX_IDEAS, Math.max(PLAN_MIN_IDEAS, Math.round(count)));
+  const days = rangeDays(r);
+  if (n <= PLAN_BATCH || days < 2)
+    return [{ from: r.from, to: r.to, count: Math.min(n, PLAN_BATCH) }];
+  const firstDays = Math.ceil(days / 2);
+  const mid = addDays(r.from, firstDays - 1);
+  const a = Math.min(PLAN_BATCH, Math.max(PLAN_MIN_IDEAS, Math.round((n * firstDays) / days)));
+  const b = Math.min(PLAN_BATCH, Math.max(PLAN_MIN_IDEAS, n - a));
+  return [
+    { from: r.from, to: mid, count: a },
+    { from: addDays(mid, 1), to: r.to, count: b },
+  ];
 }
 
 /**
- * The month's events for the prompt: every kind (toggles only hide them on the grid), one entry per
- * event, dated on its first day inside the month ("Resolution season" from 26 Dec → 1 Jan).
+ * The range's events for the prompt: every kind (toggles only hide them on the grid), one entry per
+ * event, dated on its first day inside the range ("Resolution season" from 26 Dec → the range's start).
+ * `month` ("2027-01") still works: that whole month.
  */
 export function planEvents(
-  month: string,
+  range: string | Pick<PlanRange, "from" | "to">,
   holidays: ReadonlyMap<number, HolidayRow[]>,
   rules: EventRules = DEFAULT_EVENT_RULES,
 ): PlanEvent[] {
-  const [y, m] = month.split("-").map(Number);
-  const from = isoDay(y, m - 1, 1);
-  const to = lastDayOfMonth(y, m - 1);
+  let from: IsoDay;
+  let to: IsoDay;
+  if (typeof range === "string") {
+    const [y, m] = range.split("-").map(Number);
+    from = isoDay(y, m - 1, 1);
+    to = lastDayOfMonth(y, m - 1);
+  } else ({ from, to } = range);
   return eventsInRange(from, to, holidays, rules).map((e) => ({
     date: e.start < from ? from : e.start,
     name: e.name,
@@ -51,12 +99,12 @@ export function planEvents(
   }));
 }
 
-/** The "30reach looked at" chips, from code facts (never the model). */
-export function factChips(facts: PlanFacts, monthName: string): string[] {
+/** The "30reach looked at" chips, from code facts (never the model). `period`: "December", "the next 30 days". */
+export function factChips(facts: PlanFacts, period: string): string[] {
   return [
     facts.events === 0
-      ? `No events in ${monthName}`
-      : `${facts.events} ${facts.events === 1 ? "event" : "events"} in ${monthName}`,
+      ? `No events in ${period}`
+      : `${facts.events} ${facts.events === 1 ? "event" : "events"} in ${period}`,
     facts.bestFormat && `${facts.bestFormat} win right now`,
     facts.bestTime && `${facts.bestTime} works best`,
     facts.boardIdeas > 0 &&
@@ -89,27 +137,25 @@ export function ideaFromSuggestion(s: PlanSuggestion): NewIdea {
 }
 
 /** While Blip plans: Blip/Scanning with these lines, one after another (they loop). */
-export const planLoadingLines = (monthName: string) => [
-  `Scanning ${monthName}’s events…`,
+export const planLoadingLines = (period: string) => [
+  `Scanning the events in ${period}…`,
   "Checking what’s working for competitors…",
   "Writing ideas…",
 ];
 export const PLAN_LINE_MS = 2200;
 
-// ───────────────────────────── Round 3: how many ideas
-export const PLAN_COUNTS = [6, 10, 15] as const;
-export type PlanCount = (typeof PLAN_COUNTS)[number];
-
+// ───────────────────────────── how many ideas
 /**
- * The count to start on (round 3), from competitors' rhythm on the client's platforms: the median brand's
- * posts per week on each (30-day pull, same rule as the server's platformCadence), summed, × ~4.3 weeks,
- * snapped to 6 / 10 / 15. No posts → 6. `perWeek` is said under the picker.
+ * The count to start on, from competitors' rhythm on the client's platforms: the median brand's posts
+ * per week on each (30-day pull, same rule as the server's platformCadence), summed, × the range's weeks
+ * (Batch 5: it was × a month, snapped to 6 / 10 / 15). 3–30; no posts → 6. `perWeek` is said under it.
  */
 export function suggestedPlanCount(
   posts: readonly { competitor_id: string; platform: string }[],
   platforms: readonly string[],
   days = 30,
-): { count: PlanCount; perWeek: number } {
+  planDays = 30,
+): { count: number; perWeek: number } {
   let perWeek = 0;
   for (const p of platforms) {
     const per = new Map<string, number>();
@@ -123,7 +169,9 @@ export function suggestedPlanCount(
       : 0;
     perWeek += median / (days / 7);
   }
-  const month = perWeek * (30 / 7);
-  const count: PlanCount = month <= 8 ? 6 : month <= 12.5 ? 10 : 15;
+  const count =
+    perWeek > 0
+      ? Math.min(PLAN_MAX_IDEAS, Math.max(PLAN_MIN_IDEAS, Math.round((perWeek * planDays) / 7)))
+      : 6;
   return { count, perWeek: Math.round(perWeek * 10) / 10 };
 }

@@ -7,7 +7,8 @@
 //                                             (bare "hi" / "thanks" are answered in the browser, no call)
 //   400 { error: "bad_client" | "empty_question" | "question_too_long" }
 //   409 { error: "no_pull" }                 nothing to answer from yet (Groq isn't called)
-//   429 { error: "rate_limited", retryAfter } Groq asked us to slow down
+//   200 { type: "chat", message }             also when the pull has no posts (written in code, #14)
+//   429 { error: "rate_limited", retryAfter, scope: "minute" | "day" } Groq asked us to slow down
 //   502 { error: "ai_invalid" | "ai_unavailable" }
 //
 // Light mode (light: true, question ≤ 40 chars; the browser decides with isLightQuestion()): small talk
@@ -22,6 +23,7 @@ import {
   ASK_LIGHT_SCHEMA,
   ASK_SCHEMA,
   buildSummary,
+  emptyPullMessage,
   firstName,
   parseAskInput,
   repeatsLast,
@@ -92,6 +94,9 @@ export default {
       loadClientContext(ctx.supabase, input.clientId),
     ]);
     if (!loaded.ok) return loadFailure(loaded.error);
+    // Audit 1 Dec (#14): no posts in the window = nothing to read. Said in code, no Groq call.
+    if (loaded.data.posts.length === 0)
+      return json({ type: "chat", message: emptyPullMessage(loaded.data) });
 
     const { refs, labels, json: summaryJson } = buildSummary(loaded.data);
     const who = profile.data as { full_name: string | null; email: string } | null;

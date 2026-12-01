@@ -1,5 +1,6 @@
 // Ask Blip (12 / M11) rules. Pure functions, tested in blip-rules.test.ts.
 
+import { median } from "../overview/metrics";
 import {
   AiError,
   answerText,
@@ -58,23 +59,32 @@ export function suggestions(
   ];
 }
 
-/** The leaderboard's #1: best average likes + comments per post (null if no posts). */
+/**
+ * The All leaderboard's #1 (audit 1 Dec, #9 / #10): each post against the typical (median) post on its
+ * own platform, the brand's typical (median) ratio ranks. Null if no posts.
+ */
 export function topBrand(
   posts: {
     competitor_id: string;
+    platform?: string;
     likes: number | null;
     comments: number | null;
     counts_hidden: boolean;
   }[],
   brands: { id: string; name: string; short_name?: string | null }[],
 ): string | null {
-  const sums = new Map<string, { total: number; n: number }>();
-  for (const p of posts) {
-    if (p.counts_hidden) continue;
-    const s = sums.get(p.competitor_id) ?? { total: 0, n: 0 };
-    sums.set(p.competitor_id, { total: s.total + (p.likes ?? 0) + (p.comments ?? 0), n: s.n + 1 });
+  const counted = posts.filter((p) => !p.counts_hidden);
+  const eng = (p: (typeof counted)[number]) => (p.likes ?? 0) + (p.comments ?? 0);
+  const typical = new Map<string, number>();
+  for (const pf of new Set(counted.map((p) => p.platform ?? "")))
+    typical.set(pf, median(counted.filter((p) => (p.platform ?? "") === pf).map(eng)));
+  const ratios = new Map<string, number[]>();
+  for (const p of counted) {
+    const base = typical.get(p.platform ?? "") ?? 0;
+    const r = base > 0 ? eng(p) / base : 0;
+    ratios.set(p.competitor_id, [...(ratios.get(p.competitor_id) ?? []), r]);
   }
-  const best = [...sums].sort((a, b) => b[1].total / b[1].n - a[1].total / a[1].n)[0];
+  const best = [...ratios].sort((a, b) => median(b[1]) - median(a[1]))[0];
   const b = best ? brands.find((x) => x.id === best[0]) : undefined;
   // Short name: the chip has to fit (27 Nov).
   return b ? b.short_name?.trim() || b.name : null;
@@ -89,6 +99,9 @@ export function greeting(o: {
 }): string {
   const hi = o.firstName ? `Hey ${o.firstName}! 👋` : "Hey! 👋";
   const date = formatShortDate(o.pullStartedAt);
+  // Audit 1 Dec (#14): not "0 posts from 0 brands. What should we dig into?"
+  if (o.posts === 0)
+    return `${hi} The ${date} pull has no posts from the last 30 days, so there’s nothing for me to read yet. Check the accounts on Competitors, then press Refresh.`;
   const brands = o.brands === 1 ? "1 brand" : `${o.brands} brands`;
   const posts = o.posts === 1 ? "1 post" : `${o.posts} posts`;
   return `${hi} I’ve read the ${date} pull, ${posts} from ${brands}. What should we dig into?`;
@@ -349,10 +362,23 @@ export function asksWhatChanged(text: string): boolean {
   );
 }
 
-/** One line on how Blip works: it reads the saved pull; no live internet. */
-export function howReply(pull: { date: string; posts: number; brands: number } | null): string {
+/**
+ * One line on how Blip works: it reads the saved pull; no live internet. Polish #23: "loading" (the
+ * pulls haven't loaded yet) doesn't claim there's no pull; posts not loaded yet just leave the counts
+ * out; and with no competitors the next step is adding them, not Refresh.
+ */
+export function howReply(
+  pull: { date: string; posts: number | null; brands: number | null } | null | "loading",
+  o: { noCompetitors?: boolean } = {},
+): string {
+  if (pull === "loading")
+    return "I read your saved pull (the latest Refresh), not the live internet. Press Refresh on the Overview for newer posts.";
   if (!pull)
-    return "I read the saved pull, and there isn’t one yet. Press Refresh on the Overview to make one.";
+    return o.noCompetitors
+      ? "I read the saved pull, and there isn’t one yet. Add competitors on Competitors first, then press Refresh."
+      : "I read the saved pull, and there isn’t one yet. Press Refresh on the Overview to make one.";
+  if (pull.posts === null || pull.brands === null)
+    return `I read the saved pull from ${pull.date}. No live internet, so press Refresh on the Overview for newer posts.`;
   const posts = pull.posts === 1 ? "1 post" : `${pull.posts.toLocaleString("en-US")} posts`;
   const brands = pull.brands === 1 ? "1 brand" : `${pull.brands} brands`;
   return `I read the saved pull from ${pull.date}: ${posts} from ${brands}. No live internet, so press Refresh on the Overview for newer posts.`;
@@ -490,6 +516,8 @@ export async function withBreather<T>(
     return await run();
   } catch (err) {
     if (!(err instanceof AiError) || err.kind !== "rate_limited") throw err;
+    // #16: the daily allowance won't come back in 30 s: say so at once.
+    if (err.scope === "day") throw err;
     const seconds = breatherWait(err.retryAfter);
     o.onWait(seconds);
     await sleep(seconds * 1000);
@@ -542,7 +570,14 @@ export type Message =
       /** Answered in code (small talk, hesitation, "how do you work"): not sent back to Groq. */
       local?: SmallTalk | HelpTalk;
     }
-  | { id: number; question: string; status: "error"; kind: "rate_limited" | "no_pull" | "failed" };
+  | {
+      id: number;
+      question: string;
+      status: "error";
+      kind: "rate_limited" | "no_pull" | "failed";
+      /** Rate limits (#16): the line to show (per minute or per day, with the wait). */
+      message?: string;
+    };
 
 /**
  * The last answered turns from Groq (up to 6, Smart Blip round 1), sent with a new question so follow-ups

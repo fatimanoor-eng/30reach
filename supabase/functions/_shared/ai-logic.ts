@@ -27,8 +27,14 @@ export const LIMITS = {
   /** Follow-up chips: at most 3, each this long. */
   followUps: 3,
   followUpChars: 60,
-  /** ≈ 2.5K tokens at ~4 chars/token. */
-  summaryChars: 10_000,
+  /**
+   * ≈ 2.5–3K tokens (JSON with numbers is nearer 3.3 chars/token). Audit 1 Dec (#13): a hard cap now:
+   * with ~1.2K for the prompt, ~600 for history and 3K for the answer, a call stays under Groq's 8K
+   * tokens per minute however many brands × platforms a client has (8 × 6 used to reach ~6.5K).
+   */
+  summaryChars: 9_000,
+  /** Brands / platforms named in not_in_data as having no posts or a failed pull (#15). */
+  missingRows: 12,
   topPosts: 25,
   topPerBrand: 2,
   captionChars: 120,
@@ -129,6 +135,21 @@ export function alsoCalled(brands: readonly SummaryBrand[]): Record<string, stri
 /** 2 decimals, for small percentages (0.35). */
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+/**
+ * Audit 1 Dec (#10): brands, formats and times are compared by the TYPICAL (median) post, the same rule as
+ * the app's pages, so one viral post doesn't set them. Raw counts stay on the top posts.
+ */
+const median = (xs: readonly number[]) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+/** Mostly one viral post: 3+ posts and the biggest is ≥ 40% of their engagement (app: VIRAL_SHARE). */
+const mostlyOnePost = (xs: readonly number[]) => {
+  const total = xs.reduce((a, b) => a + b, 0);
+  return xs.length >= 3 && total > 0 && Math.max(...xs) / total >= 0.4;
+};
 
 /** Collapses whitespace and trims. */
 export const squish = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -248,6 +269,8 @@ export type Followers = {
   followers: number | null;
   /** "carried": copied from an earlier pull, not read this time (18b). */
   error_code?: string | null;
+  /** The pull task's status ("done" | "failed" | …): audit 1 Dec, #15, a failed platform is named. */
+  status?: string | null;
 };
 export type PullData = {
   clientName: string;
@@ -264,7 +287,29 @@ export type PullData = {
 const engagement = (p: SummaryPost) => (p.likes ?? 0) + (p.comments ?? 0);
 const countable = (p: SummaryPost) => !p.counts_hidden;
 
-/** Strongest weekday + day part by avg engagement; needs ≥ 2 posts (no single viral post). */
+const DAY = 24 * 60 * 60 * 1000;
+/**
+ * Polish #20: the posts the app's pages show, so Blip counts the same. The 30 days before each platform's
+ * own pull time (a carried platform: its older pull's), plus posts published while the pull ran; and
+ * YouTube's statistics only while they're under 30 days old (YouTube's developer policies, as on the pages).
+ */
+export function postsInView<T extends Pick<SummaryPost, "platform" | "posted_at">>(
+  posts: readonly T[],
+  pull: { started_at: string; carried?: Partial<Record<Platform, string>> | null },
+  now = Date.now(),
+  days = 30,
+): T[] {
+  const youtubeFrom = pull.carried?.youtube ?? pull.started_at;
+  const youtubeExpired = now - Date.parse(youtubeFrom) > 30 * DAY;
+  return posts.filter((p) => {
+    if (p.platform === "youtube" && youtubeExpired) return false;
+    const end = Date.parse(pull.carried?.[p.platform] ?? pull.started_at);
+    const t = p.posted_at ? Date.parse(p.posted_at) : NaN;
+    return t >= end - days * DAY && t <= end + DAY;
+  });
+}
+
+/** Strongest weekday + day part by the typical (median) post; needs ≥ 2 posts. */
 export function bestSlot(posts: SummaryPost[]): string | null {
   const slots = new Map<string, number[]>();
   for (const p of posts.filter(countable)) {
@@ -274,23 +319,60 @@ export function bestSlot(posts: SummaryPost[]): string | null {
   }
   const best = [...slots]
     .filter(([, list]) => list.length >= 2)
-    .map(([key, list]) => ({ key, avg: avg(list) }))
+    .map(([key, list]) => ({ key, avg: median(list) }))
     .sort((a, b) => b.avg - a.avg)[0];
   return best?.key ?? null;
 }
 
-/** Format with the best avg engagement; needs ≥ 3 posts (same rule as the Overview KPI). */
-export function bestFormat(posts: SummaryPost[]): Format | null {
-  const by = new Map<Format, number[]>();
-  for (const p of posts.filter(countable)) {
-    if (!p.format) continue;
-    by.set(p.format, [...(by.get(p.format) ?? []), engagement(p)]);
+/**
+ * Best format by the typical (median) post; needs ≥ 3 posts. Audit 1 Dec (#8): formats are only compared
+ * on the same platform (the app's Overview KPI rule): per platform the best format, and across platforms
+ * the one that beats its own platform's other formats by the most (else the one with the most posts).
+ */
+export function bestFormat(posts: SummaryPost[]): { format: Format; platform: Platform } | null {
+  const counted = posts.filter((p) => countable(p) && p.format);
+  const picks: { format: Format; platform: Platform; n: number; lead: number }[] = [];
+  for (const platform of new Set(counted.map((p) => p.platform))) {
+    const by = new Map<Format, number[]>();
+    for (const p of counted.filter((x) => x.platform === platform))
+      by.set(p.format!, [...(by.get(p.format!) ?? []), engagement(p)]);
+    const ranked = [...by]
+      .filter(([, list]) => list.length >= 3)
+      .map(([f, list]) => ({ f, n: list.length, typical: median(list) }))
+      .sort((a, b) => b.typical - a.typical);
+    const best = ranked[0];
+    if (!best) continue;
+    const worst = ranked.at(-1)!;
+    const others = counted
+      .filter((x) => x.platform === platform && x.format !== best.f)
+      .map(engagement);
+    const lead =
+      ranked.length >= 2 && worst.typical > 0
+        ? best.typical / worst.typical
+        : others.length >= 3 && median(others) > 0
+          ? best.typical / median(others)
+          : 0;
+    picks.push({ format: best.f, platform, n: best.n, lead });
   }
-  const best = [...by]
-    .filter(([, list]) => list.length >= 3)
-    .map(([f, list]) => ({ f, avg: avg(list) }))
-    .sort((a, b) => b.avg - a.avg)[0];
-  return best?.f ?? null;
+  picks.sort((a, b) => b.lead - a.lead || b.n - a.n);
+  return picks[0] ? { format: picks[0].format, platform: picks[0].platform } : null;
+}
+
+/**
+ * "Reels", or with several platforms in view "Reels (Instagram)"; Facebook carousels are "Albums".
+ * The same names as the app's pages.
+ */
+export function formatName(
+  best: { format: Format; platform: Platform } | null,
+  posts: readonly SummaryPost[],
+): string | null {
+  if (!best) return null;
+  const base =
+    best.format === "carousel" && best.platform === "facebook"
+      ? "Albums"
+      : FORMAT_LABEL[best.format];
+  const multi = new Set(posts.map((p) => p.platform)).size > 1;
+  return multi ? `${base} (${PLATFORM_LABEL[best.platform]})` : base;
 }
 
 export type Summary = {
@@ -307,22 +389,32 @@ export type Summary = {
     platform: Platform;
     posts: number;
     small_sample: boolean;
-    avg_likes: number;
-    avg_comments: number;
-    avg_views: number | null;
+    /** The median post's likes + comments (#10). */
+    typical_engagement: number;
+    /** Left out when the summary has to shrink (#13). */
+    typical_likes?: number;
+    typical_comments?: number;
+    /** Only when true: one post holds ≥ 40% of this brand's engagement on this platform. */
+    mostly_one_viral_post?: true;
+    /**
+     * #9: the typical post ÷ the typical post on this platform across every brand (2.1 = twice as
+     * engaging). The only number to compare brands across platforms with.
+     */
+    vs_platform_typical: number | null;
+    avg_views?: number | null;
     /** LinkedIn only (left out elsewhere to keep the summary small). */
     avg_reposts?: number;
     /** Facebook only. */
     avg_shares?: number;
     followers: number | null;
-    /** Avg engagement per post ÷ followers × 100 (26 Nov); null without a follower count. */
+    /** The typical post's engagement ÷ followers × 100 (26 Nov; median since 1 Dec); null without followers. */
     engagement_rate_pct: number | null;
     /**
      * Followers gained (or lost) since the previous pull; null unless both pulls read the count (not carried
      * over, not Facebook, whose count is only read when the page is saved). Smart Blip round 1.
      */
     followers_change: number | null;
-    formats: { format: Format; posts: number; avg_engagement: number }[];
+    formats: { format: Format; posts: number; typical_engagement: number }[];
     best_slot: string | null;
     new_since_previous: number | null;
   }[];
@@ -345,7 +437,7 @@ export type Summary = {
   top_hashtags: { tag: string; posts: number }[];
   previous: null | {
     pull_date: string;
-    brands: { brand: string; platform: Platform; posts: number; avg_engagement: number }[];
+    brands: { brand: string; platform: Platform; posts: number; typical_engagement: number }[];
   };
   /** 27 Nov: other names per brand label ("ABCU": ["Acme Business & Commerce University"]). */
   also_called?: Record<string, string[]>;
@@ -357,7 +449,7 @@ export type Summary = {
  * The rule lives here, in <data>, so Ask Blip's system prompt stays under its size budget.
  */
 const ENGAGEMENT_MEANS =
-  "likes + comments; on LinkedIn and Facebook likes = all reactions (say reactions); a Facebook carousel is an album. Compare brands within one platform. engagement_rate_pct = avg engagement per post ÷ followers × 100: use it to compare brands of different sizes (say 'engagement rate')";
+  "likes + comments; on LinkedIn and Facebook likes = all reactions (say reactions); a Facebook carousel is an album. typical_* = the median post, so one viral post doesn't decide (say 'a typical post'); mostly_one_viral_post = one post holds 40%+ of that brand's engagement (say so). Compare raw numbers only within one platform; across platforms use vs_platform_typical. engagement_rate_pct = typical engagement ÷ followers × 100: use it to compare brands of different sizes (say 'engagement rate')";
 
 /** Hard facts the model must not pretend to know. */
 const NOT_IN_DATA = [
@@ -375,22 +467,40 @@ const NOT_IN_DATA = [
 function brandStats(posts: SummaryPost[]) {
   const c = posts.filter(countable);
   const views = c.map((p) => p.views).filter((v): v is number => v != null);
+  const engs = c.map(engagement);
   return {
     posts: posts.length,
-    avg_likes: round(avg(c.map((p) => p.likes ?? 0))),
-    avg_comments: round(avg(c.map((p) => p.comments ?? 0))),
+    typical_likes: round(median(c.map((p) => p.likes ?? 0))),
+    typical_comments: round(median(c.map((p) => p.comments ?? 0))),
     avg_views: views.length ? round(avg(views)) : null,
-    avg_engagement: round(avg(c.map(engagement))),
+    typical_engagement: round(median(engs)),
+    viral: mostlyOnePost(engs),
     avg_shares: round(avg(c.map((p) => p.shares ?? 0))),
   };
 }
 
 /**
+ * #9: each post's engagement ÷ the typical (median) post on its platform, across every brand in `posts`.
+ * Ranks posts from different platforms fairly (raw TikTok numbers would fill every list).
+ */
+export function relativeTo(posts: readonly SummaryPost[]): (p: SummaryPost) => number {
+  const typical = new Map<Platform, number>();
+  for (const pf of new Set(posts.map((p) => p.platform)))
+    typical.set(pf, median(posts.filter((p) => p.platform === pf && countable(p)).map(engagement)));
+  return (p) => {
+    const base = typical.get(p.platform) ?? 0;
+    return base > 0 ? engagement(p) / base : engagement(p);
+  };
+}
+
+/**
  * Top posts for the model: the best 2 per brand × platform first (so small brands are visible), then
- * the rest by engagement. Returns them in engagement order.
+ * the rest. Ranked by engagement against the typical post on their own platform (#9; the same within one
+ * platform as raw engagement). Raw counts go with each post.
  */
 export function pickTopPosts(posts: SummaryPost[], max: number = LIMITS.topPosts): SummaryPost[] {
-  const ranked = posts.filter(countable).sort((a, b) => engagement(b) - engagement(a));
+  const score = relativeTo(posts);
+  const ranked = posts.filter(countable).sort((a, b) => score(b) - score(a));
   const picked = new Set<SummaryPost>();
   const perGroup = new Map<string, number>();
   for (const p of ranked) {
@@ -410,6 +520,97 @@ export function pickTopPosts(posts: SummaryPost[], max: number = LIMITS.topPosts
  * The compact summary of the saved pull the model sees, plus `refs` (index i ↔ "p{i+1}" ↔ post id).
  * Shrinks itself (fewer top posts, then shorter captions) to stay under LIMITS.summaryChars.
  */
+/**
+ * Audit 1 Dec (#15): who is missing from the posts and why, in plain words for not_in_data (the prompt
+ * already says it lists what this pull can't answer). A brand × platform the pull tried but got no posts
+ * from (failed, or nothing in 30 days), and competitors with no posts anywhere. Carried platforms aren't
+ * listed (older_data covers them).
+ */
+export function missingFromPull(data: PullData, max: number = LIMITS.missingRows): string[] {
+  const name = new Map(data.brands.map((b) => [b.id, b.short_name?.trim() || b.name]));
+  const has = new Set(data.posts.map((p) => `${p.competitor_id}|${p.platform}`));
+  const anyPosts = new Set(data.posts.map((p) => p.competitor_id));
+  const out: string[] = [];
+  const tried = new Set<string>();
+  for (const t of data.followers) {
+    tried.add(t.competitor_id);
+    if (t.error_code === "carried" || has.has(`${t.competitor_id}|${t.platform}`)) continue;
+    const who = `${name.get(t.competitor_id) ?? "A competitor"} on ${PLATFORM_LABEL[t.platform]}`;
+    if (t.status === "failed")
+      out.push(
+        `${who}: the pull failed${t.error_code === "not_found" ? " (account not found)" : t.error_code === "no_handle" ? " (no account saved)" : ""}, so no posts`,
+      );
+    else out.push(`${who}: no posts in the 30 days`);
+  }
+  for (const b of data.brands) {
+    if (anyPosts.has(b.id) || tried.has(b.id)) continue;
+    out.push(`${name.get(b.id)}: no accounts pulled, so no posts`);
+  }
+  out.sort();
+  return out.length > max
+    ? [...out.slice(0, max), `${out.length - max} more brand / platform gaps`]
+    : out;
+}
+
+/**
+ * The summary's last resort (#13), applied in order until it fits `max` chars: formats down to the best
+ * two, then no formats, then only the numbers that rank (typical engagement, rate, followers), then the
+ * smallest brand × platform rows are left out (said in not_in_data).
+ */
+export function fitSummary(summary: Summary, max: number = LIMITS.summaryChars): Summary {
+  const size = (s: Summary) => JSON.stringify(s).length;
+  if (size(summary) <= max) return summary;
+  let s: Summary = {
+    ...summary,
+    brands: summary.brands.map((b) => ({
+      ...b,
+      formats: [...b.formats]
+        .sort((x, y) => y.typical_engagement - x.typical_engagement)
+        .slice(0, 2),
+    })),
+  };
+  if (size(s) <= max) return s;
+  s = { ...s, brands: s.brands.map((b) => ({ ...b, formats: [] })) };
+  if (size(s) <= max) return s;
+  const extras = new Set([
+    "typical_likes",
+    "typical_comments",
+    "avg_views",
+    "avg_reposts",
+    "avg_shares",
+  ]);
+  s = {
+    ...s,
+    brands: s.brands.map(
+      (b) =>
+        Object.fromEntries(
+          Object.entries(b).filter(([k]) => !extras.has(k)),
+        ) as Summary["brands"][number],
+    ),
+    ...(s.previous ? { previous: { ...s.previous, brands: [] } } : {}),
+  };
+  if (size(s) <= max) return s;
+  // Smallest rows out (fewest posts), until it fits with the note saying so.
+  const keep = [...s.brands].sort((a, b) => b.posts - a.posts);
+  const withNote = (rows: typeof keep, dropped: number): Summary => {
+    const kept = new Set(rows);
+    return {
+      ...s,
+      brands: s.brands.filter((b) => kept.has(b)),
+      not_in_data: [
+        ...s.not_in_data,
+        `${dropped} smaller brand × platform rows (left out to fit; ask about one by name)`,
+      ],
+    };
+  };
+  let dropped = 0;
+  while (keep.length > 1 && size(withNote(keep, dropped)) > max) {
+    keep.pop();
+    dropped++;
+  }
+  return withNote(keep, dropped);
+}
+
 export function buildSummary(
   data: PullData,
   opts: { topPosts?: number; captionChars?: number } = {},
@@ -424,16 +625,29 @@ export function buildSummary(
     const key = `${p.competitor_id}|${p.platform}`;
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
+  // #9: the typical post on each platform, across every brand (the All leaderboard's "Vs. typical").
+  const typicalOn = new Map<Platform, number>();
+  for (const pf of new Set(data.posts.map((p) => p.platform)))
+    typicalOn.set(
+      pf,
+      median(data.posts.filter((p) => p.platform === pf && countable(p)).map(engagement)),
+    );
   const brands = [...groups].map(([key, posts]) => {
     const [competitorId, platform] = key.split("|") as [string, Platform];
     const s = brandStats(posts);
+    const base = typicalOn.get(platform) ?? 0;
+    const ratios = base > 0 ? posts.filter(countable).map((p) => engagement(p) / base) : [];
     const followers =
       data.followers.find((f) => f.competitor_id === competitorId && f.platform === platform)
         ?.followers ?? null;
     const formats = (Object.keys(FORMAT_LABEL) as Format[])
       .map((f) => {
         const fp = posts.filter((p) => p.format === f);
-        return { format: f, posts: fp.length, avg_engagement: brandStats(fp).avg_engagement };
+        return {
+          format: f,
+          posts: fp.length,
+          typical_engagement: brandStats(fp).typical_engagement,
+        };
       })
       .filter((f) => f.posts > 0);
     return {
@@ -441,14 +655,17 @@ export function buildSummary(
       platform,
       posts: s.posts,
       small_sample: s.posts < 10,
-      avg_likes: s.avg_likes,
-      avg_comments: s.avg_comments,
+      typical_engagement: s.typical_engagement,
+      typical_likes: s.typical_likes,
+      typical_comments: s.typical_comments,
+      ...(s.viral && { mostly_one_viral_post: true as const }),
+      vs_platform_typical: ratios.length ? round2(median(ratios)) : null,
       avg_views: s.avg_views,
       ...(platform === "linkedin" && { avg_reposts: s.avg_shares }),
       ...(platform === "facebook" && { avg_shares: s.avg_shares }),
       ...(platform === "x" && { avg_reposts: s.avg_shares }),
       followers,
-      engagement_rate_pct: followers ? round2((s.avg_engagement / followers) * 100) : null,
+      engagement_rate_pct: followers ? round2((s.typical_engagement / followers) * 100) : null,
       followers_change: followersChange(data, competitorId, platform),
       formats,
       best_slot: bestSlot(posts),
@@ -482,7 +699,7 @@ export function buildSummary(
             brand: brandName(competitorId),
             platform,
             posts: s.posts,
-            avg_engagement: s.avg_engagement,
+            typical_engagement: s.typical_engagement,
           };
         })
         .sort((a, b) => a.brand.localeCompare(b.brand) || a.platform.localeCompare(b.platform)),
@@ -528,18 +745,21 @@ export function buildSummary(
     top_hashtags,
     previous,
     ...(alsoCalled(data.brands) ? { also_called: alsoCalled(data.brands)! } : {}),
-    not_in_data: NOT_IN_DATA,
+    not_in_data: [...NOT_IN_DATA, ...missingFromPull(data)],
   };
   const json = JSON.stringify(summary);
   if (json.length > LIMITS.summaryChars) {
     if (maxTop > 10) return buildSummary(data, { topPosts: maxTop - 5, captionChars });
     if (captionChars > 60) return buildSummary(data, { topPosts: maxTop, captionChars: 60 });
+    if (maxTop > 5) return buildSummary(data, { topPosts: 5, captionChars });
   }
+  // Audit 1 Dec (#13): never over the cap, however many brands × platforms.
+  const fitted = fitSummary(summary);
   return {
-    summary,
+    summary: fitted,
     refs: top.map((p) => p.id),
     labels: top.map((p) => refLabel(brandName(p.competitor_id), p.format, p.posted_at)),
-    json,
+    json: fitted === summary ? json : JSON.stringify(fitted),
   };
 }
 
@@ -586,10 +806,9 @@ export function humanizeRefs(text: string, labels: string[]): string {
 
 /** Engagement-ranked: the "30reach looked at" chips on 10 come from code, never the model. */
 export function planFacts(posts: SummaryPost[], eventCount: number, boardIdeas: number) {
-  const f = bestFormat(posts);
   return {
     events: eventCount,
-    bestFormat: f ? FORMAT_LABEL[f] : null,
+    bestFormat: formatName(bestFormat(posts), posts),
     bestTime: bestSlot(posts),
     boardIdeas,
   };
@@ -781,6 +1000,50 @@ export function tokenLog(label: string, body: unknown, h: HeaderBag): string {
 /** Seconds to wait after a 429 (Retry-After, capped at 120 s), else 60. */
 export const groqRetryAfter = (h: HeaderBag) => parseRetryAfter(h.get("retry-after")) ?? 60;
 
+/** "2m59.56s", "7.66s", "1h2m", "120ms" (Groq's reset headers) → seconds; null when unreadable. */
+export function parseGroqDuration(v: string | null | undefined): number | null {
+  if (!v) return null;
+  const m = v.trim().match(/^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?$/);
+  if (!m || !m.slice(1).some(Boolean)) return null;
+  const [, h, min, sec, ms] = m;
+  return Math.ceil(
+    Number(h ?? 0) * 3600 + Number(min ?? 0) * 60 + Number(sec ?? 0) + Number(ms ?? 0) / 1000,
+  );
+}
+
+/**
+ * Audit 1 Dec (#16): which Groq limit was hit. The free tier has per-minute token limits and per-day
+ * request / token limits; "try again in a minute" was wrong for the daily one. Day when the 429's body
+ * says so ("per day", RPD / TPD) or no requests are left today; the wait comes from Retry-After, else the
+ * reset header. Minute waits stay capped at 2 minutes; day waits aren't.
+ */
+export function groqLimit(
+  h: HeaderBag,
+  body: string,
+): { scope: "minute" | "day"; retryAfter: number } {
+  const daily =
+    /per day|\(RPD\)|\(TPD\)|requests per day|tokens per day/i.test(body) ||
+    h.get("x-ratelimit-remaining-requests") === "0";
+  if (!daily) return { scope: "minute", retryAfter: groqRetryAfter(h) };
+  const header = Number(h.get("retry-after"));
+  const wait =
+    (Number.isFinite(header) && header > 0 ? Math.ceil(header) : null) ??
+    parseGroqDuration(h.get("x-ratelimit-reset-requests")) ??
+    parseGroqDuration(h.get("x-ratelimit-reset-tokens")) ??
+    3600;
+  return { scope: "day", retryAfter: wait };
+}
+
+/**
+ * Audit 1 Dec (#14): the latest pull has no posts in its window. Answered in code (no Groq call): with
+ * nothing to read, the model would make things up and the panel would offer to save them.
+ */
+export function emptyPullMessage(data: PullData): string {
+  const gaps = missingFromPull(data, 3);
+  const why = gaps.length ? ` What I can see: ${gaps.join("; ")}.` : "";
+  return `The ${dayMonth(data.pull.started_at)} pull has no posts from the last 30 days, so I’ve nothing to compare yet.${why} Check the accounts on Competitors, then press Refresh.`;
+}
+
 /**
  * Chat completion body → the parsed JSON content. Null if it's cut off (finish_reason "length"),
  * empty or not JSON.
@@ -925,16 +1188,36 @@ export function parseAskInput(body: Record<string, unknown>): AskInput | InputEr
 export type PlanEvent = { date: string; name: string; kind: "holiday" | "marketing" | "health" };
 export type PlanInput = {
   clientId: string;
-  month: string;
+  /**
+   * Audit 1 Dec (Batch 5, "Plan for"): the dates to plan, inclusive (YYYY-MM-DD). From today at the
+   * earliest, at most PLAN_MAX_DAYS long, ending within PLAN_AHEAD_DAYS. An older page's `month` is read
+   * as that whole month.
+   */
+  from: string;
+  to: string;
   events: PlanEvent[];
-  /** Round 3: how many ideas (6 / 10 / 15; the browser suggests one from competitors' rhythm). */
-  count: PlanCount;
+  /** How many ideas in this call: 3–15. More (up to 30) come as several calls from the browser. */
+  count: number;
   /** The platforms the client tracks, to spread the ideas over ([] = the ones in the pull). */
   platforms: Platform[];
+  /** Titles already suggested in an earlier batch of the same plan: not to repeat. */
+  avoid: string[];
 };
 
-export const PLAN_COUNTS = [6, 10, 15] as const;
-export type PlanCount = (typeof PLAN_COUNTS)[number];
+/** Ideas per call: 15 keeps a call under Groq's 8K tokens a minute (≈ 3.5K in + 3.25K out). */
+export const PLAN_MIN = 3;
+export const PLAN_BATCH_MAX = 15;
+/** "Custom" ranges: up to 6 weeks, ending within ~4 months. */
+export const PLAN_MAX_DAYS = 42;
+export const PLAN_AHEAD_DAYS = 125;
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const daysBetween = (a: string, b: string) =>
+  Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
 /**
  * Competitors' posting rhythm per platform (round 3): the median brand's posts per week over the 30-day
@@ -1002,32 +1285,63 @@ export function parsePlanInput(
   today: string,
 ): PlanInput | InputError {
   if (!isUuid(body.clientId)) return bad("bad_client");
-  if (!isStr(body.month) || !MONTH.test(body.month)) return bad("bad_month");
-  const [y, m] = body.month.split("-").map(Number);
-  const [ty, tm] = today.split("-").map(Number);
-  const diff = (y - ty) * 12 + (m - tm);
-  if (diff < 0 || diff > 3) return bad("bad_month");
-  const month = body.month;
+  let from: string;
+  let to: string;
+  if (isStr(body.from) && isStr(body.to)) {
+    if (!DATE.test(body.from) || !DATE.test(body.to)) return bad("bad_range");
+    from = body.from < today ? today : body.from;
+    to = body.to;
+    if (to < from || daysBetween(from, to) + 1 > PLAN_MAX_DAYS) return bad("bad_range");
+    if (daysBetween(today, to) > PLAN_AHEAD_DAYS) return bad("bad_range");
+  } else {
+    // An older page: a whole month (this month … 3 ahead).
+    if (!isStr(body.month) || !MONTH.test(body.month)) return bad("bad_month");
+    const [y, m] = body.month.split("-").map(Number);
+    const [ty, tm] = today.split("-").map(Number);
+    const diff = (y - ty) * 12 + (m - tm);
+    if (diff < 0 || diff > 3) return bad("bad_month");
+    from = `${body.month}-01` < today ? today : `${body.month}-01`;
+    to = `${body.month}-${String(daysInMonth(body.month)).padStart(2, "0")}`;
+  }
   const events = (Array.isArray(body.events) ? body.events : [])
     .filter(
       (e): e is PlanEvent =>
         isObj(e) &&
         isStr(e.date) &&
         DATE.test(e.date) &&
-        e.date.startsWith(`${month}-`) &&
+        e.date >= from &&
+        e.date <= to &&
         isStr(e.name) &&
         ["holiday", "marketing", "health"].includes(e.kind as string),
     )
     .slice(0, LIMITS.events)
     .map((e) => ({ date: e.date, name: clip(e.name, LIMITS.eventName), kind: e.kind }));
-  const count = (PLAN_COUNTS as readonly number[]).includes(Number(body.count))
-    ? (Number(body.count) as PlanCount)
-    : 6;
+  const asked = Math.round(Number(body.count));
+  const count = Number.isFinite(asked)
+    ? Math.min(PLAN_BATCH_MAX, Math.max(PLAN_MIN, asked))
+    : LIMITS.planIdeas;
   const platforms = (Array.isArray(body.platforms) ? body.platforms : [])
     .filter((p): p is Platform => PLATFORMS.includes(p as Platform))
     .filter((p, i, all) => all.indexOf(p) === i);
-  return { clientId: body.clientId, month, events, count, platforms };
+  const avoid = (Array.isArray(body.avoid) ? body.avoid : [])
+    .filter(isStr)
+    .map((t) => clip(t, LIMITS.titleChars))
+    .filter(Boolean)
+    .slice(0, 30);
+  return { clientId: body.clientId, from, to, events, count, platforms, avoid };
 }
+
+/** "1–30 Dec 2026", "21 Dec 2026 – 31 Jan 2027" (the prompt's period). */
+export function periodLabel(from: string, to: string): string {
+  const f = new Date(`${from}T00:00:00Z`);
+  const t = new Date(`${to}T00:00:00Z`);
+  const fmt = (d: Date, o: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...o }).format(d);
+  if (from.slice(0, 7) === to.slice(0, 7))
+    return `${f.getUTCDate()}–${fmt(t, { day: "numeric", month: "short", year: "numeric" })}`;
+  return `${fmt(f, { day: "numeric", month: "short", year: "numeric" })} – ${fmt(t, { day: "numeric", month: "short", year: "numeric" })}`;
+}
+export { addDays as planAddDays };
 
 export type ClaimsInput = { cardId: string; draft: string };
 /** Title / hook / caption / visual idea → one labelled draft. Error if there's nothing to check. */
@@ -1105,6 +1419,11 @@ const FIELD_WORDS: Record<string, string> = {
   avg_engagement: "average engagement",
   avg_likes: "average likes",
   avg_comments: "average comments",
+  typical_engagement: "typical engagement",
+  typical_likes: "typical likes",
+  typical_comments: "typical comments",
+  mostly_one_viral_post: "mostly one viral post",
+  vs_platform_typical: "compared with a typical post on that platform",
   avg_views: "average views",
   avg_reposts: "average reposts",
   avg_shares: "average shares",
@@ -1295,8 +1614,13 @@ const daysInMonth = (month: string) => {
 export function validatePlan(
   raw: unknown,
   ctx: {
-    month: string;
+    /** Batch 5: the range (inclusive); `month` is the whole month (older callers, tests). */
+    from?: string;
+    to?: string;
+    month?: string;
     today: string;
+    /** Titles from an earlier batch: a repeat is dropped. */
+    avoid?: string[];
     refs: string[];
     labels?: string[];
     min?: number;
@@ -1305,12 +1629,13 @@ export function validatePlan(
   },
 ): PlanIdea[] | null {
   if (!isObj(raw) || !Array.isArray(raw.ideas)) return null;
-  const last = `${ctx.month}-${String(daysInMonth(ctx.month)).padStart(2, "0")}`;
-  const seen = new Set<string>();
+  const first = ctx.from ?? `${ctx.month}-01`;
+  const last = ctx.to ?? `${ctx.month}-${String(daysInMonth(ctx.month!)).padStart(2, "0")}`;
+  const seen = new Set<string>((ctx.avoid ?? []).map((t) => t.toLowerCase()));
   const ideas: PlanIdea[] = [];
   for (const i of raw.ideas) {
     if (!isObj(i) || !isStr(i.date) || !DATE.test(i.date)) continue;
-    if (!i.date.startsWith(`${ctx.month}-`) || i.date > last || i.date < ctx.today) continue;
+    if (i.date < first || i.date > last || i.date < ctx.today) continue;
     const platform = i.platform as Platform;
     if (!PLATFORMS.includes(platform)) continue;
     if (!FORMATS_BY_PLATFORM[platform].includes(i.format as Format)) continue;
@@ -1407,15 +1732,19 @@ export function validateHooks(raw: unknown, min = 3): string[] | null {
 export function hookContext(data: Pick<PullData, "brands" | "posts">, platform: Platform | null) {
   const name = new Map(data.brands.map((b) => [b.id, b.name]));
   const posts = platform ? data.posts.filter((p) => p.platform === platform) : data.posts;
-  const f = bestFormat(posts);
   return {
     platform: platform
       ? PLATFORM_LABEL[platform]
       : "Instagram, TikTok, LinkedIn, Facebook, X and YouTube",
-    best_format: f ? FORMAT_LABEL[f] : null,
+    best_format: formatName(bestFormat(posts), posts),
     top_openings: posts
       .filter(countable)
-      .sort((a, b) => engagement(b) - engagement(a))
+      .sort(
+        (
+          (score) => (a: SummaryPost, b: SummaryPost) =>
+            score(b) - score(a)
+        )(relativeTo(posts)),
+      )
       .slice(0, LIMITS.hookContextPosts)
       .map((p) => ({
         brand: name.get(p.competitor_id) ?? "Unknown",

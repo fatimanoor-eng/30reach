@@ -76,7 +76,7 @@ describe("Ask Blip rules", () => {
     expect(suggestions("OBU Health", null)).toHaveLength(2);
   });
 
-  it("top brand = best average likes + comments (like the leaderboard), ignoring hidden counts", () => {
+  it("top brand = the All leaderboard's #1 (typical post vs its platform), ignoring hidden counts", () => {
     const brands = [
       { id: "a", name: "Hims" },
       { id: "b", name: "Hers" },
@@ -87,8 +87,33 @@ describe("Ask Blip rules", () => {
       { competitor_id: "b", likes: 9999, comments: 0, counts_hidden: true },
       { competitor_id: "b", likes: 20, comments: null, counts_hidden: false },
     ];
-    expect(topBrand(posts, brands)).toBe("Hims"); // 105 per post vs Hers (100 + 20) / 2 = 60
+    expect(topBrand(posts, brands)).toBe("Hims"); // 105 vs Hers' typical (100 + 20) / 2 = 60
     expect(topBrand([], brands)).toBeNull();
+    // Big TikTok numbers don't win by themselves; a viral post doesn't either.
+    const mixed = [
+      ...[10_000, 10_000, 10_000].map((likes) => ({
+        competitor_id: "a",
+        platform: "tiktok",
+        likes,
+        comments: 0,
+        counts_hidden: false,
+      })),
+      ...[20_000, 20_000, 20_000].map((likes) => ({
+        competitor_id: "b",
+        platform: "tiktok",
+        likes,
+        comments: 0,
+        counts_hidden: false,
+      })),
+      ...[100, 120, 90_000].map((likes) => ({
+        competitor_id: "a",
+        platform: "instagram",
+        likes,
+        comments: 0,
+        counts_hidden: false,
+      })),
+    ];
+    expect(topBrand(mixed, brands)).toBe("Hers");
   });
 
   it("greets like the voice guide, by first name when known", () => {
@@ -526,6 +551,12 @@ describe("Ask Blip: hesitation and “how do you work?” (code, no Groq)", () =
       "I read the saved pull from 16 Nov: 169 posts from 6 brands. No live internet, so press Refresh on the Overview for newer posts.",
     );
     expect(howReply(null)).toMatch(/there isn’t one yet\. Press Refresh/);
+    // Polish #23: still loading isn't "no pull"; no competitors → add them first.
+    expect(howReply("loading")).not.toMatch(/there isn’t one/);
+    expect(howReply({ date: "16 Nov", posts: null, brands: null })).toBe(
+      "I read the saved pull from 16 Nov. No live internet, so press Refresh on the Overview for newer posts.",
+    );
+    expect(howReply(null, { noCompetitors: true })).toMatch(/Add competitors on Competitors first/);
   });
 });
 

@@ -31,7 +31,7 @@ import { useEventRules } from "./useEventRules";
 import { useHolidays } from "./useHolidays";
 import { WeekView } from "./WeekView";
 import { PlanMonthPanel } from "./PlanMonthPanel";
-import { planTarget } from "./plan-month";
+import { planLabelFor, type PlanRange, planRange } from "./plan-month";
 
 const isIsoDay = (v: string | null): v is IsoDay =>
   !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
@@ -168,9 +168,11 @@ export function CalendarPage() {
 
   const nextMonthFirst = isoDay(year, month + 1, 1);
   const onTodaysMonth = focus.slice(0, 7) === today.slice(0, 7);
-  const planLabel = `Plan ${monthName(nextMonthFirst)}`;
-  // 10 Plan {month}: the month after the one in focus, from this month up to 3 ahead.
-  const target = planTarget(focus, today);
+  // 10 Plan (audit 1 Dec, Batch 5): "Plan for" a range, Next 30 days by default. The button says the
+  // range picked in the panel ("Plan the rest of December"), for the rest of the session.
+  const [planRangeState, setPlanRange] = useState<PlanRange>(() => planRange("next30", today));
+  const planLabel = planLabelFor(planRangeState);
+  const target = { enabled: true, reason: null as string | null };
   const [planOpen, setPlanOpen] = useState(false);
 
   const planButton = (mobile: boolean) => (
@@ -384,13 +386,11 @@ export function CalendarPage() {
       <ModalPresence open={planOpen}>
         {client.data && target.enabled && (
           <PlanMonthPanel
-            key={target.month}
             open
             onClose={() => setPlanOpen(false)}
             clientId={client.data.id}
-            month={target.month}
-            monthName={monthName(target.first)}
-            year={Number(target.month.slice(0, 4))}
+            range={planRangeState}
+            onRangeChange={setPlanRange}
           />
         )}
       </ModalPresence>

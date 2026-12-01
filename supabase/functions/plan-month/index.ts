@@ -1,8 +1,13 @@
 // `plan-month` Edge Function: Plan {month} (10), Slice 11. Prompt: AI_PROMPTS.md §2.
 //
-// POST { clientId, month: "YYYY-MM", events: [{ date, name, kind }], count?: 6 | 10 | 15, platforms?: [] } →
-//   200 { month, ideas: [{ date, platform, format, title, reason, sources: SourcePost[] }], facts }
-//   400 { error: "bad_client" | "bad_month" }   this month … 3 months ahead
+// POST { clientId, from: "YYYY-MM-DD", to: "YYYY-MM-DD", events: [{ date, name, kind }], count?: 3–15,
+//        platforms?: [], avoid?: string[] } →
+//   200 { from, to, ideas: [{ date, platform, format, title, reason, sources: SourcePost[] }], facts }
+//   400 { error: "bad_client" | "bad_range" | "bad_month" }
+// Audit 1 Dec (Batch 5, "Plan for"): any range from today, up to 6 weeks (Next 30 days, Rest of this
+// month, Next month, Custom). More than 15 ideas come as several calls from the browser (each ≈ 6.7K
+// tokens, under Groq's 8K a minute), `avoid` carrying the titles already suggested. An older page's
+// { month } still works (that whole month).
 //   409 { error: "no_pull" } · 429 { error: "rate_limited", retryAfter } · 502 { error: "ai_*" }
 //
 // Events come from the browser: they're computed by the calendar's code rules + the Nager cache
@@ -21,6 +26,7 @@ import {
   planShares,
   platformCadence,
   PLATFORMS,
+  periodLabel,
   planFacts,
   todayContext,
   validatePlan,
@@ -35,8 +41,6 @@ import {
   loadClientContext,
 } from "../_shared/ai-server.ts";
 import { userIdOf, json, readJson, requireTeam, withSupabase } from "../_shared/server.ts";
-
-const MONTH_NAME = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 
 export default {
   fetch: withSupabase({ auth: "user" }, async (req, ctx) => {
@@ -77,8 +81,7 @@ export default {
       platforms,
       platformCadence(loaded.data.posts, platforms),
     );
-    const [year, month] = input.month.split("-").map(Number);
-    const monthName = MONTH_NAME.format(new Date(Date.UTC(year, month - 1, 1)));
+    const period = periodLabel(input.from, input.to);
 
     const result = await groqJson({
       admin: ctx.supabaseAdmin,
@@ -87,14 +90,15 @@ export default {
       actor: userIdOf(ctx),
       system: planSystem({
         client: loaded.data.clientName,
-        monthName,
-        year,
+        period,
+        from: input.from,
+        to: input.to,
         today: todayLabel,
         ctx: (await loadClientContext(ctx.supabase, input.clientId)) ?? undefined,
         count: input.count,
         shares,
       }),
-      user: planUser({ summaryJson, events: input.events, boardIdeas }),
+      user: planUser({ summaryJson, events: input.events, boardIdeas, avoid: input.avoid }),
       schema: PLAN_SCHEMA,
       // ~170 tokens per idea plus reasoning: 6 → 2.5K, 10 → 2.5K, 15 → 3.25K (≈ 6.7K with the input,
       // under Groq's 8K a minute).
@@ -102,7 +106,9 @@ export default {
       // First try needs 60% of the ideas asked for; the retry accepts 40% (6 → 4 then 3, as before).
       validate: (raw, attempt) =>
         validatePlan(raw, {
-          month: input.month,
+          from: input.from,
+          to: input.to,
+          avoid: input.avoid,
           today,
           refs,
           labels,
@@ -113,7 +119,10 @@ export default {
     if (!result.ok) return aiFailure(result);
 
     return json({
-      month: input.month,
+      from: input.from,
+      to: input.to,
+      // An older page reads `month`.
+      month: input.from.slice(0, 7),
       ideas: result.value.map((i) => ({
         date: i.date,
         platform: i.platform,

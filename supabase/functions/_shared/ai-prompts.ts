@@ -126,7 +126,7 @@ export function askLightSystem(o: {
 ${FACTS(o.client)}${o.ctx?.industry ? ` ${o.client}: ${o.ctx.industry}.` : ""}${o.ctx?.alsoCalled ? ` ${o.ctx.alsoCalled}` : ""}
 ${ASK_CHAT_RULES}
 ${brandRules(o.ctx?.checks ?? NO_CHECKS)}
-You can't see the pull data in this reply. Never invent numbers, posts or brands. If they need data, say so warmly in one line and suggest a data question, like "Who's winning on TikTok?".
+You can't see the pull data in this reply. Never invent numbers, posts or brands. If they need data, say so warmly in one line and suggest a data question, like "Who's winning right now?".
 ${ASK_GENERAL_RULES.replace("the client's data", "a data question they could ask")}
 Return ONLY JSON: {"type":"chat"|"general","message":"...","tie_back":"","may_be_outdated":false}.${o.firstName ? `\nThe person's first name is ${o.firstName}.` : ""}`;
 }
@@ -151,8 +151,10 @@ export function askUser(o: {
 // ───────────────────────────────────────────── 2. Plan {month}
 export function planSystem(o: {
   client: string;
-  monthName: string;
-  year: number;
+  /** Batch 5: "1–30 Dec 2026" and the first / last date (YYYY-MM-DD) ideas may use. */
+  period: string;
+  from: string;
+  to: string;
   today: string;
   ctx?: Pick<ClientContext, "brief" | "checks">;
   /** Round 3: how many ideas and how they're split ("4 instagram, 3 tiktok"); default 6, spread freely. */
@@ -163,13 +165,13 @@ export function planSystem(o: {
   const split = o.shares?.length
     ? `Exactly: ${o.shares.map((s) => `${s.ideas} ${s.platform}`).join(", ")} (only these platforms).`
     : "Spread them across the platforms in <data> (only those).";
-  return `${todayLine(o.today)} You plan social posts for ${o.client} for ${o.monthName} ${o.year}.
+  return `${todayLine(o.today)} You plan social posts for ${o.client} for ${o.period}.
 ${FACTS(o.client)}
 ${BLIP_VOICE_JSON}
 ${clientRules(o.ctx)}
 Inputs: upcoming events (holidays, health months, marketing dates), what works for competitors now (<data>, a 30-day pull), and ideas already on the idea board. There is no data from last year, so don't refer to last year.
-Suggest ${count} post ideas. Each is tied to a date in ${o.monthName} ${o.year} and has a one-sentence reason grounded in the inputs (an event, a competitor post, a format or time that works, or a board idea).
-Prefer the best-performing formats and posting times from the data. Spread the ideas across the month, no two on the same day and platform. ${split}
+Suggest ${count} post ideas. Each is tied to a date from ${o.from} to ${o.to} and has a one-sentence reason grounded in the inputs (an event, a competitor post, a format or time that works, or a board idea).
+Prefer the best-performing formats and posting times from the data. Spread the ideas across those dates, no two on the same day and platform. Never repeat an idea in <already_suggested>. ${split}
 Formats: instagram = reel, carousel or image; tiktok = video or carousel; linkedin = text, image, document, video, article (a link post) or poll; facebook = reel, video, image, carousel (an album), article (a link post) or text; x = text, image, video or carousel (several photos); youtube = video or short. LinkedIn ideas are professional: insights, team, research, behind the scenes; not trends. Facebook ideas are warm and community-minded: questions, tips, everyday moments. X ideas are short and timely: a clear take, a quick tip or a question. YouTube ideas are searchable and useful: how-tos, explainers, myths, Q&As; a short is one quick tip or moment. For youtube the title is the video title: keyword first, specific, no clickbait.
 title: max 60 characters. reason: max 140 characters, starting with what it's based on. source_refs: refs of top_posts used ([] if none).
 ${ALL_KEYS}
@@ -180,9 +182,12 @@ export function planUser(o: {
   summaryJson: string;
   events: PlanEvent[];
   boardIdeas: { note: string; platform: string | null; format: string | null }[];
+  /** Batch 5: titles from earlier batches of this plan. */
+  avoid?: string[];
 }) {
   return `<events>${JSON.stringify(o.events)}</events>
 <board_ideas>${JSON.stringify(o.boardIdeas)}</board_ideas>
+${o.avoid?.length ? `<already_suggested>${JSON.stringify(o.avoid)}</already_suggested>\n` : ""}
 <data>${o.summaryJson}</data>`;
 }
 

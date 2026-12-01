@@ -5,7 +5,8 @@ export type HooksState =
   | { state: "idle" }
   | { state: "loading" }
   | { state: "ready"; hooks: string[] }
-  | { state: "failed"; rateLimited: boolean };
+  /** `message`: the rate-limit line (per minute or per day, #16). */
+  | { state: "failed"; rateLimited: boolean; message?: string };
 
 /**
  * "Suggest hooks" / "Suggest caption" results under their field (09 / M08). No Figma frame yet
@@ -40,7 +41,7 @@ export function HookSuggestions({
         role="alert"
         className="mt-2 flex flex-wrap items-center gap-x-3 text-small text-muted-strong"
       >
-        {value.rateLimited ? AI_COPY.rateLimited : AI_COPY.failed}
+        {value.rateLimited ? (value.message ?? AI_COPY.rateLimited) : AI_COPY.failed}
         <button
           type="button"
           onClick={onRetry}

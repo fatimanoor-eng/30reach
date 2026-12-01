@@ -148,13 +148,16 @@ export function useBlipThread(clientId: string | undefined) {
           answer = {
             type: "chat",
             message: howReply(
-              latestPull && posts
-                ? {
-                    date: formatShortDate(latestPull.started_at) ?? "",
-                    posts: posts.length,
-                    brands: new Set(posts.map((p) => p.competitor_id)).size,
-                  }
-                : null,
+              !pulls
+                ? "loading"
+                : latestPull
+                  ? {
+                      date: formatShortDate(latestPull.started_at) ?? "",
+                      posts: posts ? posts.length : null,
+                      brands: posts ? new Set(posts.map((p) => p.competitor_id)).size : null,
+                    }
+                  : null,
+              { noCompetitors: competitors.data?.length === 0 },
             ),
           };
         setMessages((m) => [...m, { id, question: q, status: "pending" }]);
@@ -199,8 +202,13 @@ export function useBlipThread(clientId: string | undefined) {
         );
       } catch (err) {
         const kind = err instanceof AiError ? err.kind : "failed";
+        const message = err instanceof AiError && kind === "rate_limited" ? err.message : undefined;
         setMessages((m) =>
-          m.map((x) => (x.id === id ? { id, question: q, status: "error", kind } : x)),
+          m.map((x) =>
+            x.id === id
+              ? { id, question: q, status: "error", kind, ...(message ? { message } : {}) }
+              : x,
+          ),
         );
       } finally {
         inFlight.current = false;

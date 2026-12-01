@@ -7,40 +7,11 @@ import {
   PLAN_LINE_MS,
   planEvents,
   planLoadingLines,
-  planTarget,
+  planRange,
+  planLabelFor,
+  customRangeProblem,
+  planBatches,
 } from "./plan-month";
-
-describe("planTarget: the month after the one in focus", () => {
-  it("plans next month from today's month", () => {
-    expect(planTarget("2026-11-18", "2026-11-18")).toEqual({
-      month: "2026-12",
-      first: "2026-12-01",
-      enabled: true,
-      reason: null,
-    });
-  });
-
-  it("rolls over the year", () => {
-    expect(planTarget("2026-12-05", "2026-11-18").month).toBe("2027-01");
-  });
-
-  it("allows up to 3 months ahead, not past months", () => {
-    expect(planTarget("2027-01-10", "2026-11-18")).toMatchObject({
-      month: "2027-02",
-      enabled: true,
-    });
-    expect(planTarget("2027-02-10", "2026-11-18")).toMatchObject({
-      month: "2027-03",
-      enabled: false,
-      reason: "Blip plans up to 3 months ahead",
-    });
-    expect(planTarget("2026-09-10", "2026-11-18")).toMatchObject({
-      month: "2026-10",
-      enabled: false,
-      reason: "That month has passed",
-    });
-  });
-});
 
 describe("planEvents: code rules + Nager, never AI", () => {
   it("lists January's events, with Resolution season dated inside the month", () => {
@@ -127,8 +98,8 @@ describe("ideaFromSuggestion: idea board, never the calendar", () => {
 
 describe("planLoadingLines: what Blip/Scanning says while planning", () => {
   it("events, competitors, then writing, in turn", () => {
-    expect(planLoadingLines("December")).toEqual([
-      "Scanning December’s events…",
+    expect(planLoadingLines("the next 30 days")).toEqual([
+      "Scanning the events in the next 30 days…",
       "Checking what’s working for competitors…",
       "Writing ideas…",
     ]);
@@ -146,12 +117,67 @@ describe("suggested idea count (round 3)", () => {
       ...posts("b", "instagram", 9),
       ...posts("c", "instagram", 4),
     ];
-    expect(suggestedPlanCount(ig, ["instagram"])).toEqual({ count: 10, perWeek: 2.1 });
-    // + TikTok median 6 (1.4 / week) → ≈ 15 a month → 15.
+    // Batch 5: × the range's weeks, any count 3–30 (no longer snapped to 6 / 10 / 15).
+    expect(suggestedPlanCount(ig, ["instagram"])).toEqual({ count: 9, perWeek: 2.1 });
+    // + TikTok median 6 (1.4 / week) → 3.5 a week → 15 in 30 days, 7 in the rest of a month (14 days).
     const both = [...ig, ...posts("a", "tiktok", 6), ...posts("b", "tiktok", 6)];
     expect(suggestedPlanCount(both, ["instagram", "tiktok"]).count).toBe(15);
-    // Quiet competitors, or no pull: 6.
-    expect(suggestedPlanCount(posts("a", "instagram", 4), ["instagram"]).count).toBe(6);
+    expect(suggestedPlanCount(both, ["instagram", "tiktok"], 30, 14).count).toBe(7);
+    expect(suggestedPlanCount(both, ["instagram", "tiktok"], 30, 42).count).toBe(21);
+    // Quiet competitors: at least 3; no pull: 6.
+    expect(suggestedPlanCount(posts("a", "instagram", 4), ["instagram"]).count).toBe(4);
+    expect(suggestedPlanCount(posts("a", "instagram", 1), ["instagram"], 30, 7).count).toBe(3);
     expect(suggestedPlanCount([], ["instagram"])).toEqual({ count: 6, perWeek: 0 });
+  });
+});
+
+describe("Batch 5: Plan for a range", () => {
+  const today = "2026-12-10";
+  it("presets from today", () => {
+    expect(planRange("next30", today)).toEqual({ kind: "next30", from: today, to: "2027-01-08" });
+    expect(planRange("restOfMonth", today)).toEqual({
+      kind: "restOfMonth",
+      from: today,
+      to: "2026-12-31",
+    });
+    expect(planRange("nextMonth", today)).toEqual({
+      kind: "nextMonth",
+      from: "2027-01-01",
+      to: "2027-01-31",
+    });
+  });
+  it("the button says the range", () => {
+    expect(planLabelFor(planRange("next30", today))).toBe("Plan the next 30 days");
+    expect(planLabelFor(planRange("restOfMonth", today))).toBe("Plan the rest of December");
+    expect(planLabelFor(planRange("nextMonth", today))).toBe("Plan January");
+    expect(planLabelFor({ kind: "custom", from: "2026-12-14", to: "2027-01-20" })).toBe(
+      "Plan 14 Dec – 20 Jan",
+    );
+  });
+  it("custom ranges: from today, up to 6 weeks, within 4 months", () => {
+    expect(customRangeProblem("2026-12-14", "2027-01-24", today)).toBeNull(); // 42 days
+    expect(customRangeProblem("2026-12-14", "2027-01-25", today)).toBe("Up to 6 weeks at a time.");
+    expect(customRangeProblem("2026-12-09", "2026-12-20", today)).toBe("Start today or later.");
+    expect(customRangeProblem("2026-12-20", "2026-12-14", today)).toBe(
+      "The end is before the start.",
+    );
+    expect(customRangeProblem("2027-04-10", "2027-04-20", today)).toBe(
+      "Blip plans up to 4 months ahead.",
+    );
+  });
+  it("over 15 ideas: two calls on the two halves of the dates, never over 15 each", () => {
+    const r = planRange("next30", today);
+    expect(planBatches(r, 12)).toEqual([{ from: r.from, to: r.to, count: 12 }]);
+    expect(planBatches(r, 30)).toEqual([
+      { from: "2026-12-10", to: "2026-12-24", count: 15 },
+      { from: "2026-12-25", to: "2027-01-08", count: 15 },
+    ]);
+    const b = planBatches(r, 22);
+    expect(b.map((x) => x.count)).toEqual([11, 11]);
+    expect(planBatches(r, 99).every((x) => x.count <= 15)).toBe(true);
+  });
+  it("events follow the range", () => {
+    const ev = planEvents({ from: "2026-12-20", to: "2027-01-05" }, new Map());
+    expect(ev.every((e) => e.date >= "2026-12-20" && e.date <= "2027-01-05")).toBe(true);
   });
 });

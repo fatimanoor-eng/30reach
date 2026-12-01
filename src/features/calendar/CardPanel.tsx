@@ -255,7 +255,10 @@ export function CardPanel({
       void queryClient.invalidateQueries({ queryKey: ["calendar_cards"] });
     } catch (err) {
       const rateLimited = err instanceof AiError && err.kind === "rate_limited";
-      setCheck({ key, value: { state: "failed", rateLimited } });
+      setCheck({
+        key,
+        value: { state: "failed", rateLimited, ...(rateLimited && { message: err.message }) },
+      });
     }
   }
 
@@ -273,6 +276,7 @@ export function CardPanel({
       setHooks({
         state: "failed",
         rateLimited: err instanceof AiError && err.kind === "rate_limited",
+        ...(err instanceof AiError && err.kind === "rate_limited" && { message: err.message }),
       });
     }
   }
@@ -291,6 +295,7 @@ export function CardPanel({
       setCaptions({
         state: "failed",
         rateLimited: err instanceof AiError && err.kind === "rate_limited",
+        ...(err instanceof AiError && err.kind === "rate_limited" && { message: err.message }),
       });
     }
   }

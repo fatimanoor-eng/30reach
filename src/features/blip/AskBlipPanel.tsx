@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronLeft, Send, Square, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Info, Send, Square, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { BlipError, BlipIdle, BlipThinking } from "../../components/blip/BlipPoses";
@@ -150,13 +150,16 @@ export function AskBlipPanel({
   }
 
   // Smart Blip round 1: after an answer, its own follow-ups; otherwise the usual starters.
+  // #14: an empty pull gets no data starters (they'd send Blip nothing to read).
   const chips = chipsFor(
     messages,
-    suggestions(
-      clientName,
-      topBrand(blipPosts ?? [], competitors.data ?? []),
-      !!pulls.data?.previous,
-    ),
+    blipPosts && blipPosts.length === 0
+      ? []
+      : suggestions(
+          clientName,
+          topBrand(blipPosts ?? [], competitors.data ?? []),
+          !!pulls.data?.previous,
+        ),
   );
   const pullDate = latest ? (formatShortDate(latest.started_at) ?? "").toUpperCase() : null;
 
@@ -221,7 +224,10 @@ export function AskBlipPanel({
         >
           <div ref={contentRef} className="flex flex-col gap-4 md:gap-5">
             {noPull ? (
-              <Notice pose="idle" text={AI_COPY.noPull} />
+              <Notice
+                pose="idle"
+                text={competitors.data?.length === 0 ? AI_COPY.noCompetitors : AI_COPY.noPull}
+              />
             ) : (
               latest &&
               blipPosts && (
@@ -258,12 +264,13 @@ export function AskBlipPanel({
                     pose={m.kind === "no_pull" ? "idle" : "error"}
                     text={
                       m.kind === "rate_limited"
-                        ? AI_COPY.rateLimited
+                        ? (m.message ?? AI_COPY.rateLimited)
                         : m.kind === "no_pull"
                           ? AI_COPY.noPull
                           : AI_COPY.failed
                     }
-                    retry={m.kind === "failed" ? () => thread.retry(m.id) : undefined}
+                    // #16: a rate limit gets Try again too (it was failures only).
+                    retry={m.kind !== "no_pull" ? () => thread.retry(m.id) : undefined}
                   />
                 )}
                 {m.status === "done" && m.answer.type === "chat" && (
@@ -637,8 +644,19 @@ function Answer({
               ))}
             </div>
           )}
+          {/* Audit 1 Dec (#14): Blip said this pull can't answer it: flagged, nothing to save or plan. */}
+          {!answer.inData && (
+            <p className="flex items-start gap-1.5 rounded-control bg-bg px-3 py-2.5 text-small text-muted">
+              <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+              <span>
+                <span className="font-medium text-ink">Not in this pull.</span> This isn’t from your
+                competitors’ posts, so there’s nothing here to save or plan.
+              </span>
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-x-4 text-small font-medium">
             {answer.idea &&
+              answer.inData &&
               (saved && typeof saved === "object" ? (
                 <span className="inline-flex min-h-11 items-center gap-1.5 text-fresh md:min-h-0">
                   Saved to idea board ·
@@ -660,7 +678,7 @@ function Answer({
                   {saved === "saving" ? "Adding…" : "Add idea to board"}
                 </button>
               ))}
-            {answer.idea && (
+            {answer.idea && answer.inData && (
               <>
                 <button
                   type="button"

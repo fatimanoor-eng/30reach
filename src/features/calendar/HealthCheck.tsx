@@ -7,7 +7,8 @@ export type HealthCheckState =
   | { state: "checking" }
   | { state: "clear" }
   | { state: "flagged"; issues: ClaimIssue[] }
-  | { state: "failed"; rateLimited: boolean };
+  /** `message`: the rate-limit line (per minute or per day, #16). */
+  | { state: "failed"; rateLimited: boolean; message?: string };
 
 /**
  * 09 / M08 health-claim note ("Compliance", Figma 6905:2358). Advisory only: the card is already
@@ -85,7 +86,9 @@ export function HealthCheck({
     >
       <p>
         Couldn’t check this time. The card is saved.
-        {value.rateLimited && <span className="block text-muted">{AI_COPY.rateLimited}</span>}
+        {value.rateLimited && (
+          <span className="block text-muted">{value.message ?? AI_COPY.rateLimited}</span>
+        )}
       </p>
       <button
         type="button"

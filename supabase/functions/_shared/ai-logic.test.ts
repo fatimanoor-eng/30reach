@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type Platform,
+  planFacts,
   planShares,
   platformCadence,
   repeatsLast,
@@ -12,6 +13,7 @@ import {
   ASK_LIGHT_SCHEMA,
   ASK_SCHEMA,
   bestFormat,
+  formatName,
   CAPTION_STYLE,
   CAPTIONS_SCHEMA,
   captionContext,
@@ -42,6 +44,7 @@ import {
   parseGroqMeter,
   parseHooksInput,
   parsePlanInput,
+  periodLabel,
   pickTopPosts,
   PLAN_SCHEMA,
   type PullData,
@@ -183,7 +186,26 @@ describe("best format / best slot", () => {
         post({ format: "image", platform: "instagram", likes: 9999, counts_hidden: true }),
       ),
     );
-    expect(bestFormat(posts)).toBe("reel");
+    expect(bestFormat(posts)).toEqual({ format: "reel", platform: "instagram" });
+  });
+
+  it("the typical post, per platform, named with the platform when mixed (audit 1 Dec #8, #10)", () => {
+    const ig = (format: SummaryPost["format"], likes: number) =>
+      post({ platform: "instagram", format, likes, comments: 0 });
+    const fb = (format: SummaryPost["format"], likes: number) =>
+      post({ platform: "facebook", format, likes, comments: 0 });
+    // A viral image doesn't beat reels; Facebook albums beat Facebook videos by more.
+    const posts = [
+      ...[100, 110, 50_000].map((n) => ig("image", n)),
+      ...[300, 320, 340].map((n) => ig("reel", n)),
+      ...[400, 410, 420].map((n) => fb("carousel", n)),
+      ...[40, 50, 60].map((n) => fb("video", n)),
+    ];
+    expect(bestFormat(posts)).toEqual({ format: "carousel", platform: "facebook" });
+    expect(formatName(bestFormat(posts), posts)).toBe("Albums (Facebook)");
+    const igOnly = posts.filter((p) => p.platform === "instagram");
+    expect(formatName(bestFormat(igOnly), igOnly)).toBe("Reels");
+    expect(planFacts(posts, 0, 0).bestFormat).toBe("Albums (Facebook)");
   });
 });
 
@@ -205,14 +227,17 @@ describe("buildSummary: compact, never raw", () => {
       posts: 2,
       small_sample: true,
       followers: 212000,
-      avg_likes: 100,
+      typical_likes: 100,
       new_since_previous: 1,
     });
     expect(summary.brands.find((b) => b.brand === "Ro")!.avg_views).toBeNull();
-    // 26 Nov: engagement rate = avg engagement ÷ followers × 100; null without a follower count.
+    // 26 Nov: engagement rate = the typical post's engagement ÷ followers × 100 (median since 1 Dec).
     expect(hims.engagement_rate_pct).toBeCloseTo(
-      Math.round(((hims.avg_likes + hims.avg_comments) / 212000) * 100 * 100) / 100,
+      Math.round((hims.typical_engagement / 212000) * 100 * 100) / 100,
     );
+    // #9: the only cross-platform number: vs the typical post on that platform.
+    expect(hims.vs_platform_typical).toBe(1);
+    expect(summary.engagement_means).toMatch(/vs_platform_typical/);
     expect(summary.brands.find((b) => b.brand === "Ro")!.engagement_rate_pct).toBeNull();
     expect(summary.engagement_means).toMatch(/engagement_rate_pct/);
     expect(summary.previous?.pull_date).toBe("6 Nov 2026");
@@ -495,11 +520,80 @@ describe("inputs from the browser", () => {
     );
     expect(ok).toEqual({
       clientId: CLIENT,
-      month: "2027-01",
+      // An older page's month = that whole month (Batch 5 reads ranges).
+      from: "2027-01-01",
+      to: "2027-01-31",
       events: [{ date: "2027-01-01", name: "New Year's Day", kind: "holiday" }],
       count: 6, // round 3 default
       platforms: [],
+      avoid: [],
     });
+  });
+
+  it("plan for a range (Batch 5): from today, up to 6 weeks, events inside it", () => {
+    const today = "2026-12-01";
+    const ok = parsePlanInput(
+      {
+        clientId: CLIENT,
+        from: "2026-11-20", // before today: starts today
+        to: "2026-12-30",
+        count: 22, // a call makes at most 15 (the browser sends batches)
+        avoid: ["Holiday Q&A", 5],
+        events: [
+          { date: "2026-12-25", name: "Christmas Day", kind: "holiday" },
+          { date: "2027-01-01", name: "New Year's Day", kind: "holiday" },
+        ],
+      },
+      today,
+    );
+    expect(ok).toMatchObject({
+      from: "2026-12-01",
+      to: "2026-12-30",
+      count: 15,
+      avoid: ["Holiday Q&A"],
+      events: [{ date: "2026-12-25", name: "Christmas Day", kind: "holiday" }],
+    });
+    // 43 days, or ending too far ahead, or backwards: refused.
+    for (const [from, to] of [
+      ["2026-12-01", "2027-01-12"],
+      ["2027-04-01", "2027-04-10"],
+      ["2026-12-10", "2026-12-05"],
+    ])
+      expect(parsePlanInput({ clientId: CLIENT, from, to }, today)).toEqual({ error: "bad_range" });
+    expect(periodLabel("2026-12-01", "2026-12-30")).toBe("1–30 Dec 2026");
+    expect(periodLabel("2026-12-21", "2027-01-31")).toBe("21 Dec 2026 – 31 Jan 2027");
+  });
+
+  it("validatePlan keeps ideas inside the range and drops earlier batches' titles", () => {
+    const idea = (date: string, title: string) => ({
+      date,
+      platform: "instagram",
+      format: "reel",
+      title,
+      reason: "Based on what works",
+      source_refs: [],
+    });
+    const out = validatePlan(
+      {
+        ideas: [
+          idea("2026-12-02", "One"),
+          idea("2026-12-31", "Too late"),
+          idea("2026-12-05", "holiday q&a"),
+          idea("2026-12-06", "Two"),
+          idea("2026-12-07", "Three"),
+        ],
+      },
+      {
+        from: "2026-12-01",
+        to: "2026-12-30",
+        today: "2026-12-01",
+        refs: [],
+        avoid: ["Holiday Q&A"],
+        min: 3,
+        max: 15,
+      },
+    );
+    expect(out?.map((i) => i.title)).toEqual(["One", "Two", "Three"]);
   });
 
   it("claims: labels the parts and refuses an empty draft", () => {
@@ -1085,8 +1179,9 @@ describe("prompts", () => {
   it("plan and claims prompts show complete examples too (for the json_object fallback)", () => {
     const plan = planSystem({
       client: "OBU Health",
-      monthName: "January",
-      year: 2027,
+      period: "1–31 Jan 2027",
+      from: "2027-01-01",
+      to: "2027-01-31",
       today: TODAY,
     });
     expect(plan).toContain(ALL_KEYS);
@@ -1108,7 +1203,13 @@ describe("prompts", () => {
     for (const p of [
       askSystem({ client: "OBU Health", firstName: null, today: TODAY }),
       askLightSystem({ client: "OBU Health", firstName: null, today: TODAY }),
-      planSystem({ client: "OBU Health", monthName: "January", year: 2027, today: TODAY }),
+      planSystem({
+        client: "OBU Health",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
       claimsSystem({ today: TODAY, client: "OBU Health" }),
       hooksSystem({ client: "OBU Health", platform: null, today: TODAY }),
     ])
@@ -1160,7 +1261,13 @@ describe("prompts", () => {
       "first name is",
     );
     for (const p of [
-      planSystem({ client: "OBU Health", monthName: "January", year: 2027, today: TODAY }),
+      planSystem({
+        client: "OBU Health",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
       claimsSystem({ today: TODAY, client: "OBU Health" }),
       hooksSystem({ client: "OBU Health", platform: "tiktok", today: TODAY }),
     ]) {
@@ -1186,7 +1293,13 @@ describe("prompts", () => {
 
   it("plan prompt says there's no data from last year", () => {
     expect(
-      planSystem({ client: "OBU Health", monthName: "January", year: 2027, today: TODAY }),
+      planSystem({
+        client: "OBU Health",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
     ).toMatch(/no data from last year/);
   });
 
@@ -1195,8 +1308,9 @@ describe("prompts", () => {
       askSystem({ client: "OBU Health", firstName: "Fatima", today: TODAY, ctx: OBU_CTX }),
       planSystem({
         client: "OBU Health",
-        monthName: "January",
-        year: 2027,
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
         today: TODAY,
         ctx: OBU_CTX,
       }),
@@ -1272,7 +1386,13 @@ describe("today in every prompt", () => {
     const prompts = [
       askSystem({ client: "OBU Health", firstName: null, today: TODAY }),
       askLightSystem({ client: "OBU Health", firstName: null, today: TODAY }),
-      planSystem({ client: "OBU Health", monthName: "January", year: 2027, today: TODAY }),
+      planSystem({
+        client: "OBU Health",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
       claimsSystem({ today: TODAY, client: "OBU Health" }),
       hooksSystem({ client: "OBU Health", platform: "tiktok", today: TODAY }),
       captionsSystem({ client: "OBU Health", platform: "instagram", today: TODAY }),
@@ -1449,8 +1569,8 @@ describe("LinkedIn in Blip (Slice 15c)", () => {
     );
     const liRow = summary.brands.find((b) => b.platform === "linkedin")!;
     const ttRow = summary.brands.find((b) => b.platform === "tiktok")!;
-    expect(liRow).toMatchObject({ posts: 2, avg_likes: 200, avg_reposts: 7, avg_views: null });
-    expect(liRow.formats).toEqual([{ format: "document", posts: 2, avg_engagement: 210 }]);
+    expect(liRow).toMatchObject({ posts: 2, typical_likes: 200, avg_reposts: 7, avg_views: null });
+    expect(liRow.formats).toEqual([{ format: "document", posts: 2, typical_engagement: 210 }]);
     expect(ttRow).not.toHaveProperty("avg_reposts");
     expect(summary.top_posts.find((p) => p.platform === "linkedin")).toHaveProperty("reposts", 10);
     expect(summary.top_posts.find((p) => p.platform === "tiktok")).not.toHaveProperty("reposts");
@@ -1489,9 +1609,15 @@ describe("LinkedIn in Blip (Slice 15c)", () => {
       }
     ).properties.ideas.items.properties.format.enum;
     expect(formatEnum).toEqual(expect.arrayContaining(["document", "article", "poll", "text"]));
-    expect(planSystem({ client: "OBU", monthName: "January", year: 2027, today: TODAY })).toMatch(
-      /linkedin = text, image, document, video, article \(a link post\) or poll/,
-    );
+    expect(
+      planSystem({
+        client: "OBU",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
+    ).toMatch(/linkedin = text, image, document, video, article \(a link post\) or poll/);
   });
 
   it("captions: professional style, 3–8 lines, at most 3 hashtags and 1 emoji", () => {
@@ -1557,7 +1683,7 @@ describe("Facebook in Blip (Slice 16c)", () => {
     );
     const fbRow = summary.brands.find((b) => b.platform === "facebook")!;
     const ttRow = summary.brands.find((b) => b.platform === "tiktok")!;
-    expect(fbRow).toMatchObject({ posts: 2, avg_likes: 30, avg_shares: 6 });
+    expect(fbRow).toMatchObject({ posts: 2, typical_likes: 30, avg_shares: 6 });
     expect(fbRow).not.toHaveProperty("avg_reposts");
     expect(ttRow).not.toHaveProperty("avg_shares");
     expect(summary.top_posts.find((p) => p.platform === "facebook")).toHaveProperty("shares", 10);
@@ -1595,7 +1721,15 @@ describe("Facebook in Blip (Slice 16c)", () => {
       ["facebook", "carousel"],
       ["facebook", "article"],
     ]);
-    expect(planSystem({ client: "OBU", monthName: "January", year: 2027, today: TODAY })).toMatch(
+    expect(
+      planSystem({
+        client: "OBU",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
+    ).toMatch(
       /facebook = reel, video, image, carousel \(an album\), article \(a link post\) or text/,
     );
   });
@@ -1646,7 +1780,13 @@ describe("Blip facts block (Slice 17a)", () => {
     const prompts = [
       askSystem({ client: "OBU Health", firstName: "Fatima", today: TODAY }),
       askLightSystem({ client: "OBU Health", firstName: null, today: TODAY }),
-      planSystem({ client: "OBU Health", monthName: "January", year: 2027, today: TODAY }),
+      planSystem({
+        client: "OBU Health",
+        period: "1–31 Jan 2027",
+        from: "2027-01-01",
+        to: "2027-01-31",
+        today: TODAY,
+      }),
       claimsSystem({ today: TODAY, client: "OBU Health" }),
       hooksSystem({ client: "OBU Health", platform: "facebook", today: TODAY }),
       captionsSystem({ client: "OBU Health", platform: null, today: TODAY }),
@@ -1691,8 +1831,9 @@ describe("YouTube in Blip (Slice 18)", () => {
   it("Plan {month} knows YouTube's formats", () => {
     const sys = planSystem({
       client: "OBU Health",
-      monthName: "January",
-      year: 2027,
+      period: "1–31 Jan 2027",
+      from: "2027-01-01",
+      to: "2027-01-31",
       today: TODAY,
     });
     expect(sys).toContain("youtube = video or short");
@@ -1915,18 +2056,20 @@ describe("adaptive Plan {month} (round 3)", () => {
       "2026-11-27",
     );
     expect(ok).toMatchObject({ count: 15, platforms: ["instagram", "tiktok"] });
+    // Batch 5: any count 3–15 per call (more come as batches); out of range is clamped.
     expect(
       parsePlanInput({ clientId: CLIENT, month: "2026-12", count: 99 }, "2026-11-27"),
-    ).toMatchObject({
-      count: 6,
-      platforms: [],
-    });
+    ).toMatchObject({ count: 15, platforms: [] });
+    expect(
+      parsePlanInput({ clientId: CLIENT, month: "2026-12", count: 1 }, "2026-11-27"),
+    ).toMatchObject({ count: 3 });
   });
   it("the prompt asks for the exact count and split", () => {
     const p = planSystem({
       client: "OBU Health",
-      monthName: "December",
-      year: 2026,
+      period: "1–31 Dec 2026",
+      from: "2026-12-01",
+      to: "2026-12-31",
       today: TODAY,
       count: 10,
       shares: [
