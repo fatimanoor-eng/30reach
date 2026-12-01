@@ -10,7 +10,7 @@ import { expect, type Page } from "@playwright/test";
  *  Going there directly skips the last-client redirect (covered in clients.spec.ts). Other paths
  *  (sign-in, welcome, /c/…) are left as they are. */
 export function appUrl(path: string, slug = "obu-health"): string {
-  return /^\/(overview|instagram|tiktok|linkedin|facebook|competitors|calendar|ideas|settings|client-settings|usage|more|notifications|dev)\b/.test(
+  return /^\/(overview|instagram|tiktok|linkedin|facebook|competitors|calendar|ideas|brand|settings|client-settings|usage|more|notifications|dev)\b/.test(
     path,
   )
     ? `/c/${slug}${path}`
@@ -178,6 +178,13 @@ export async function stubSupabase(
       : route.fulfill({ status: 204, body: "" }),
   );
   await page.routeWebSocket(/\/realtime\/v1\//, () => {});
+  // Brand (B1): not set up, no photos or logos (brand.spec.ts serves its own). Google Fonts never loads in
+  // tests: an empty stylesheet, so brand previews use the fallback font and screenshots stay stable.
+  await page.route("**/rest/v1/brands**", (route) => route.fulfill(ok([])));
+  await page.route("**/rest/v1/brand_assets**", (route) => route.fulfill(ok([])));
+  await page.route("https://fonts.googleapis.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" }),
+  );
   // Settings → Notifications: no row yet (everything on); saves succeed (notification-settings.spec.ts).
   await page.route("**/rest/v1/notification_settings**", (route) =>
     route.request().method() === "POST"
