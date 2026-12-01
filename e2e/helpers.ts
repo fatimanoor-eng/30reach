@@ -178,6 +178,12 @@ export async function stubSupabase(
       : route.fulfill({ status: 204, body: "" }),
   );
   await page.routeWebSocket(/\/realtime\/v1\//, () => {});
+  // Settings → Notifications: no row yet (everything on); saves succeed (notification-settings.spec.ts).
+  await page.route("**/rest/v1/notification_settings**", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 201, body: "" })
+      : route.fulfill(ok([])),
+  );
   // N2 / N3: no card comments or review requests unless a spec serves them.
   await page.route("**/rest/v1/card_comments**", (route) =>
     route.request().method() === "GET"
