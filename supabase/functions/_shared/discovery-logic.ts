@@ -8,7 +8,7 @@
 //      snippets name competing domains (free "competing domains" data),
 // plus Groq's own proposals, kept only when a search result names them (no invented brands).
 import { parseFollowers } from "./pull-logic.ts";
-import { domainOf, type SearchResult } from "./site-logic.ts";
+import { domainOf, isClientDomain, type SearchResult } from "./site-logic.ts";
 
 export type CleanResult = SearchResult & { domain: string; blocked: boolean };
 
@@ -112,6 +112,7 @@ export function hopDomains(
   results: readonly CleanResult[],
   exclude: ReadonlySet<string>,
   isBlocked: (domain: string) => boolean,
+  clientDomain: string | null = null,
 ): string[] {
   const out: string[] = [];
   for (const r of results) {
@@ -121,6 +122,7 @@ export function hopDomains(
       const d = domainOf(m[1]);
       if (!d || exclude.has(d) || out.includes(d) || COMPETITOR_DATA.test(d) || isBlocked(d))
         continue;
+      if (isClientDomain(d, clientDomain)) continue;
       out.push(d);
     }
   }
@@ -138,17 +140,36 @@ export function corpusOf(results: readonly SearchResult[], extra: readonly strin
     .toLowerCase();
 }
 
+/** Words that never make a name distinctive on their own (plus the client's own category and place). */
+const GENERIC_WORDS = new Set(
+  "a an and the of for in at on by to co company group ltd limited inc llc plc uk us usa best top new online app apps official care clinic clinics centre center health healthcare medical practice services service solutions shop store stores studio studios brand brands drinks drink food foods coffee tea water family local city dental dentist dentists dentistry smile smiles teeth orthodontics hair salon beauty spa fitness gym learning language languages school schools academy".split(
+    " ",
+  ),
+);
+
+/** The client's category, description, search words and place → words that aren't brand-like. */
+export function genericWordsFor(texts: readonly string[]): Set<string> {
+  const out = new Set(GENERIC_WORDS);
+  for (const t of texts) for (const w of normName(t).split(" ")) if (w) out.add(w);
+  return out;
+}
+
 /**
  * A brand Groq proposes is kept only when a search result (or a page we read) names it: its domain, or its
  * name as whole words (names under 4 letters need the domain, so "Ro" can't match "pro").
+ * Audit 1 Dec: a name made only of generic words ("Dental Care Leeds") needs its domain: the words alone
+ * matched "Bupa Dental Care Leeds".
  */
 export function namedInResults(
   brand: { name: string; domain: string | null },
   corpus: string,
+  generic: ReadonlySet<string> = GENERIC_WORDS,
 ): boolean {
   if (brand.domain && corpus.includes(brand.domain)) return true;
   const n = normName(brand.name);
   if (n.replace(/ /g, "").length < 4) return false;
+  const words = n.split(" ");
+  if (words.every((w) => generic.has(w))) return false;
   const flat = ` ${corpus.replace(/[^a-z0-9]+/g, " ")} `;
   return flat.includes(` ${n} `) || flat.includes(` ${n.replace(/ /g, "")} `);
 }
@@ -221,12 +242,15 @@ export function assembleDiscovery(input: {
   clientDomain: string | null;
   corpus: string;
   isBlocked: (domain: string) => boolean;
+  /** Words that don't make a proposal's name distinctive (see `genericWordsFor`). */
+  generic?: ReadonlySet<string>;
 }): { rivals: Found[]; big: Found[] } {
   const seen = new Set<string>(input.clientDomain ? [input.clientDomain] : []);
   const rivals: Found[] = [];
   const big: Found[] = [];
   const add = (f: Omit<Found, "website"> & { website?: string }) => {
     if (!f.domain || seen.has(f.domain) || input.isBlocked(f.domain)) return;
+    if (isClientDomain(f.domain, input.clientDomain)) return; // its own subdomains (audit 1 Dec)
     const list = f.group === "big" ? big : rivals;
     if (list.length >= (f.group === "big" ? MAX_BIG : MAX_RIVALS)) return;
     seen.add(f.domain);
@@ -276,7 +300,7 @@ export function assembleDiscovery(input: {
     const name = str(p.name, 60);
     const group = asGroup(p.group);
     if (!domain || !name || !group) continue;
-    if (!namedInResults({ name, domain }, input.corpus)) continue;
+    if (!namedInResults({ name, domain }, input.corpus, input.generic)) continue;
     add({ name, domain, about: str(p.about, 80), ...modelFields(p, str(p.why, 100)), group });
   }
 
@@ -286,6 +310,83 @@ export function assembleDiscovery(input: {
   }
   // Relevance (26 Nov): like-for-like rivals first ("Coupon platform" before "Retailer with coupons").
   return { rivals: byBusinessModel(rivals), big };
+}
+
+// ───────────────────────────────────────────── list pages (audit 1 Dec, the Duolingo run)
+/** Read at most this many list pages, one after another, while rivals are short (1 credit each). */
+export const MAX_LIST_PAGES = 3;
+
+/** Pages that can't be read or don't list brands: forums, social, video, app stores. */
+const UNREADABLE_LIST =
+  /(^|\.)(reddit|quora|youtube|facebook|instagram|tiktok|pinterest|linkedin|twitter|x|apple|google|wikipedia)\.[a-z.]+$/;
+
+/** A title that sounds like a list of brands. */
+const LISTY =
+  /\b(best|top \d+|\d+ best|alternatives?|competitors?|vs\.?|versus|compared|comparison|like)\b/i;
+
+/**
+ * List pages to read, in order: what Groq marked "listicle" in the first searches, then the hop's results
+ * that read like lists ("Top 10 Duolingo alternatives" on G2 or AlternativeTo is fine to read, even though
+ * those sites are never suggested as a rival), then other list-like titles. Never the client's own site.
+ */
+export function listPageCandidates(input: {
+  results: readonly CleanResult[];
+  sort: unknown;
+  hopResults?: readonly CleanResult[];
+  clientDomain: string | null;
+  limit?: number;
+}): CleanResult[] {
+  const marked = new Set(
+    items<{ i: number; kind: string }>(input.sort, "results")
+      .filter((x) => x.kind === "listicle")
+      .map((x) => Number(x.i)),
+  );
+  const ok = (r: CleanResult) =>
+    !UNREADABLE_LIST.test(r.domain) && !isClientDomain(r.domain, input.clientDomain);
+  const ordered = [
+    ...input.results.filter((_, i) => marked.has(i)),
+    ...(input.hopResults ?? []).filter((r) => LISTY.test(r.title)),
+    ...input.results.filter((r, i) => !marked.has(i) && LISTY.test(r.title)),
+  ];
+  const out: CleanResult[] = [];
+  for (const r of ordered) {
+    if (!ok(r) || out.some((o) => o.url === r.url)) continue;
+    out.push(r);
+    if (out.length >= (input.limit ?? MAX_LIST_PAGES)) break;
+  }
+  return out;
+}
+
+// ───────────────────────────────────────────── the run record (discovery_runs)
+/** Groq's own proposals and whether a search result or a page we read named them (why one was dropped). */
+export function proposalChecks(
+  proposals: unknown,
+  corpus: string,
+  generic?: ReadonlySet<string>,
+): { name: string; domain: string | null; kept: boolean }[] {
+  return items<Proposal>(proposals, "brands")
+    .slice(0, 20)
+    .map((p) => {
+      const name = str(p.name, 60);
+      const domain = domainOf(str(p.website, 200));
+      return { name, domain, kept: !!name && namedInResults({ name, domain }, corpus, generic) };
+    });
+}
+
+/** Search results as stored on the run: domain, title, Groq's kind, and whether it's blocked. Small. */
+export function resultsForLog(
+  results: readonly CleanResult[],
+  sort: unknown,
+): { domain: string; title: string; kind: string | null; blocked: boolean }[] {
+  const kinds = new Map(
+    items<SortItem>(sort, "results").map((x) => [Number(x.i), str(x.kind, 20)]),
+  );
+  return results.slice(0, 40).map((r, i) => ({
+    domain: r.domain,
+    title: r.title.slice(0, 120),
+    kind: kinds.get(i) ?? null,
+    blocked: r.blocked,
+  }));
 }
 
 // ───────────────────────────────────────────── followers for "Big in your space"

@@ -12,30 +12,41 @@
 //   Groq sorts the results (rival / big, with a why) and proposes brands it knows; a proposal is kept
 //   only when a search result names it.
 //   3. National brands: the SECOND HOP, "{top rival} alternatives" → Semrush / Similarweb snippets name
-//      competing domains; Groq names them (free).
-//   4. Fewer than 8 rivals: the first list article is read (1 credit) and Groq lists its brands.
+//      competing domains; Groq names them (free). Audit 1 Dec: with no rival yet, "{client} alternatives".
+//      Its snippets also count as proof for Groq's proposals.
+//   4. Fewer than 8 rivals: list pages are read one by one (1 credit each, at most 3) until there are
+//      enough; Groq lists their brands, and a proposal a page names is kept.
 //   5. Big in your space: ONE search of their Instagram profiles reads approximate followers.
-// National ≈ 8–9 credits here, local ≈ 6. A person ticks the ones to track (never added automatically).
+// National ≈ 8–11 credits here, local ≈ 6–9. A person ticks the ones to track (never added automatically).
+// Every run is recorded in discovery_runs (searches, results, Groq's proposals kept or dropped, list pages
+// tried, what came out), so an empty result can be explained.
 
 import {
   assembleDiscovery,
+  type CleanResult,
   corpusOf,
   DISCOVER_SCHEMA,
   discoverSystem,
   discoverUser,
   followerQuery,
   followersFromSnippets,
+  type Found,
+  genericWordsFor,
   hopDomains,
   HOP_SCHEMA,
   hopSystem,
   hopUser,
   LIST_PAGE_BELOW,
+  listPageCandidates,
   MAX_RIVALS,
+  proposalChecks,
+  resultsForLog,
 } from "../_shared/discovery-logic.ts";
 import {
+  blockerFor,
   cleanResults,
   domainOf,
-  isNotCompetitor,
+  isRetailClient,
   LISTICLE_SCHEMA,
   listicleBrands,
   listicleSystem,
@@ -59,10 +70,13 @@ import {
   withSupabase,
 } from "../_shared/server.ts";
 
-/** What this function can spend in the worst case (4 searches + 1 page), plus a margin. */
+/** What this function can spend in the worst case (4 searches + 3 pages), plus a margin. */
 const FLOOR = 14;
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const asObject = (raw: unknown) => (raw && typeof raw === "object" ? raw : null);
+
+/** One step of the run, for discovery_runs.steps. */
+type Step = { step: string; query?: string; url?: string; ok: boolean; note?: string };
 
 export default {
   fetch: withSupabase({ auth: "user" }, async (req, ctx) => {
@@ -93,8 +107,14 @@ export default {
     if (credits.remaining < FLOOR)
       return json({ error: "low_credits", remaining: credits.remaining }, 409);
 
+    // Audit 1 Dec: grocers and delivery apps aren't a drink brand's rivals (unless the client is one);
+    // a name made only of the client's category words needs its domain in the results.
+    const isBlocked = blockerFor(isRetailClient(industry));
+    const generic = genericWordsFor([industry, description, ...queries]);
+
     let spent = 0;
     const searched: string[] = [];
+    const steps: Step[] = [];
     const log = (n: number, requests = 1) =>
       recordUsage(admin, {
         kind: "competitor_search",
@@ -105,9 +125,10 @@ export default {
         actor,
       });
     /** One search (2 credits when it answers). Null when it fails; rate limits go up to the caller. */
-    async function search(q: string): Promise<SearchResult[] | null> {
+    async function search(q: string, step: string): Promise<SearchResult[] | null> {
       const r = await searchWeb(q, { limit: 10, country });
       searched.push(q);
+      steps.push({ step, query: q, ok: !!r, ...(r ? { note: `${r.length} results` } : {}) });
       if (r) {
         spent += 2;
         await log(2);
@@ -115,13 +136,47 @@ export default {
       return r;
     }
 
+    // What the run record keeps (filled in as it goes).
+    let results: CleanResult[] = [];
+    let sort: unknown = null;
+    let corpus = "";
+    let rivals: Found[] = [];
+    let bigOut: Found[] = [];
+    const saveRun = async (status: "ok" | "empty" | "failed" | "rate_limited", error?: string) => {
+      try {
+        const { error: e } = await admin.from("discovery_runs").insert({
+          scan_id: scanId,
+          actor,
+          client_name: name,
+          website: clientDomain,
+          scope: national ? "national" : "local",
+          country,
+          status,
+          error: error ?? null,
+          searched,
+          steps,
+          results: resultsForLog(results, sort),
+          proposals: proposalChecks(sort, corpus, generic),
+          rivals: rivals.map((r) => ({ name: r.name, domain: r.domain })),
+          big: bigOut.map((r) => ({ name: r.name, domain: r.domain })),
+          credits: spent,
+        });
+        if (e) console.error(`discovery_runs write failed (${e.code ?? "unknown"})`);
+      } catch (err) {
+        console.error(`discovery_runs write failed (${(err as Error).name})`);
+      }
+    };
+
     try {
       // 1–2. Product + category searches.
-      const found = await Promise.all(queries.map(search));
+      const found = await Promise.all(queries.map((q, i) => search(q, i ? "category" : "product")));
       const ok = found.filter((r): r is SearchResult[] => r !== null);
-      if (ok.length === 0) return json({ error: "search_failed" }, 502);
+      if (ok.length === 0) {
+        await saveRun("failed", "search_failed");
+        return json({ error: "search_failed" }, 502);
+      }
       const raw = ok.flat();
-      const results = cleanResults(raw, clientDomain).slice(0, 20);
+      results = cleanResults(raw, clientDomain, isBlocked).slice(0, 20);
       const client = { name, domain: clientDomain, description, industry, country };
 
       const sorted = await groqJson({
@@ -134,12 +189,14 @@ export default {
         maxTokens: 3000,
         validate: asObject,
       });
-      const sort = sorted.ok ? sorted.value : null;
+      sort = sorted.ok ? sorted.value : null;
+      steps.push({ step: "sort", ok: sorted.ok });
       const extra: string[] = [];
       type Hop = Parameters<typeof assembleDiscovery>[0]["hop"];
       type ListBrand = { name: string; domain: string; about: string };
-      const pass = (hop: Hop, listBrands: ListBrand[] = []) =>
-        assembleDiscovery({
+      const pass = (hop: Hop, listBrands: ListBrand[] = []) => {
+        corpus = corpusOf(raw, extra);
+        return assembleDiscovery({
           results,
           // Groq down: unblocked results in search order are still a useful start.
           sort: sort ?? {
@@ -149,25 +206,31 @@ export default {
           proposals: sort,
           listBrands,
           clientDomain,
-          corpus: corpusOf(raw, extra),
-          isBlocked: isNotCompetitor,
+          corpus,
+          isBlocked,
+          generic,
         });
+      };
       let picked = pass(null);
 
-      // 3. Second hop (national): the top rival's competitors, named by Semrush / Similarweb.
+      // 3. Second hop (national): the top rival's competitors, named by Semrush / Similarweb. With no rival
+      //    yet (the Duolingo run), the client's own alternatives.
       let hop: Hop = null;
+      let hopResults: CleanResult[] = [];
       const top = picked.rivals[0];
-      if (national && top) {
-        const hopRaw = await search(`${top.name} alternatives`);
+      if (national) {
+        const about = top?.name ?? name;
+        const hopRaw = await search(`${about} alternatives`, "hop");
         if (hopRaw) {
           extra.push(corpusOf(hopRaw));
+          hopResults = cleanResults(hopRaw, clientDomain, isBlocked);
           const known = new Set([
             ...(clientDomain ? [clientDomain] : []),
             ...results.map((r) => r.domain),
             ...picked.rivals.map((r) => r.domain),
             ...picked.big.map((r) => r.domain),
           ]);
-          const domains = hopDomains(cleanResults(hopRaw, clientDomain), known, isNotCompetitor);
+          const domains = hopDomains(hopResults, known, isBlocked, clientDomain);
           if (domains.length) {
             const names = await groqJson({
               admin,
@@ -180,72 +243,77 @@ export default {
               maxTokens: 1200,
               validate: asObject,
             });
-            hop = { rival: top.name, domains, names: names.ok ? names.value : null };
-            picked = pass(hop);
+            hop = { rival: about, domains, names: names.ok ? names.value : null };
           }
+          // Re-run either way: the hop's snippets can name Groq's proposals.
+          picked = pass(hop);
         }
       }
 
-      // 4. Still short: read the first list article (1 credit).
-      const listicle = sort
-        ? results.find((r, i) =>
-            ((sort as { results?: { i: number; kind: string }[] }).results ?? []).some(
-              (x) => Number(x.i) === i && x.kind === "listicle",
-            ),
-          )
-        : undefined;
-      if (picked.rivals.length < LIST_PAGE_BELOW && listicle) {
-        const page = await scrapeSite(listicle.url, { branding: false, markdown: true }).catch(
+      // 4. Still short: read list pages one by one (1 credit each, at most 3) until there are enough.
+      const listBrands: ListBrand[] = [];
+      for (const page of listPageCandidates({ results, sort, hopResults, clientDomain })) {
+        if (picked.rivals.length >= LIST_PAGE_BELOW) break;
+        const read = await scrapeSite(page.url, { branding: false, markdown: true }).catch(
           () => null,
         );
-        if (page) {
-          spent += page.credits;
-          await log(page.credits);
-          const text = pageText(page.markdown, 7000);
-          extra.push(text.toLowerCase());
-          const brands = await groqJson({
-            admin,
-            fn: "suggest-competitors",
-            label: "suggest-competitors listicle",
-            actor,
-            system: listicleSystem(),
-            user: listicleUser(name, text),
-            schema: LISTICLE_SCHEMA,
-            maxTokens: 1500,
-            validate: asObject,
-          });
-          if (brands.ok) {
-            const listBrands = listicleBrands(brands.value, new Set(), clientDomain).map((b) => ({
-              name: b.name,
-              domain: b.domain,
-              about: b.about,
-            }));
-            picked = pass(hop, listBrands);
+        if (!read) {
+          steps.push({ step: "list_page", url: page.url, ok: false, note: "couldn’t be read" });
+          continue;
+        }
+        spent += read.credits;
+        await log(read.credits);
+        const text = pageText(read.markdown, 7000);
+        extra.push(text.toLowerCase());
+        const brands = await groqJson({
+          admin,
+          fn: "suggest-competitors",
+          label: "suggest-competitors listicle",
+          actor,
+          system: listicleSystem(),
+          user: listicleUser(name, text),
+          schema: LISTICLE_SCHEMA,
+          maxTokens: 1500,
+          validate: asObject,
+        });
+        const before = picked.rivals.length;
+        if (brands.ok) {
+          for (const b of listicleBrands(brands.value, new Set(), clientDomain, isBlocked)) {
+            if (!listBrands.some((x) => x.domain === b.domain))
+              listBrands.push({ name: b.name, domain: b.domain, about: b.about });
           }
         }
+        // Re-run either way: the page's text can name Groq's proposals.
+        picked = pass(hop, listBrands);
+        steps.push({
+          step: "list_page",
+          url: page.url,
+          ok: true,
+          note: `${brands.ok ? "" : "Groq failed; "}+${picked.rivals.length - before} rivals`,
+        });
       }
 
       // 5. Big in your space: approximate followers from one Instagram snippet search.
       let big = picked.big;
       const q = followerQuery(big);
       if (q) {
-        const snippets = await search(q);
+        const snippets = await search(q, "followers");
         if (snippets) {
           const counts = followersFromSnippets(snippets, big);
           big = big.map((b) => ({ ...b, followers: counts.get(b.domain) ?? null }));
         }
       }
 
-      return json({
-        suggestions: picked.rivals.slice(0, MAX_RIVALS),
-        big,
-        credits: spent,
-        searched,
-      });
+      rivals = picked.rivals.slice(0, MAX_RIVALS);
+      bigOut = big;
+      await saveRun(rivals.length || big.length ? "ok" : "empty");
+      return json({ suggestions: rivals, big, credits: spent, searched });
     } catch (e) {
       if (e instanceof FirecrawlRateLimited) {
+        await saveRun("rate_limited");
         return json({ error: "rate_limited", retryAfter: e.retryAfter ?? 30, credits: spent }, 429);
       }
+      await saveRun("failed", (e as Error).name);
       throw e;
     }
   }),

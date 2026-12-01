@@ -35,6 +35,7 @@ const TABLES = [
   "notification_settings",
   "card_comments", // Notifications N2 / N3
   "card_reviews",
+  "discovery_runs", // audit 1 Dec (#7)
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos"];
 

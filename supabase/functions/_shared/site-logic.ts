@@ -166,8 +166,59 @@ export function domainOf(url: string): string | null {
 const NOT_COMPETITOR =
   /(^|\.)(yelp|reddit|amazon|etsy|ebay|walmart|target|costco|wikipedia|wikiwand|youtube|facebook|instagram|tiktok|pinterest|linkedin|twitter|x|quora|tripadvisor|trustpilot|bbb|nextdoor|thumbtack|groupon|google|apple|nytimes|forbes|cnn|bbc|healthline|webmd|goodrx|everydayhealth|yahoo|msn|medium|substack|scribd|slideshare|issuu|academia|researchgate|coursehero|studocu|docplayer|yumpu|pdfcoffee|prezi|quizlet|chegg|archive|glassdoor|indeed|crunchbase|zoominfo|rocketreach|github)\.[a-z.]+$/;
 
+/**
+ * Audit 1 Dec (the Duolingo / drink / dentist runs): review and comparison sites, app stores and app
+ * download sites, SEO tools, and local directories. They list competitors; they aren't one.
+ */
+const LISTS_COMPETITORS =
+  /(^|\.)(g2|capterra|getapp|softwareadvice|trustradius|alternativeto|producthunt|saasworthy|slashdot|sourceforge|apkpure|apkmirror|softonic|uptodown|appbrain|sensortower|appadvice|filehippo|macupdate|semrush|similarweb|ahrefs|spyfu|siteslike|sitelike|similarsites|nhs|yell|doctify|threebestrated|yellowpages|zocdoc|healthgrades|vitals|checkatrade|trustatrader|ratedpeople|treatwell|bark|freeindex|cylex|hotfrog|scoot|thomsonlocal|foursquare|mapquest|angi|angieslist|houzz|opentable|whatclinic|iwantgreatcare|topdoctors|birdeye|manta|superpages|citysearch|restaurantguru|zomato|bookimed)\.[a-z.]+$/;
+
 /** Never suggested as a competitor (also for brands named in text, Discovery 2.0). */
-export const isNotCompetitor = (domain: string) => NOT_COMPETITOR.test(domain);
+export const isNotCompetitor = (domain: string) =>
+  NOT_COMPETITOR.test(domain) || LISTS_COMPETITORS.test(domain);
+
+/**
+ * Audit 1 Dec: grocers, pharmacies and delivery apps sell a drink brand; they don't compete with it.
+ * Blocked unless the client is itself a shop of that kind (see `isRetailClient`).
+ */
+const RETAILER =
+  /(^|\.)(instacart|wholefoodsmarket|wholefoods|tesco|sainsburys|asda|ocado|waitrose|morrisons|kroger|safeway|albertsons|publix|wegmans|heb|aldi|lidl|traderjoes|thrivemarket|gopuff|freshdirect|shipt|cvs|walgreens|riteaid|boots|superdrug|sprouts|vitacost|iherb|hollandandbarrett|ubereats|deliveroo|doordash|grubhub|justeat|getir|weezy|samsclub|bjs|meijer|hy-vee|hyvee|foodlion|stopandshop|giantfood|harristeeter|shoprite|tesco-ie|dunnesstores|woolworths|coles|loblaws|metro|sobeys)\.[a-z.]+$/;
+
+/** A client whose category (scan-site's industry) is a grocer, pharmacy, retailer or delivery app. */
+export function isRetailClient(text: string): boolean {
+  return /\b(grocer(y|ies)?|supermarkets?|pharmac(y|ies)|drugstores?|retail(er|ers)?|convenience stores?|food delivery|delivery app|online shop for groceries)\b/i.test(
+    text,
+  );
+}
+
+/** The blocklist for one client: retailers too, unless the client is one. */
+export const blockerFor =
+  (retailClient: boolean) =>
+  (domain: string): boolean =>
+    isNotCompetitor(domain) || (!retailClient && RETAILER.test(domain));
+
+/**
+ * "blog.duolingo.com" → "duolingo.com"; "shop.oatly.co.uk" → "oatly.co.uk". Two-part endings (co.uk,
+ * com.au…) keep three labels.
+ */
+export function baseDomain(domain: string): string {
+  const parts = domain.replace(/^www\./, "").split(".");
+  const two = /^(co|com|org|net|ac|gov|edu)\.[a-z]{2}$/.test(parts.slice(-2).join("."));
+  return parts.slice(two ? -3 : -2).join(".");
+}
+
+/**
+ * Audit 1 Dec: is this the client's own site? Its domain, any subdomain (schools.duolingo.com), or the same
+ * name on another country ending (oatly.co.uk for oatly.com).
+ */
+export function isClientDomain(domain: string, clientDomain: string | null): boolean {
+  if (!clientDomain) return false;
+  const a = baseDomain(domain);
+  const b = baseDomain(clientDomain);
+  if (a === b) return true;
+  const stem = (d: string) => d.split(".")[0];
+  return stem(a).length >= 4 && stem(a) === stem(b);
+}
 
 export type SearchResult = { url: string; title: string; description: string; position: number };
 
@@ -175,12 +226,13 @@ export type SearchResult = { url: string; title: string; description: string; po
 export function cleanResults(
   results: readonly SearchResult[],
   clientDomain: string | null,
+  isBlocked: (domain: string) => boolean = isNotCompetitor,
 ): (SearchResult & { domain: string; blocked: boolean })[] {
   const seen = new Set<string>();
   const out: (SearchResult & { domain: string; blocked: boolean })[] = [];
   for (const r of results) {
     const domain = domainOf(r.url);
-    if (!domain || seen.has(domain) || domain === clientDomain) continue;
+    if (!domain || seen.has(domain) || isClientDomain(domain, clientDomain)) continue;
     seen.add(domain);
     let url = r.url;
     try {
@@ -189,7 +241,7 @@ export function cleanResults(
     } catch {
       /* keep */
     }
-    out.push({ ...r, url, domain, blocked: NOT_COMPETITOR.test(domain) });
+    out.push({ ...r, url, domain, blocked: isBlocked(domain) });
   }
   return out;
 }
@@ -314,6 +366,7 @@ export function listicleBrands(
   raw: unknown,
   known: ReadonlySet<string>,
   clientDomain: string | null,
+  isBlocked: (domain: string) => boolean = isNotCompetitor,
 ): { name: string; website: string; domain: string; about: string }[] {
   const items = Array.isArray((raw as { brands?: unknown })?.brands)
     ? ((raw as { brands: unknown[] }).brands as Record<string, unknown>[])
@@ -321,7 +374,7 @@ export function listicleBrands(
   const out: { name: string; website: string; domain: string; about: string }[] = [];
   for (const x of items) {
     const domain = domainOf(str(x.website, 200));
-    if (!domain || domain === clientDomain || known.has(domain) || NOT_COMPETITOR.test(domain))
+    if (!domain || isClientDomain(domain, clientDomain) || known.has(domain) || isBlocked(domain))
       continue;
     if (out.some((o) => o.domain === domain)) continue;
     out.push({
