@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
@@ -1004,4 +1005,315 @@ test("History: who changed what, newest first", async ({ page }, info) => {
   await expect(drawer.getByText("Someone found the brand with a scan")).toBeVisible();
   if (!isPhone(page))
     await expect(drawer).toHaveScreenshot(`brand-history-${info.project.name}.png`);
+});
+
+// ───────────────────────────────────────────── B4: Next to competitors + pillar stats
+
+/** A solid-colour PNG (so the browser reads real colours from "thumbnails"). */
+function solidPng(rgb: [number, number, number], size = 8): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(size).fill(rgb).flat())]);
+  const raw = Buffer.concat(Array(size).fill(row));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const PULL = { id: "pull-1", started_at: "2026-11-26T10:00:00Z", status: "done", carried: null };
+const COLOURS: Record<string, [number, number, number]> = {
+  "c-hims": [20, 40, 90],
+  "c-ww": [40, 60, 200],
+  "c-lifemd": [250, 250, 250],
+};
+const LOOK = {
+  pull_id: "pull-1",
+  brands: [
+    {
+      key: "client",
+      name: "OBU Health",
+      palette: [],
+      colours: "sage + coral",
+      style: "warm real photos",
+    },
+    {
+      key: "c-hims",
+      name: "Hims",
+      palette: ["#14285A", "#FFFFFF", "#3E6EA8"],
+      colours: "navy + white",
+      style: "studio product shots",
+    },
+    {
+      key: "c-ww",
+      name: "WeightWatchers",
+      palette: ["#283CC8", "#FFFFFF", "#F6C343"],
+      colours: "blue + white",
+      style: "food photos",
+    },
+    {
+      key: "c-lifemd",
+      name: "LifeMD",
+      palette: ["#FAFAFA", "#1665B0", "#9CC3EA"],
+      colours: "white + blue",
+      style: "doctor portraits",
+    },
+  ],
+  note: "Hims, WeightWatchers and LifeMD all look blue and white. OBU Health’s sage and coral stand out, so keep them.",
+  pillars: [
+    {
+      id: "myth-busting",
+      name: "Myth-busting",
+      share: 34,
+      posts: 17,
+      format: "Carousels",
+      multiple: 2.1,
+    },
+    {
+      id: "real-stories",
+      name: "Real stories",
+      share: 26,
+      posts: 13,
+      format: "Reels",
+      multiple: 1.6,
+    },
+    {
+      id: "how-it-works",
+      name: "How it works",
+      share: 22,
+      posts: 11,
+      format: "Carousels",
+      multiple: 1.3,
+    },
+    {
+      id: "everyday-tips",
+      name: "Everyday tips",
+      share: 18,
+      posts: 9,
+      format: null,
+      multiple: null,
+    },
+  ],
+  pillars_key:
+    "myth-busting:myth-busting|real-stories:real stories|how-it-works:how it works|everyday-tips:everyday tips",
+  missing: [],
+  updated_at: "2026-11-26T10:05:00Z",
+};
+
+/** A latest pull with posts (3 competitors with pictures), thumbnails, pull_looks and brand-insights. */
+async function stubLooks(
+  page: Page,
+  o: { look?: Record<string, unknown> | null; replies?: { status: number; body: unknown }[] } = {},
+) {
+  let look = o.look ?? null;
+  const calls: Record<string, unknown>[] = [];
+  await page.route("**/rest/v1/pulls**", (r) =>
+    r.fulfill(json(r.request().url().includes("status=eq.running") ? null : [PULL])),
+  );
+  const posts = Object.keys(COLOURS).flatMap((c) =>
+    [0, 1, 2].map((i) => ({
+      id: `${c}-p${i}`,
+      competitor_id: c,
+      platform: "instagram",
+      external_id: `${c}-${i}`,
+      url: "https://instagram.com/p/x",
+      posted_at: "2026-11-20T10:00:00Z",
+      format: i ? "carousel" : "reel",
+      caption: `Caption ${i} from ${c}`,
+      hashtags: [],
+      likes: 100 - i,
+      comments: 5,
+      views: null,
+      shares: null,
+      counts_hidden: false,
+      thumbnail_path: `client-1/pull-1/${c}-p${i}.png`,
+      duration_seconds: null,
+    })),
+  );
+  await page.route("**/rest/v1/posts**", (r) =>
+    r.fulfill(json(r.request().url().includes("pull_id=eq.pull-1") ? posts : [])),
+  );
+  await page.route("**/storage/v1/object/sign/post-thumbs**", (r) => {
+    const req = r.request();
+    if (req.method() === "POST") {
+      const { paths } = req.postDataJSON() as { paths: string[] };
+      return r.fulfill(
+        json(
+          paths.map((p) => ({
+            path: p,
+            signedURL: `/object/sign/post-thumbs/${p}?token=t`,
+            error: null,
+          })),
+        ),
+      );
+    }
+    const c = Object.keys(COLOURS).find((k) => req.url().includes(k)) ?? "c-hims";
+    return r.fulfill({ status: 200, contentType: "image/png", body: solidPng(COLOURS[c]) });
+  });
+  // Brand photos as real pictures (the browser can't read colours from the SVG stand-ins).
+  await page.route("**/storage/v1/object/sign/brand-assets**", (r) => {
+    const req = r.request();
+    if (req.method() === "POST") {
+      const { paths } = req.postDataJSON() as { paths: string[] };
+      return r.fulfill(
+        json(
+          paths.map((p) => ({
+            path: p,
+            signedURL: `/object/sign/brand-assets/${p}?token=t`,
+            error: null,
+          })),
+        ),
+      );
+    }
+    return r.fulfill({ status: 200, contentType: "image/png", body: solidPng([157, 176, 160]) });
+  });
+  await page.route("**/rest/v1/pull_looks**", (r) => r.fulfill(json(look)));
+  await page.route("**/functions/v1/brand-insights", (r) => {
+    calls.push(r.request().postDataJSON() as Record<string, unknown>);
+    const next = o.replies?.shift();
+    if (next) return r.fulfill(json(next.body, next.status));
+    look = LOOK;
+    return r.fulfill(json({ look: LOOK }));
+  });
+  return calls;
+}
+
+test("18c Next to competitors: made once from the latest pull, with pillar stats", async ({
+  page,
+}, info) => {
+  await setup(page, { brand: FULL, photos: 5 });
+  const calls = await stubLooks(page);
+  await ready(page, "/brand");
+  if (isPhone(page)) {
+    await expect(
+      page.getByRole("button", { name: /Next to competitors Hims, WeightWatchers/ }),
+    ).toBeVisible();
+  } else {
+    await expect(
+      page.getByText("Hims, WeightWatchers and LifeMD all look blue and white.", { exact: false }),
+    ).toBeVisible();
+  }
+  expect(calls).toHaveLength(1);
+  const body = calls[0] as {
+    pullId: string;
+    sheet: string;
+    rows: {
+      key: string;
+      colours: string;
+      palette: string[];
+      inSheet: boolean;
+      postIds: string[];
+    }[];
+    captionPostIds: string[];
+  };
+  expect(body.pullId).toBe("pull-1");
+  expect(body.sheet).toMatch(/^data:image\/jpeg;base64,/);
+  expect(body.rows.map((r) => r.key)).toEqual(["client", "c-hims", "c-ww", "c-lifemd"]);
+  // Colours read from the pictures in the browser.
+  expect(body.rows.find((r) => r.key === "c-hims")).toMatchObject({
+    colours: "navy",
+    inSheet: true,
+  });
+  expect(body.rows.find((r) => r.key === "c-lifemd")?.colours).toBe("white");
+  expect(body.rows[0]).toMatchObject({ key: "client", colours: "sage + coral", inSheet: true });
+  expect(body.captionPostIds).toHaveLength(9);
+
+  if (!isPhone(page)) {
+    const card = page.getByRole("list", { name: "How each brand looks" });
+    await expect(card.getByRole("listitem")).toHaveCount(7); // client + 3 + 3 without pictures
+    await expect(card.getByText("navy + white · studio product shots")).toBeVisible();
+    await expect(card.getByText("sage + coral · warm real photos · serif headlines")).toBeVisible();
+    await expect(card.getByText("No pictures in the latest pull")).toHaveCount(3);
+    await expect(page.getByText("34% of competitors’ top posts")).toBeVisible();
+    await expect(page.getByText("Carousels win · 2.1×")).toBeVisible();
+    await expect(page.getByText("No clear winner")).toBeVisible();
+    await expect(
+      page.getByText("What OBU Health talks about, and what works for competitors in each."),
+    ).toBeVisible();
+  }
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`brand-competitors-${info.project.name}.png`, {
+    fullPage: true,
+  });
+
+  if (isPhone(page)) {
+    await page.getByRole("button", { name: /^Next to competitors/ }).click();
+    const section = page.getByRole("dialog", { name: "Next to competitors" });
+    await expect(section.getByText("navy + white · studio product shots")).toBeVisible();
+    await expect(section.getByRole("link", { name: "See their posts" })).toBeVisible();
+  }
+
+  // Already made: opening the page again doesn't ask again.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Brand", level: 1 })).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(calls).toHaveLength(1);
+});
+
+test("Next to competitors: a rate limit says so; Try again works", async ({ page }) => {
+  await setup(page, { brand: FULL });
+  const calls = await stubLooks(page, {
+    replies: [{ status: 429, body: { error: "rate_limited", retryAfter: 30 } }],
+  });
+  await ready(page, "/brand");
+  if (isPhone(page)) await page.getByRole("button", { name: /^Next to competitors/ }).click();
+  await expect(
+    page.getByText("Groq asked Blip to slow down. Try again in a minute."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("navy + white · studio product shots").first()).toBeVisible();
+  expect(calls).toHaveLength(2);
+});
+
+test("pillar stats: pillars changed since → Update redoes only the pillars", async ({ page }) => {
+  const renamed = {
+    ...FULL,
+    pillars: [...FULL.pillars.slice(0, 3), { id: "food", name: "Food first", description: "" }],
+  };
+  await setup(page, { brand: renamed });
+  const calls = await stubLooks(page, { look: LOOK });
+  await ready(page, "/brand");
+  if (isPhone(page)) await page.getByRole("button", { name: /^Content pillars/ }).click();
+  await expect(
+    page.getByText("The pillars changed since Blip compared them with competitors."),
+  ).toBeVisible();
+  await expect(page.getByText("34% of competitors’ top posts")).toBeHidden();
+  await page.getByRole("button", { name: "Update" }).click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(calls[0]).toMatchObject({ only: ["pillars"] });
+});
+
+test("no pull yet: says when the comparison comes", async ({ page }) => {
+  await setup(page, { brand: FULL });
+  await ready(page, "/brand");
+  if (isPhone(page)) await page.getByRole("button", { name: /^Next to competitors/ }).click();
+  await expect(
+    page.getByText(
+      "After the first Refresh, Blip compares OBU Health’s look with competitors’ top posts.",
+    ),
+  ).toBeVisible();
 });
