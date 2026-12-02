@@ -505,6 +505,8 @@ async function stubScan(
   });
   await page.route("**/functions/v1/scan-site", async (r) => {
     const body = r.request().postDataJSON() as { mode: string; step: string; clientId: string };
+    // Design DNA (2 Dec): written in the background after a scan; not part of these checks.
+    if (body.mode === "dna") return r.fulfill(json({ error: "ai_unavailable" }, 502));
     expect(body).toMatchObject({ mode: "brand", clientId: "client-1" });
     calls.push(body.step);
     const queued = o.replies?.[body.step]?.shift();
@@ -598,8 +600,13 @@ test("18b finding the brand: live checklist, then 18d check what Blip found", as
       .getByRole("button", { name: "Brand" })
       .click();
   } else {
-    await page.getByRole("button", { name: "Looks right" }).nth(1).click(); // hero, then Pillars…
-    await expect.poll(() => saves.at(-1)?.p_part).toBe("pillars");
+    // The Voice card's own button (2 Dec order: Voice, Photos, Rules, then Pillars).
+    await page
+      .getByRole("heading", { name: "Voice", exact: true })
+      .locator("xpath=ancestor::section[1]")
+      .getByRole("button", { name: "Looks right" })
+      .click();
+    await expect.poll(() => saves.at(-1)?.p_part).toBe("voice");
   }
   await page.getByRole("button", { name: "Confirm all" }).click();
   await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeHidden();
@@ -795,7 +802,13 @@ async function stubRescan(
     pending: { ...WAITING.pending, finished_at: undefined, steps, changes: [] },
   });
   await page.route("**/functions/v1/scan-site", async (r) => {
-    const body = r.request().postDataJSON() as { rescan?: boolean; step: string; use?: string[] };
+    const body = r.request().postDataJSON() as {
+      mode?: string;
+      rescan?: boolean;
+      step: string;
+      use?: string[];
+    };
+    if (body.mode === "dna") return r.fulfill(json({ error: "ai_unavailable" }, 502));
     expect(body.rescan).toBe(true);
     calls.push({ step: body.step, ...(body.use ? { use: body.use } : {}) });
     const ok = (extra: Record<string, unknown>) =>
@@ -1324,7 +1337,11 @@ test("Find the brand: website photos only skips Instagram (about 1 credit)", asy
   const { setBrand } = await setup(page);
   const bodies: Record<string, unknown>[] = [];
   page.on("request", (req) => {
-    if (req.url().includes("/functions/v1/scan-site") && req.method() === "POST")
+    if (
+      req.url().includes("/functions/v1/scan-site") &&
+      req.method() === "POST" &&
+      (req.postDataJSON() as { mode?: string }).mode !== "dna"
+    )
       bodies.push(req.postDataJSON() as Record<string, unknown>);
   });
   const scan = await stubScan(page, setBrand);
@@ -1347,7 +1364,11 @@ test("Scan again: pick where photos come from", async ({ page }, info) => {
   const { setBrand } = await setup(page, { brand: READY });
   const bodies: Record<string, unknown>[] = [];
   page.on("request", (req) => {
-    if (req.url().includes("/functions/v1/scan-site") && req.method() === "POST")
+    if (
+      req.url().includes("/functions/v1/scan-site") &&
+      req.method() === "POST" &&
+      (req.postDataJSON() as { mode?: string }).mode !== "dna"
+    )
       bodies.push(req.postDataJSON() as Record<string, unknown>);
   });
   const calls = await stubRescan(page, setBrand);
@@ -1423,7 +1444,7 @@ test("Fetch logo again: reads the homepage for the logo, no rescan, no credits",
 }) => {
   await setup(page, { brand: FULL });
   const bodies: unknown[] = [];
-  let answer = { status: "ok", mark: true, logos: 1, credits: 0 };
+  let answer: Record<string, unknown> = { status: "ok", mark: true, logos: 1, credits: 0 };
   await page.route("**/functions/v1/scan-site", (r) => {
     bodies.push(r.request().postDataJSON());
     return r.fulfill(json(answer));
@@ -1439,5 +1460,84 @@ test("Fetch logo again: reads the homepage for the logo, no rescan, no credits",
   await page.getByRole("button", { name: "Fetch logo again" }).click();
   await expect(page.getByText("Couldn’t find a logo on their website")).toBeVisible();
   await expect(page.getByText("Upload one instead.")).toBeVisible();
+
+  // Logo fix 2: the free tiers found nothing → Firecrawl only on a press, with its cost on the button.
+  answer = {
+    status: "not_found",
+    mark: false,
+    logos: 0,
+    credits: 0,
+    canScrape: true,
+    scrapeCredits: 1,
+  };
+  await page.getByRole("button", { name: "Fetch logo again" }).click();
+  await expect(page.getByText("Couldn’t find a logo for free")).toBeVisible();
+  expect(bodies).toHaveLength(3);
+  answer = { status: "ok", mark: true, from: "firecrawl", logos: 0, credits: 1 };
+  await page.getByRole("button", { name: "Try with Firecrawl · ~1 credit" }).click();
+  await expect(page.getByText("Mark updated · 1 credit used")).toBeVisible();
+  expect(bodies.at(-1)).toEqual({ mode: "logo", clientId: "client-1", firecrawl: true });
   if (isPhone(page)) await tapTargetsOk(page);
+});
+
+// ───────────────────────────────────────────── Design DNA (2 Dec, item 6)
+
+const DNA = {
+  summary: "Calm and clinical: lots of white, one teal accent, rounded cards.",
+  type: {
+    scale: [
+      { role: "Display", size: 56, weight: 700, case: "sentence", tracking: "tight" },
+      { role: "Heading", size: 28, weight: 600, case: "sentence", tracking: "normal" },
+      { role: "Body", size: 16, weight: 400, case: "sentence", tracking: "normal" },
+      { role: "Label", size: 12, weight: 600, case: "upper", tracking: "wide" },
+    ],
+    hierarchy: "Size does the work; weights stay between 400 and 700.",
+  },
+  spacing: { base: 8, rhythm: "Airy: wide margins and one idea per block." },
+  radii: { small: 8, large: 9999, style: "pill buttons, soft cards" },
+  composition: ["Headline left, photo right", "Cards in a row of three", "One button per block"],
+  do: ["Lots of white space", "One teal accent per post", "Real people, natural light"],
+  dont: ["No drop shadows", "No more than two typefaces", "No stock-photo smiles"],
+  imageStyle: {
+    recipe: "Natural-light photos of real people at home, soft and warm.",
+    lighting: "soft daylight",
+    subjects: "people at home",
+    treatment: "light warm grade",
+  },
+  from: { screenshot: true, css: true },
+  madeAt: "2026-12-02T10:00:00Z",
+};
+
+test("Design DNA: written free from the homepage, shown on the Brand page", async ({
+  page,
+}, info) => {
+  await setup(page, { brand: FULL });
+  const bodies: Record<string, unknown>[] = [];
+  await page.route("**/functions/v1/scan-site", (r) => {
+    bodies.push(r.request().postDataJSON() as Record<string, unknown>);
+    return r.fulfill(json({ status: "ok", dna: DNA }));
+  });
+  await ready(page, "/brand");
+  if (isPhone(page)) {
+    await expect(page.getByRole("button", { name: /Design DNA\s*Not written yet/ })).toBeVisible();
+    await page.getByRole("button", { name: /Design DNA/ }).click();
+  }
+  // On phones the section opens full screen (and its row behind repeats the summary).
+  const where = isPhone(page)
+    ? page.getByRole("dialog", { name: "Design DNA" })
+    : page.getByRole("heading", { name: "Design DNA" }).locator("xpath=ancestor::section[1]");
+  await expect(
+    where.getByText(/Not written yet\. Blip reads their homepage \(free\)/),
+  ).toBeVisible();
+  await where.getByRole("button", { name: "Write Design DNA" }).click();
+  await expect(where.getByText(DNA.summary)).toBeVisible();
+  // No screenshot stored in this setup: the server reads the page's CSS on its own.
+  expect(bodies).toEqual([{ mode: "dna", clientId: "client-1" }]);
+  await expect(where.getByRole("region", { name: "Type scale" })).toContainText("56 px / 700");
+  await expect(where.getByText("8 px / pill · pill buttons, soft cards")).toBeVisible();
+  await expect(where.getByText("No drop shadows")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Write again" })).toBeVisible();
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(where).toHaveScreenshot(`brand-design-dna-${info.project.name}.png`);
 });
