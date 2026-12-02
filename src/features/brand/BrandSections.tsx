@@ -30,6 +30,7 @@ export function PillarsBody({
   stale = false,
   onUpdate,
   updating = false,
+  noPosts = false,
 }: {
   brand: Brand;
   onEdit: () => void;
@@ -37,11 +38,17 @@ export function PillarsBody({
   stale?: boolean;
   onUpdate?: () => void;
   updating?: boolean;
+  /** 2 Dec order change: no Instagram account, so there are no posts to read pillars from. */
+  noPosts?: boolean;
 }) {
   if (!brand.pillars.length)
     return (
       <Empty
-        text="No pillars yet. Add the 3 to 5 topics they post about; Studio suggests posts for each."
+        text={
+          noPosts
+            ? "They don’t post on Instagram yet, so Blip can’t read pillars from posts. Add the 3 to 5 topics they’ll post about; Studio suggests posts for each."
+            : "No pillars yet. Add the 3 to 5 topics they post about; Studio suggests posts for each."
+        }
         action="Add pillars"
         onAction={onEdit}
       />

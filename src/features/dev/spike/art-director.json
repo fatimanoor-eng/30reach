@@ -1,0 +1,57 @@
+[
+  {
+    "id": "myth",
+    "brief": "A myth vs fact post. Myth: 'GLP-1 is a shortcut.' Fact: it works with a plan: food, movement and your doctor.",
+    "ms": 1096,
+    "tokensIn": 785,
+    "tokensOut": 137,
+    "pick": {
+      "layout": "quote",
+      "style": "light",
+      "headline": "GLP‑1 is a shortcut",
+      "small": "Myth vs Fact",
+      "number": "",
+      "items": [],
+      "scene": "none",
+      "why": "Contrast myth with fact using clean, centered quote style"
+    }
+  },
+  {
+    "id": "habits",
+    "brief": "3 protein habits that help: protein at breakfast, half your plate vegetables, water before meals.",
+    "ms": 941,
+    "tokensIn": 773,
+    "tokensOut": 194,
+    "pick": {
+      "layout": "list",
+      "style": "light",
+      "headline": "3 Protein Habits for a Healthier Day",
+      "small": "Boost nutrition easily",
+      "number": "",
+      "items": [
+        "Add protein to your breakfast",
+        "Fill half your plate with veggies",
+        "Drink water before each meal"
+      ],
+      "scene": "breakfast",
+      "why": "Clear, actionable tips that fit the brand’s clean, spacious aesthetic"
+    }
+  },
+  {
+    "id": "consult",
+    "brief": "What your first consult looks like: board-certified doctors, online.",
+    "ms": 670,
+    "tokensIn": 766,
+    "tokensOut": 125,
+    "pick": {
+      "layout": "photo",
+      "style": "light",
+      "headline": "Your First Consult: Board‑Certified Docs, Online",
+      "small": "Swipe",
+      "number": "",
+      "items": [],
+      "scene": "desk",
+      "why": "Shows the virtual consult setup in a clean, airy workspace"
+    }
+  }
+]

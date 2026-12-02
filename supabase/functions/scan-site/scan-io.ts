@@ -24,6 +24,34 @@ import {
 } from "../_shared/server.ts";
 
 export const MAX_LOGOS = 3;
+
+/**
+ * Logo fix 2 (2 Dec): the client's Instagram / TikTok profile picture, which came free with the page the
+ * photos step already read, kept as client-logos/{client}/profile-{platform}.png (256 px square). "Fetch
+ * logo again" uses it when the website blocks a plain fetch. Never throws; overwritten on the next scan.
+ */
+export async function saveProfilePicture(
+  admin: SupabaseClient,
+  clientId: string,
+  platform: "instagram" | "tiktok",
+  url: string | null | undefined,
+): Promise<boolean> {
+  if (!url) return false;
+  try {
+    const { profilePicturePng } = await import("../_shared/logo-fetch.ts");
+    const png = await profilePicturePng(url);
+    if (!png) return false;
+    const { error } = await admin.storage
+      .from("client-logos")
+      .upload(`${clientId}/profile-${platform}.png`, png, {
+        contentType: "image/png",
+        upsert: true,
+      });
+    return !error;
+  } catch {
+    return false;
+  }
+}
 export const MAX_PHOTOS = 24; // = brand_assets_limit
 
 export async function instagramHandle(

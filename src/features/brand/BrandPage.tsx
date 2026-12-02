@@ -65,14 +65,17 @@ import { starterLook } from "./starter-looks";
 import { StarterLookPicker } from "./StarterLookPicker";
 import { PhotoChoice } from "./PhotoChoice";
 import { defaultPhotos, type PhotoSource } from "./brand-rules";
+import { DesignDnaBody } from "./DesignDnaBody";
+import { useDesignDna, useWriteDesignDna } from "./dna-api";
 
 type Editor = "look" | "voice" | "pillars" | "rules" | "rules-new" | null;
-type Section = "competitors" | "pillars" | "voice" | "assets" | "rules" | null;
+type Section = "competitors" | "pillars" | "voice" | "assets" | "rules" | "dna" | null;
 
 /**
  * Brand (B1 + B2; Figma 18a–18g, M26). Not set up → two ways in (18a): Find the brand (the scan, 18b) or a
- * starter look (18f). Set up → the brand page: hero in the client's colours and fonts, Content pillars,
- * Voice, Photos & assets, Rules, and "Brand in action" beside them (sticky). After a scan, a dark bar asks
+ * starter look (18f). Set up → the brand page: hero in the client's colours and fonts, Voice, Photos &
+ * assets, Rules, then Content pillars and Next to competitors (2 Dec order: what depends on a pull or on
+ * their posts comes last, explained when there's none), and "Brand in action" beside them (sticky). After a scan, a dark bar asks
  * the team to confirm each part (18d: Fix / Looks right on each card) and a calm bar says what's missing
  * (18g), with each fix where it belongs. Phones (M26): the hero, then rows that open full-screen pages.
  * "Next to competitors" (B4), Scan again (B3) and Make a post (Studio) arrive with their slices.
@@ -84,6 +87,9 @@ export function BrandPage() {
   const platforms = usePlatformRows(clientId);
   const brand = useBrand(clientId);
   const assets = useBrandAssets(clientId);
+  // Design DNA (2 Dec, item 6): read on its own; written free by scan-site.
+  const dna = useDesignDna(clientId);
+  const writeDna = useWriteDesignDna(clientId);
   const save = useSaveBrand(clientId);
   const toast = useToast();
   const tabletUp = useMediaQuery(MQ_TABLET_UP);
@@ -444,44 +450,8 @@ export function BrandPage() {
           {tabletUp ? (
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:gap-6">
               <div className="flex min-w-0 flex-1 flex-col gap-4">
-                <Card
-                  title="Next to competitors"
-                  action={<SeeTheirPosts to={path("/instagram")} />}
-                >
-                  <Lead>
-                    How everyone in {shortName}’s space looks, from their top posts this month.
-                  </Lead>
-                  <NextToCompetitors
-                    state={lookState}
-                    brand={b}
-                    shortName={shortName}
-                    clientLogoUrl={logoUrl}
-                    competitors={competitors.data ?? []}
-                    onRetry={() => redoLook()}
-                  />
-                </Card>
-                <Card
-                  title="Content pillars"
-                  action={checkAction(
-                    "pillars",
-                    () => setEditor("pillars"),
-                    <EditLink onClick={() => setEditor("pillars")} />,
-                  )}
-                >
-                  <Lead>
-                    {look.data?.pillars.length && !lookStale
-                      ? `What ${shortName} talks about, and what works for competitors in each.`
-                      : "What they talk about. Studio suggests posts for each."}
-                  </Lead>
-                  <PillarsBody
-                    brand={b}
-                    onEdit={() => setEditor("pillars")}
-                    stats={look.data?.pillars}
-                    stale={lookStale}
-                    onUpdate={() => redoLook(["pillars"])}
-                    updating={makeLook.isPending}
-                  />
-                </Card>
+                {/* 2 Dec: what the brand IS first (Voice, Photos & assets, Rules); what depends on a pull
+                    or on their posts (Content pillars, Next to competitors) at the end. */}
                 <Card
                   title="Voice"
                   action={checkAction(
@@ -530,6 +500,75 @@ export function BrandPage() {
                     onAdd={() => setEditor("rules-new")}
                   />
                 </Card>
+                <Card
+                  title="Design DNA"
+                  action={
+                    dna.data ? (
+                      <button
+                        type="button"
+                        onClick={() => writeDna.mutate()}
+                        disabled={writeDna.isPending}
+                        className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline disabled:opacity-40 md:min-h-8"
+                      >
+                        {writeDna.isPending ? "Writing…" : "Write again"}
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  <Lead>The design rules Studio follows, read from their homepage.</Lead>
+                  <DesignDnaBody
+                    dna={dna.data}
+                    brand={b}
+                    onWrite={() => writeDna.mutate()}
+                    writing={writeDna.isPending}
+                    error={writeDna.error}
+                  />
+                </Card>
+                <Card
+                  title="Content pillars"
+                  action={checkAction(
+                    "pillars",
+                    () => setEditor("pillars"),
+                    <EditLink onClick={() => setEditor("pillars")} />,
+                  )}
+                >
+                  <Lead>
+                    {look.data?.pillars.length && !lookStale
+                      ? `What ${shortName} talks about, and what works for competitors in each.`
+                      : "What they talk about. Studio suggests posts for each."}
+                  </Lead>
+                  <PillarsBody
+                    brand={b}
+                    onEdit={() => setEditor("pillars")}
+                    stats={look.data?.pillars}
+                    stale={lookStale}
+                    onUpdate={() => redoLook(["pillars"])}
+                    updating={makeLook.isPending}
+                    noPosts={!instagram}
+                  />
+                </Card>
+                <Card
+                  title="Next to competitors"
+                  action={
+                    lookState.kind === "no_pull" ? undefined : (
+                      <SeeTheirPosts to={path("/instagram")} />
+                    )
+                  }
+                >
+                  {lookState.kind !== "no_pull" && (
+                    <Lead>
+                      How everyone in {shortName}’s space looks, from their top posts this month.
+                    </Lead>
+                  )}
+                  <NextToCompetitors
+                    state={lookState}
+                    brand={b}
+                    shortName={shortName}
+                    clientLogoUrl={logoUrl}
+                    competitors={competitors.data ?? []}
+                    onRetry={() => redoLook()}
+                  />
+                </Card>
               </div>
               <aside
                 aria-label="Brand in action"
@@ -541,24 +580,6 @@ export function BrandPage() {
           ) : (
             <>
               <ul className="flex flex-col gap-3">
-                <SectionRow
-                  title="Next to competitors"
-                  text={
-                    lookState.kind === "ready"
-                      ? (lookState.look.note ?? "How everyone in their space looks")
-                      : lookState.kind === "no_pull"
-                        ? "After the first Refresh"
-                        : lookState.kind === "making"
-                          ? "Blip’s looking at their top posts…"
-                          : "Couldn’t compare right now"
-                  }
-                  onOpen={() => setSection("competitors")}
-                />
-                <SectionRow
-                  title="Content pillars"
-                  text={pillarsSummary(b.pillars)}
-                  onOpen={() => setSection("pillars")}
-                />
                 <SectionRow
                   title="Voice"
                   text={voiceSummary(b.voice)}
@@ -575,6 +596,29 @@ export function BrandPage() {
                     d.content_rules.length ? plural(d.content_rules.length, "rule") : "None yet"
                   }
                   onOpen={() => setSection("rules")}
+                />
+                <SectionRow
+                  title="Design DNA"
+                  text={dna.data?.summary ?? "Not written yet"}
+                  onOpen={() => setSection("dna")}
+                />
+                <SectionRow
+                  title="Content pillars"
+                  text={pillarsSummary(b.pillars)}
+                  onOpen={() => setSection("pillars")}
+                />
+                <SectionRow
+                  title="Next to competitors"
+                  text={
+                    lookState.kind === "ready"
+                      ? (lookState.look.note ?? "How everyone in their space looks")
+                      : lookState.kind === "no_pull"
+                        ? "After the first Refresh"
+                        : lookState.kind === "making"
+                          ? "Blip’s looking at their top posts…"
+                          : "Couldn’t compare right now"
+                  }
+                  onOpen={() => setSection("competitors")}
                 />
               </ul>
               <BrandInAction brand={b} brandName={shortName} logoUrl={logoUrl} compact />
@@ -645,6 +689,17 @@ export function BrandPage() {
             action={
               section === "competitors" ? (
                 <SeeTheirPosts to={path("/instagram")} />
+              ) : section === "dna" ? (
+                dna.data ? (
+                  <button
+                    type="button"
+                    onClick={() => writeDna.mutate()}
+                    disabled={writeDna.isPending}
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium disabled:opacity-40"
+                  >
+                    {writeDna.isPending ? "Writing…" : "Write again"}
+                  </button>
+                ) : null
               ) : section === "assets" ? (
                 <UploadPhotos clientId={clientId!} count={photos.length} variant="button" />
               ) : section && askToConfirm(b, section) ? (
@@ -695,6 +750,7 @@ export function BrandPage() {
                 stale={lookStale}
                 onUpdate={() => redoLook(["pillars"])}
                 updating={makeLook.isPending}
+                noPosts={!instagram}
               />
             )}
             {section === "voice" && <VoiceBody brand={b} onEdit={() => setEditor("voice")} />}
@@ -711,6 +767,15 @@ export function BrandPage() {
                 rules={d.content_rules}
                 website={d.website}
                 onAdd={() => setEditor("rules-new")}
+              />
+            )}
+            {section === "dna" && (
+              <DesignDnaBody
+                dna={dna.data}
+                brand={b}
+                onWrite={() => writeDna.mutate()}
+                writing={writeDna.isPending}
+                error={writeDna.error}
               />
             )}
           </SectionPage>
@@ -804,6 +869,7 @@ const SECTION_TITLES: Record<Exclude<Section, null>, string> = {
   voice: "Voice",
   assets: "Photos & assets",
   rules: "Rules",
+  dna: "Design DNA",
 };
 
 function SectionPage({

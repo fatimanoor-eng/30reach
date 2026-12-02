@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { dnaKey, writeDesignDna } from "./dna-api";
 import { useNavigate } from "react-router";
 import { ModalPresence } from "../../components/ModalPresence";
 import { useToast } from "../../components/toast-context";
@@ -102,6 +103,11 @@ export function BrandScanProvider({ children }: { children: ReactNode }) {
         const wasOpen = cardOpen.current;
         cardOpen.current = false;
         setState({ kind: "idle" });
+        // Design DNA (2 Dec, item 6): written after every scan, in the background (free). A failure only
+        // leaves "Write Design DNA" on the Brand page.
+        void writeDesignDna(owner.id)
+          .then((dna) => queryClient.setQueryData(dnaKey(owner.id), dna))
+          .catch(() => {});
         void queryClient.invalidateQueries({ queryKey: CREDITS_QUERY_KEY });
         const open = () => navigate(clientPath(owner.slug, "/brand"));
         if (owner.again) {

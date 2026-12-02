@@ -27,42 +27,99 @@ const MARK_PX = 256;
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
 
+/**
+ * `p`, or `fallback` once `ms` have passed, whatever `p` is still doing (live fix, 2 Dec: "Fetch logo again"
+ * spun until it failed). A timer of our own, not only the fetch's abort signal, so a site that trickles its
+ * page out slowly can never hold the function past its time.
+ */
+export function deadline<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([p.catch(() => fallback), late]).finally(() => clearTimeout(timer));
+}
+
+/** The body, read until `max` bytes; `cut` keeps the first `max` (a page) instead of giving up (a file). */
+async function readCapped(res: Response, max: number, cut: boolean): Promise<Uint8Array | null> {
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+    if (total >= max) {
+      await reader.cancel().catch(() => {});
+      if (!cut) return null;
+      break;
+    }
+  }
+  const out = new Uint8Array(Math.min(total, max));
+  let at = 0;
+  for (const c of chunks) {
+    const part = c.subarray(0, Math.min(c.byteLength, out.byteLength - at));
+    out.set(part, at);
+    at += part.byteLength;
+    if (at >= out.byteLength) break;
+  }
+  return out;
+}
+
 async function download(url: string, max: number): Promise<Uint8Array | null> {
-  try {
+  const ctrl = new AbortController();
+  const work = (async () => {
     const res = await fetch(url, {
       headers: { "User-Agent": UA, Accept: "image/*,*/*;q=0.5" },
-      signal: AbortSignal.timeout(10_000),
+      signal: ctrl.signal,
     });
     const size = Number(res.headers.get("content-length") ?? 0);
     if (!res.ok || size > max) {
       await res.body?.cancel();
       return null;
     }
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    return bytes.byteLength <= max ? bytes : null;
-  } catch {
-    return null;
-  }
+    return await readCapped(res, max + 1, false);
+  })();
+  const bytes = await deadline(work, 8_000, null);
+  ctrl.abort();
+  return bytes && bytes.byteLength <= max ? bytes : null;
 }
 
-/** The homepage's HTML with a plain fetch ("Fetch logo again": free). Null when it won't load. */
+/** Most of a homepage we read: icon and logo tags sit near the top. */
+const PAGE_MAX = 400_000;
+
+/** The homepage's HTML with a plain fetch ("Fetch logo again": free). Null when it won't load in 10 s. */
 export async function homepageHtml(url: string): Promise<{ html: string; url: string } | null> {
-  try {
+  const ctrl = new AbortController();
+  const work = (async () => {
     const res = await fetch(url, {
       headers: { "User-Agent": UA, Accept: "text/html" },
       redirect: "follow",
-      signal: AbortSignal.timeout(15_000),
+      signal: ctrl.signal,
     });
     const type = res.headers.get("content-type") ?? "";
     if (!res.ok || !type.includes("html")) {
       await res.body?.cancel();
       return null;
     }
-    const html = (await res.text()).slice(0, 400_000);
-    return { html, url: res.url || url };
-  } catch {
-    return null;
-  }
+    // Only the first 400 KB is read (the Coupon Chaser page is ~600 KB); the rest is never downloaded.
+    const bytes = await readCapped(res, PAGE_MAX, true);
+    return bytes ? { html: new TextDecoder().decode(bytes), url: res.url || url } : null;
+  })();
+  const page = await deadline(work, 10_000, null);
+  ctrl.abort();
+  return page;
+}
+
+/**
+ * A profile picture (Instagram / TikTok) → a 256 px square PNG, or null. Brand scan photos step: the picture
+ * came free with the Instagram page; it's kept as a fallback mark for "Fetch logo again" (logo fix 2).
+ */
+export async function profilePicturePng(url: string): Promise<Uint8Array | null> {
+  const bytes = await download(url, DOWNLOAD_MAX);
+  return bytes ? await deadline(squarePngSafely(bytes, MARK_PX), 10_000, null) : null;
 }
 
 /** Download (in parallel, ≤ `max`) and measure each candidate; keeps the ones that are usable images. */
@@ -106,7 +163,7 @@ async function markFile(
       ? { bytes: f.bytes, type: CONTENT_TYPE.webp, ext: "webp" }
       : null;
   }
-  const png = await squarePngSafely(f.bytes, MARK_PX);
+  const png = await deadline(squarePngSafely(f.bytes, MARK_PX), 10_000, null);
   if (png) return { bytes: png, type: CONTENT_TYPE.png, ext: "png" };
   // The image code didn't load: a small square PNG / JPEG is still fine as is.
   return f.bytes.byteLength <= LOGO_FILE_MAX && (f.type === "png" || f.type === "jpeg")

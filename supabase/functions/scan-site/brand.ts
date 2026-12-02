@@ -48,6 +48,7 @@ import { rescan } from "./rescan.ts";
 import {
   creditsGate,
   instagramHandle,
+  saveProfilePicture,
   MAX_LOGOS,
   MAX_PHOTOS,
   fetchSitePhotos,
@@ -399,6 +400,8 @@ async function photosStep(
       },
       credits,
     );
+  // Logo fix 2: the profile picture came free with this page; kept for "Fetch logo again".
+  await saveProfilePicture(admin, clientId, "instagram", result.avatar);
 
   const { count } = await admin
     .from("brand_assets")

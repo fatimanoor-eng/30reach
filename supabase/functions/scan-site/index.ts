@@ -17,8 +17,11 @@
 //   400 { error: "bad_url" } · 409 { error: "low_credits", remaining } (client: < 20 left; accounts: < 2; find: < 4)
 //   429 { error: "rate_limited", retryAfter } · 502 { error: "credits_unavailable" }
 // POST { mode: "brand", clientId, step } → Find the brand (B2), one step at a time: see brand.ts.
-// POST { mode: "logo", clientId }  → "Fetch logo again" (logo fix): a plain fetch of the homepage, 0 credits.
-//   200 { status: "ok", mark: boolean, logos: number } · { status: "not_found" } · 400 { error: "no_website" }
+// POST { mode: "logo", clientId, firecrawl? } → "Fetch logo again" (logo fix): see logo.ts. Free (site, then the
+//                                  kept profile picture); firecrawl: true = one Firecrawl page (~1 credit).
+//   200 { status: "ok", mark, from, logos, credits } · { status: "not_found", canScrape?, scrapeCredits? }
+//   400 { error: "no_website" } · 500 { error: "failed", at }
+// POST { mode: "dna", clientId, shot? } → Design DNA (item 6, 2 Dec): see dna.ts. Free (plain fetch + Groq). (the step it stopped in; also logged)
 //
 // Content rules must quote the page word for word (validateProfile drops the rest). Every credit is
 // logged to usage_events (kind scan / competitor_search, client_id null until the client exists).
@@ -41,6 +44,7 @@ import { signedLogoUrlSafely } from "../_shared/logo-safe.ts";
 import { pageCandidates } from "../_shared/logo-pick.ts";
 import { measureCandidates, saveMark } from "../_shared/logo-fetch.ts";
 import { fetchLogoAgain } from "./logo.ts";
+import { writeDesignDna } from "./dna.ts";
 import { cleanResults, isNotCompetitor } from "../_shared/site-logic.ts";
 import { groqJson } from "../_shared/ai-server.ts";
 import { brandScan } from "./brand.ts";
@@ -74,7 +78,8 @@ export default {
 
     const body = await readJson(req);
     if (body.mode === "brand") return brandScan(ctx.supabaseAdmin, body, userIdOf(ctx));
-    if (body.mode === "logo") return fetchLogoAgain(ctx.supabaseAdmin, body);
+    if (body.mode === "logo") return fetchLogoAgain(ctx.supabaseAdmin, body, userIdOf(ctx));
+    if (body.mode === "dna") return writeDesignDna(ctx.supabaseAdmin, body, userIdOf(ctx));
     const mode = body.mode === "accounts" ? "accounts" : body.mode === "find" ? "find" : "client";
     const findName = typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
     // Accounts mode (27 Nov): the competitor's name, to check the page is really theirs.
@@ -190,6 +195,7 @@ export default {
                   typeof page.branding?.brandName === "string" ? page.branding.brandName : null,
                 siteName: typeof meta.ogSiteName === "string" ? meta.ogSiteName : null,
                 title,
+                domain: domainOf(url!),
               }),
         ...(mode === "find"
           ? {
@@ -211,6 +217,7 @@ export default {
       brandName: s(branding.brandName),
       siteName: s(meta.ogSiteName) ?? s(meta["og:site_name"]),
       title: s(meta.title) ?? s(meta.ogTitle),
+      domain: domainOf(url!),
     });
     const text = sitePage({
       title: s(meta.title),

@@ -8,7 +8,7 @@
 //      snippets name competing domains (free "competing domains" data),
 // plus Groq's own proposals, kept only when a search result names them (no invented brands).
 import { parseFollowers } from "./pull-logic.ts";
-import { domainOf, isClientDomain, type SearchResult } from "./site-logic.ts";
+import { domainOf, isClientDomain, isPublisher, type SearchResult } from "./site-logic.ts";
 
 export type CleanResult = SearchResult & { domain: string; blocked: boolean };
 
@@ -238,7 +238,13 @@ export function assembleDiscovery(input: {
   sort: unknown;
   hop: { rival: string; domains: readonly string[]; names: unknown } | null;
   proposals: unknown;
-  listBrands?: readonly { name: string; domain: string; about: string }[];
+  listBrands?: readonly {
+    name: string;
+    domain: string;
+    about: string;
+    from?: string;
+    fromSite?: string;
+  }[];
   /** Fix 2 Dec: competitors the team named in Add client, first and pre-ticked. */
   known?: readonly { name: string; domain: string }[];
   /** Fix 2 Dec: list articles' own sites (the page that lists brands isn't one of them). */
@@ -259,7 +265,9 @@ export function assembleDiscovery(input: {
     const list = f.group === "big" ? big : rivals;
     if (list.length >= (f.group === "big" ? MAX_BIG : MAX_RIVALS)) return;
     seen.add(f.domain);
-    list.push({ ...f, website: `https://${f.domain}`, name: f.name || f.domain });
+    // Fix 2 Dec: the brand's name, not its page title (a name the team typed is kept as typed).
+    const name = named ? f.name : brandNameFrom(f.name || "", f.domain);
+    list.push({ ...f, website: `https://${f.domain}`, name: name || f.domain });
   };
 
   // 0. The ones the team named (Add client, fix 2 Dec): always first, ticked.
@@ -281,6 +289,9 @@ export function assembleDiscovery(input: {
   input.results.forEach((r, i) => {
     const x = byIndex.get(i);
     if (!x || x.kind !== "competitor" || r.blocked) return;
+    // Fix 2 Dec: an article that ranks brands isn't one, whatever Groq called it.
+    if (looksLikeArticle(r)) return;
+    const about = str(x.about, 80);
     add({
       name:
         str(x.name, 60) ||
@@ -289,8 +300,11 @@ export function assembleDiscovery(input: {
           .trim()
           .slice(0, 60),
       domain: r.domain,
-      about: str(x.about, 80),
-      ...modelFields(x, str(x.why, 100) || "Same kind of product, found in search"),
+      about,
+      ...modelFields(
+        x,
+        specificWhy(str(x.why, 100), { about, found: `Their site comes up for the same searches` }),
+      ),
       group: asGroup(x.group) ?? "rival",
     });
   });
@@ -320,15 +334,108 @@ export function assembleDiscovery(input: {
     const group = asGroup(p.group);
     if (!domain || !name || !group) continue;
     if (!namedInResults({ name, domain }, input.corpus, input.generic)) continue;
-    add({ name, domain, about: str(p.about, 80), ...modelFields(p, str(p.why, 100)), group });
+    const about = str(p.about, 80);
+    add({
+      name,
+      domain,
+      about,
+      ...modelFields(
+        p,
+        specificWhy(str(p.why, 100), { about, found: "Named in the search results" }),
+      ),
+      group,
+    });
   }
 
   // 4. Brands a list page recommends (read only when rivals are short).
   for (const b of input.listBrands ?? []) {
-    add({ ...b, why: "Recommended on a list of the best in this category", group: "rival" });
+    // Fix 2 Dec: say which list ("On “8 Best Coupon Sites” · usnews.com"), not just "a list".
+    const { from, fromSite, ...brand } = b;
+    add({
+      ...brand,
+      why: specificWhy("", {
+        about: b.about,
+        found: from
+          ? `On “${from}”${fromSite ? ` (${fromSite})` : ""}`
+          : "Recommended on a list of the best in this category",
+      }),
+      group: "rival",
+    });
   }
   // Relevance (26 Nov): like-for-like rivals first ("Coupon platform" before "Retailer with coupons").
   return { rivals: byBusinessModel(rivals), big };
+}
+
+// ───────────────────────────────────────────── fixes 2 Dec, round 2 (live test)
+
+/** A title that ranks or compares brands ("8 Best Coupon Sites", "Top 10…", "X vs Y", "… alternatives"). */
+const RANKING_TITLE =
+  /\b(\d+\s+(best|top|great|popular|cheapest|favorite|favourite)|top\s+\d+|best\s+[\w&'-]+(\s+[\w&'-]+){0,3}\s+(sites?|websites?|apps?|services?|brands?|companies|tools|platforms|stores|shops|options|picks|programs)|alternatives?\s+to|vs\.?|versus|reviewed|review of|ranked|compared)\b/i;
+/** A path that reads like an article: /blog/…, /news/…, /2025/03/… (a shop's /collections/… isn't one). */
+const ARTICLE_PATH =
+  /\/(blog|news|articles?|guides?|reviews?|best|money|personal-finance|lifestyle|magazine|editorial)\/|\/\d{4}\/\d{1,2}\//i;
+
+/**
+ * A search result that's an article about brands, not a brand's own page: a publisher's page, or a ranking
+ * title on an article path ("8 Best Coupon Sites" on money.usnews.com/money/…). Never a rival; it can still
+ * be read as a list page.
+ */
+export function looksLikeArticle(r: { domain: string; title: string; url: string }): boolean {
+  if (isPublisher(r.domain)) return true;
+  let path = "/";
+  try {
+    path = new URL(r.url).pathname;
+  } catch {
+    // keep "/"
+  }
+  const home = path === "/" || path === "";
+  // Both: a brand's own "Best gift baskets in LA" collection page stays a brand page.
+  return !home && RANKING_TITLE.test(r.title) && ARTICLE_PATH.test(path);
+}
+
+/** Endings a page title adds to a brand's name. */
+const TITLE_NOISE =
+  /\b(official (site|website|store|shop)|home ?page|home|welcome to|inc\.?|llc|ltd\.?|co\.)$|^(welcome to|home)\b/gi;
+
+/**
+ * The brand's name, not its page title (fix 2 Dec): "RetailMeNot: Save with Coupons, Promo Codes…" →
+ * "RetailMeNot"; "Home | Honey" → "Honey"; "Rakuten - Cash Back…" → "Rakuten". The part of the title that
+ * matches the domain wins; else the first short part; else the domain's own name.
+ */
+export function brandNameFrom(raw: string, domain: string): string {
+  const parts = raw
+    .split(/\s*[:|–—·•»]\s*|\s+-\s+/)
+    .map((p) => p.replace(TITLE_NOISE, "").replace(/\s+/g, " ").trim())
+    .filter((p) => p.length > 0);
+  const stem = domainStem(domain)
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase();
+  const squash = (p: string) => normName(p).replace(/ /g, "");
+  const match = parts.find((p) => {
+    const sq = squash(p);
+    return sq.length >= 3 && (stem.includes(sq) || sq.includes(stem));
+  });
+  if (match) return match.slice(0, 60);
+  const first = parts[0];
+  if (first && first.split(/\s+/).length <= 4) return first.slice(0, 60);
+  return siteName(domain);
+}
+
+/** Why lines that say nothing ("Same kind of product", "A competitor"): replaced with what we know. */
+const GENERIC_WHY =
+  /^(same (kind|type) of (product|business|service)s?|(a |direct |main |close )?(competitor|rival)s?|competes? with (the )?client|similar (company|business|brand|product|service)s?|in the same (space|industry|market|niche)|operates in the same|found in search|also (a|an) )\b/i;
+
+/**
+ * A specific "why" (fix 2 Dec): Groq's line when it says something; else built from facts we have (what
+ * they sell, and where they were found).
+ */
+export function specificWhy(why: string, facts: { about: string; found: string }): string {
+  const line = why.trim();
+  if (line.split(/\s+/).length >= 3 && !GENERIC_WHY.test(line)) return line;
+  const about = facts.about.trim();
+  return [about ? about.charAt(0).toUpperCase() + about.slice(1) : "", facts.found]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // ───────────────────────────────────────────── list pages (audit 1 Dec, the Duolingo run)
@@ -544,8 +651,8 @@ export function discoverSystem(): string {
   return [
     FACTS,
     MODEL,
-    "You get web search results. For each result give i, kind and, for competitors, name (the brand), about (what they sell, ≤ 6 words), why (one short line: why they compete with the client), group, model and same_model.",
-    "- competitor: the home or shop page of one business in the client's space. listicle: an article ranking several. marketplace: many sellers or a directory. forum: Reddit, Quora. news: press, blogs, reviews. other: anything else.",
+    "You get web search results. For each result give i, kind and, for competitors, name (the brand, e.g. 'RetailMeNot', not the page title), about (what they sell, ≤ 6 words), why (what overlaps with the client, specific: 'Cash-back coupons for the same shoppers', not 'Same kind of product'), group, model and same_model.",
+    "- competitor: the home or shop page of one business in the client's space. listicle: an article ranking several ('8 Best Coupon Sites', 'X vs Y'), never a competitor. marketplace: many sellers or a directory. forum: Reddit, Quora. news: press, blogs, reviews. other: anything else.",
     GROUPS,
     "Then list up to 12 more brands you know compete with the client (brands: name, website domain, about, why, group, model, same_model), same business model first, then big names in the space. Only real brands with their real website. Never the client itself.",
     "Answer in JSON only.",

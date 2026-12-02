@@ -113,10 +113,12 @@ export function brandName(meta: {
   brandName?: string | null;
   siteName?: string | null;
   title?: string | null;
+  /** Fix 2 Dec: the site's domain; the title part that matches it wins ("RetailMeNot: Save with…"). */
+  domain?: string | null;
 }): string {
   const base = tidy(meta.brandName) || tidy(meta.siteName);
   const parts = (meta.title ?? "")
-    .split(/\s[|–—·-]\s|\s\|\s?/)
+    .split(/\s[|–—·-]\s|\s\|\s?|:\s/)
     .map(tidy)
     .filter(Boolean);
   if (base) {
@@ -126,7 +128,20 @@ export function brandName(meta: {
     );
     return (fuller ?? base).slice(0, 80);
   }
-  return (parts.at(-1) ?? parts[0] ?? "").slice(0, 80);
+  const stem =
+    (meta.domain ?? "")
+      .replace(/^www\./, "")
+      .split(".")[0]
+      ?.toLowerCase() ?? "";
+  const squash = (p: string) => p.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const match =
+    stem.length >= 3
+      ? parts.find((p) => {
+          const sq = squash(p);
+          return sq.length >= 3 && (stem.includes(sq) || sq.includes(stem));
+        })
+      : undefined;
+  return (match ?? parts.at(-1) ?? parts[0] ?? "").slice(0, 80);
 }
 
 function luminance(hex: string): number {
@@ -174,8 +189,18 @@ const LISTS_COMPETITORS =
   /(^|\.)(g2|capterra|getapp|softwareadvice|trustradius|alternativeto|producthunt|saasworthy|slashdot|sourceforge|apkpure|apkmirror|softonic|uptodown|appbrain|sensortower|appadvice|filehippo|macupdate|semrush|similarweb|ahrefs|spyfu|siteslike|sitelike|similarsites|nhs|yell|doctify|threebestrated|yellowpages|zocdoc|healthgrades|vitals|checkatrade|trustatrader|ratedpeople|treatwell|bark|freeindex|cylex|hotfrog|scoot|thomsonlocal|foursquare|mapquest|angi|angieslist|houzz|opentable|whatclinic|iwantgreatcare|topdoctors|birdeye|manta|superpages|citysearch|restaurantguru|zomato|bookimed)\.[a-z.]+$/;
 
 /** Never suggested as a competitor (also for brands named in text, Discovery 2.0). */
+/**
+ * Discovery fix 2 Dec (money.usnews.com "8 Best Coupon Sites" came back as a rival): news, magazines and
+ * personal-finance publishers write about brands; they aren't one. Their articles can still be read as
+ * list pages (listPageCandidates doesn't use this list).
+ */
+const PUBLISHER =
+  /(^|\.)(usnews|nerdwallet|cnet|businessinsider|insider|thepennyhoarder|kiplinger|investopedia|bankrate|wsj|washingtonpost|theguardian|guardian|huffpost|buzzfeed|usatoday|today|goodhousekeeping|people|time|nbcnews|cbsnews|foxnews|abcnews|npr|reuters|bloomberg|fortune|inc|entrepreneur|fastcompany|mashable|theverge|techradar|tomsguide|wired|zdnet|lifehacker|cosmopolitan|vogue|elle|allure|byrdie|verywellhealth|verywellmind|verywellfit|thespruce|nytimes|consumerreports|moneytalksnews|gobankingrates|cnbc|marketwatch|money|thestreet|fool|dailymail|independent|telegraph|thesun|mirror|metro|standard|refinery29|bustle|popsugar|womansday|realsimple|parents|prevention|menshealth|womenshealth|shape|self|glamour|mindbodygreen|wellandgood|thekitchn|eater|bonappetit|seriouseats|delish|allrecipes|foodandwine|tasteofhome|apartmenttherapy|bhg|architecturaldigest|engadget|gizmodo|pcmag|digitaltrends|androidauthority|9to5mac|macrumors|howtogeek|makeuseof|techcrunch|venturebeat|axios|vox|slate|theatlantic|newyorker|forbes|cnn|bbc|yahoo|msn)\.[a-z.]+$/;
+
+export const isPublisher = (domain: string) => PUBLISHER.test(domain);
+
 export const isNotCompetitor = (domain: string) =>
-  NOT_COMPETITOR.test(domain) || LISTS_COMPETITORS.test(domain);
+  NOT_COMPETITOR.test(domain) || LISTS_COMPETITORS.test(domain) || PUBLISHER.test(domain);
 
 /**
  * Audit 1 Dec: grocers, pharmacies and delivery apps sell a drink brand; they don't compete with it.

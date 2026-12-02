@@ -357,19 +357,30 @@ export function useResetDemo() {
 export type FetchLogoResult = {
   status: "ok" | "not_found";
   mark: boolean;
+  /** Where the mark came from: the website, a Firecrawl read, or the kept Instagram / TikTok picture. */
+  from?: "site" | "firecrawl" | "instagram" | "tiktok" | null;
   logos: number;
   full?: boolean;
+  credits?: number;
+  /** Nothing free worked: offer "Try with Firecrawl" (never run without a press). */
+  canScrape?: boolean;
+  scrapeCredits?: number;
 };
 
 /**
  * "Fetch logo again" (logo fix, 2 Dec; Brand page and Client settings): scan-site reads the homepage with a
- * plain fetch (0 credits) and updates the client's mark and the brand's logos. No rescan.
+ * plain fetch, then the profile picture the brand scan kept (both free), and updates the client's mark and
+ * the brand's logos. No rescan. `{ firecrawl: true }` = the paid try (~1 credit) after a press.
  */
 export function useFetchLogoAgain(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<FetchLogoResult> => {
-      const res = await callFunction<FetchLogoResult>("scan-site", { mode: "logo", clientId });
+    mutationFn: async (opts?: { firecrawl?: boolean }): Promise<FetchLogoResult> => {
+      const res = await callFunction<FetchLogoResult>("scan-site", {
+        mode: "logo",
+        clientId,
+        ...(opts?.firecrawl ? { firecrawl: true } : {}),
+      });
       if (!res.ok) throw new Error(String(res.data?.error ?? "failed"));
       return res.data;
     },
@@ -383,16 +394,26 @@ export function useFetchLogoAgain(clientId: string | undefined) {
 /** What the toast says after "Fetch logo again". */
 export function fetchLogoMessage(r: FetchLogoResult): { title: string; detail?: string } {
   const added = r.logos === 1 ? "1 logo" : `${r.logos} logos`;
+  const markLine =
+    r.from === "instagram" || r.from === "tiktok"
+      ? `Mark from their ${r.from === "instagram" ? "Instagram" : "TikTok"} picture`
+      : "Mark updated";
+  const spent = r.credits ? ` · ${r.credits} credit${r.credits === 1 ? "" : "s"} used` : "";
   if (r.mark && r.logos)
-    return { title: "Found their logo", detail: `Mark updated · ${added} added` };
+    return { title: "Found their logo", detail: `${markLine} · ${added} added${spent}` };
   if (r.mark)
     return {
       title: "Found their logo",
-      detail: r.full ? "Mark updated · the brand already has 3 logos" : "Mark updated",
+      detail: `${markLine}${r.full ? " · the brand already has 3 logos" : ""}${spent}`,
     };
-  if (r.logos) return { title: "Found their logo", detail: `${added} added` };
+  if (r.logos) return { title: "Found their logo", detail: `${added} added${spent}` };
+  if (r.canScrape)
+    return {
+      title: "Couldn’t find a logo for free",
+      detail: `Firecrawl can try for ~${r.scrapeCredits ?? 1} credit, or upload one instead.`,
+    };
   return {
     title: "Couldn’t find a logo on their website",
-    detail: "Upload one instead.",
+    detail: `Upload one instead.${spent}`,
   };
 }

@@ -154,7 +154,7 @@ describe("search results", () => {
       domain: "carnabyandvine.com",
       why: "LA gift boxes",
     });
-    expect(rivals[1].why).toBe("Same kind of product, found in search");
+    expect(rivals[1].why).toBe("Gift baskets · Their site comes up for the same searches");
     expect(big).toEqual([]);
     expect(
       listicleBrands(
@@ -234,7 +234,7 @@ describe("Add client prompts stay small", () => {
     const { profileSystem, listicleSystem } = await import("./site-logic");
     const { discoverSystem, discoverUser, hopSystem } = await import("./discovery-logic");
     expect(profileSystem().length).toBeLessThan(2000);
-    expect(discoverSystem().length).toBeLessThan(1700); // + business model (26 Nov)
+    expect(discoverSystem().length).toBeLessThan(1800); // + business model (26 Nov), + specific why (2 Dec)
     expect(hopSystem().length).toBeLessThan(1000);
     expect(listicleSystem().length).toBeLessThan(500);
     const many = Array.from({ length: 20 }, () => ({
@@ -244,5 +244,19 @@ describe("Add client prompts stay small", () => {
     }));
     const client = { name: "A", domain: "a.com", description: "D", industry: "B", country: "US" };
     expect(discoverUser(client, many).length).toBeLessThan(20 * 301 + 120);
+  });
+});
+
+describe("brandName: fix 2 Dec (names, not page titles)", () => {
+  it("cuts a colon title down to the brand, using the domain", () => {
+    expect(
+      brandName({
+        title: "RetailMeNot: Save with Coupons, Promo Codes & Cash Back",
+        domain: "www.retailmenot.com",
+      }),
+    ).toBe("RetailMeNot");
+    expect(brandName({ brandName: "RetailMeNot", title: "RetailMeNot: Save with Coupons" })).toBe(
+      "RetailMeNot",
+    );
   });
 });

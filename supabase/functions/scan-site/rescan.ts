@@ -68,6 +68,7 @@ import {
 import {
   creditsGate,
   instagramHandle,
+  saveProfilePicture,
   MAX_LOGOS,
   MAX_PHOTOS,
   fetchSitePhotos,
@@ -423,6 +424,8 @@ async function photosStep(
       },
       credits,
     );
+  // Logo fix 2: the profile picture came free with this page; kept for "Fetch logo again".
+  await saveProfilePicture(admin, clientId, "instagram", result.avatar);
 
   const known = await knownAssets(admin, clientId, "photo");
   // Website photos found by the site step wait in the same "photos" change: they take room too.

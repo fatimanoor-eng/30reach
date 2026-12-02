@@ -5,6 +5,9 @@ import hop from "./fixtures/discovery-cc-hop.json";
 import followers from "./fixtures/discovery-cc-followers.json";
 import {
   assembleDiscovery,
+  brandNameFrom,
+  looksLikeArticle,
+  specificWhy,
   corpusOf,
   followerQuery,
   followersFromSnippets,
@@ -331,7 +334,8 @@ describe("relevance — The Krazy Coupon Lady (26 Nov)", () => {
       "Retailer with coupons · Digital coupons for its stores",
     );
     expect(rivals.find((r) => r.name === "Coupon Mom")?.why).toBe(
-      "Coupon platform · Same kind of product, found in search",
+      // Fix 2 Dec: no generic line; what they sell + where they were found.
+      "Coupon platform · Coupons · Their site comes up for the same searches",
     );
   });
 
@@ -477,5 +481,130 @@ describe("discovery fixes (2 Dec)", () => {
     expect(
       parseKnown(Array.from({ length: 12 }, (_, i) => `Brand ${i}`).join(","), null),
     ).toHaveLength(8);
+  });
+});
+
+// ───────────────────────────────────────────── fixes 2 Dec, round 2 (live test)
+describe("discovery fixes 2 Dec, round 2", () => {
+  it("a ranking article is never a rival (money.usnews.com “8 Best Coupon Sites”)", () => {
+    expect(
+      looksLikeArticle({
+        domain: "money.usnews.com",
+        title: "8 Best Coupon Sites of 2026",
+        url: "https://money.usnews.com/money/personal-finance/spending/articles/best-coupon-sites",
+      }),
+    ).toBe(true);
+    // A brand's blog ranking brands is an article too.
+    expect(
+      looksLikeArticle({
+        domain: "couponbrand.com",
+        title: "Top 10 cash back apps",
+        url: "https://couponbrand.com/blog/top-10-cash-back-apps",
+      }),
+    ).toBe(true);
+    // A brand's own pages are not, even with "best" in them.
+    expect(
+      looksLikeArticle({
+        domain: "giftshop.com",
+        title: "Best Gift Baskets in Los Angeles",
+        url: "https://giftshop.com/collections/best-gift-baskets-in-los-angeles",
+      }),
+    ).toBe(false);
+    expect(
+      looksLikeArticle({
+        domain: "retailmenot.com",
+        title: "RetailMeNot",
+        url: "https://www.retailmenot.com/",
+      }),
+    ).toBe(false);
+  });
+
+  it("publisher articles are dropped even when Groq calls them a competitor", () => {
+    const { rivals } = assembleDiscovery({
+      results: [
+        {
+          url: "https://money.usnews.com/money/personal-finance/spending/articles/best-coupon-sites",
+          title: "8 Best Coupon Sites",
+          description: "",
+          domain: "money.usnews.com",
+          blocked: false,
+        },
+        {
+          url: "https://www.retailmenot.com/",
+          title: "RetailMeNot: Save with Coupons, Promo Codes & Cash Back",
+          description: "",
+          domain: "retailmenot.com",
+          blocked: false,
+        },
+      ],
+      sort: {
+        results: [
+          { i: 0, kind: "competitor", name: "US News", group: "rival" },
+          {
+            i: 1,
+            kind: "competitor",
+            name: "RetailMeNot: Save with Coupons, Promo Codes",
+            group: "rival",
+            why: "Competitor",
+          },
+        ],
+      },
+      hop: null,
+      proposals: null,
+      clientDomain: "client.com",
+      corpus: "",
+      isBlocked: () => false,
+    });
+    expect(rivals.map((r) => r.name)).toEqual(["RetailMeNot"]);
+    expect(rivals[0].why).toBe("Their site comes up for the same searches");
+  });
+
+  it("brand names, not page titles", () => {
+    expect(
+      brandNameFrom("RetailMeNot: Save with Coupons, Promo Codes & Cash Back", "retailmenot.com"),
+    ).toBe("RetailMeNot");
+    expect(brandNameFrom("Home | Honey", "joinhoney.com")).toBe("Honey");
+    expect(brandNameFrom("Rakuten - Cash Back Deals & Coupons", "rakuten.com")).toBe("Rakuten");
+    expect(brandNameFrom("Worth a Penny", "worthepenny.com")).toBe("Worth a Penny");
+    expect(
+      brandNameFrom("Save money on every order with the best deals online today", "dealsite.com"),
+    ).toBe("Dealsite");
+  });
+
+  it("specific why lines: Groq's when it says something, else facts", () => {
+    expect(specificWhy("Cash-back coupons for the same shoppers", { about: "x", found: "y" })).toBe(
+      "Cash-back coupons for the same shoppers",
+    );
+    expect(
+      specificWhy("Same kind of product", {
+        about: "cash back on purchases",
+        found: "On “8 Best Coupon Sites” (usnews.com)",
+      }),
+    ).toBe("Cash back on purchases · On “8 Best Coupon Sites” (usnews.com)");
+    expect(specificWhy("A competitor", { about: "", found: "Named in the search results" })).toBe(
+      "Named in the search results",
+    );
+  });
+
+  it("list-page brands say which list they came from", () => {
+    const { rivals } = assembleDiscovery({
+      results: [],
+      sort: null,
+      hop: null,
+      proposals: null,
+      listBrands: [
+        {
+          name: "Honey",
+          domain: "joinhoney.com",
+          about: "browser coupon finder",
+          from: "8 Best Coupon Sites",
+          fromSite: "usnews.com",
+        },
+      ],
+      clientDomain: "client.com",
+      corpus: "",
+      isBlocked: () => false,
+    });
+    expect(rivals[0].why).toBe("Browser coupon finder · On “8 Best Coupon Sites” (usnews.com)");
   });
 });

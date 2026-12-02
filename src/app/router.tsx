@@ -54,6 +54,15 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
             Component: m.StudioTemplatesPage,
           })),
       },
+      {
+        // Studio spike (2 Dec): FLUX backgrounds, design as code, smart crop.
+        path: "dev/studio-spike",
+        HydrateFallback: () => null,
+        lazy: () =>
+          import("../features/dev/StudioSpikePage").then((m) => ({
+            Component: m.StudioSpikePage,
+          })),
+      },
     ]
   : [];
 

@@ -54,6 +54,7 @@ import {
   validSort,
 } from "../_shared/discovery-logic.ts";
 import {
+  baseDomain,
   blockerFor,
   cleanResults,
   domainOf,
@@ -234,7 +235,13 @@ export default {
       const listHosts = new Set<string>();
       const extra: string[] = [];
       type Hop = Parameters<typeof assembleDiscovery>[0]["hop"];
-      type ListBrand = { name: string; domain: string; about: string };
+      type ListBrand = {
+        name: string;
+        domain: string;
+        about: string;
+        from?: string;
+        fromSite?: string;
+      };
       const pass = (hop: Hop, listBrands: ListBrand[] = []) => {
         corpus = corpusOf(raw, extra);
         return assembleDiscovery({
@@ -332,7 +339,17 @@ export default {
         if (brands.ok) {
           for (const b of listicleBrands(brands.value, listHosts, clientDomain, isBlocked)) {
             if (!listBrands.some((x) => x.domain === b.domain))
-              listBrands.push({ name: b.name, domain: b.domain, about: b.about });
+              listBrands.push({
+                name: b.name,
+                domain: b.domain,
+                about: b.about,
+                // Fix 2 Dec: the why names the list ("On “8 Best Coupon Sites” · usnews.com").
+                from: page.title
+                  .split(/\s[|–—-]\s/)[0]
+                  .trim()
+                  .slice(0, 50),
+                fromSite: baseDomain(page.domain),
+              });
           }
         }
         // Re-run either way: the page's text can name Groq's proposals (and a named competitor's site).
