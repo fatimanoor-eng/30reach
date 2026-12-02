@@ -364,7 +364,7 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   const phone = (page.viewportSize()?.width ?? 0) < 1200;
   // Phones / tablets: the canvas is a drawer ("‹ Chat" on phones, ✕ on tablets).
   const closeCanvas = async () => {
-    await page.getByRole("button", { name: isPhone(page) ? "Chat" : "Close" }).click();
+    await page.getByRole("button", { name: isPhone(page) ? "Chat" : "Close", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
   };
   await ready(page, "/studio");
@@ -534,6 +534,65 @@ test("live-test fixes: every photo and scene, upload, readable picker, inspirati
     "href",
     new RegExp(`/studio/chat/${CHAT_ID(1)}$`),
   );
+});
+
+test("chat history: the history icon lists this client's chats, opens another, New chat", async ({
+  page,
+}, info) => {
+  const s = await setup(page);
+  const chat = (n: number, title: string, hoursAgo: number) => ({
+    id: CHAT_ID(n),
+    client_id: "client-1",
+    title,
+    platform: "instagram",
+    size: "4:5",
+    visual_id: null,
+    created_at: new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString(),
+    updated_at: new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString(),
+  });
+  s.chats.push(
+    chat(1, "Black Friday post, big 40% off", 1),
+    chat(2, "Myth or fact: sleep and recovery", 30),
+    chat(3, "Heart Month carousel", 24 * 6),
+  );
+  const said = (n: number, chatId: string, body: string) => ({
+    id: `h-${n}`,
+    chat_id: chatId,
+    role: "user",
+    body,
+    chips: null,
+    options: null,
+    change: null,
+    visual_id: null,
+    before: null,
+    scene: null,
+    photo: null,
+    created_at: NOW.toISOString(),
+  });
+  s.messages.push(
+    said(1, CHAT_ID(1), "Black Friday post, big 40% off"),
+    said(2, CHAT_ID(2), "Myth or fact: sleep and recovery"),
+  );
+  await ready(page, `/studio/chat/${CHAT_ID(1)}`);
+  await page.getByRole("button", { name: "Chat history" }).click();
+  const drawer = page.getByRole("dialog", { name: "Chats" });
+  await expect(drawer).toBeVisible();
+  const list = drawer.getByRole("list", { name: "Chats with Blip" });
+  await expect(list.getByRole("link")).toHaveCount(3);
+  await expect(list.getByRole("link", { name: /Black Friday post/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(drawer.getByRole("link", { name: "New chat" })).toHaveAttribute("href", /\/studio$/);
+  await settle(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(drawer).toHaveScreenshot(`studio-chat-history-${info.project.name}.png`);
+
+  await list.getByRole("link", { name: /Myth or fact/ }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/studio/chat/${CHAT_ID(2)}$`));
+  await expect(page.getByText("Myth or fact: sleep and recovery").first()).toBeVisible();
+  await expect(page.getByText("Black Friday post, big 40% off")).toHaveCount(0);
 });
 
 test("19b / M28 making a post: options, edit, versions, attach to card", async ({ page }, info) => {

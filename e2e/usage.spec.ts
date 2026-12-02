@@ -110,9 +110,23 @@ async function setup(page: Page) {
 
 test("Usage like 17 / M20: meters, per client, credits by week", async ({ page }, info) => {
   await setup(page);
+  // Studio scenes (2 Dec): 12 made today → 45 of about 57 left (Workers AI's 10,000 free units a day).
+  await page.route("**/rest/v1/usage_events**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([{ units: 173 * 12 }]),
+    }),
+  );
   await ready(page, "/usage");
   await expect(page.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await expect(page.getByText("588 left of 1,000").locator("visible=true").first()).toBeVisible();
+  const scenes = page
+    .getByRole("region", { name: "Free-tier meters" })
+    .getByRole("meter", { name: "Scenes today" });
+  await expect(scenes).toHaveAttribute("aria-valuetext", "45 of about 57 left");
+  await expect(scenes.locator("div")).toHaveClass(/bg-ink/);
+  await expect(page.getByText("Resets at midnight UTC", { exact: true })).toBeVisible();
   await expect(page.getByText("Firecrawl credits by week")).toBeVisible();
   await expect(page.getByText(/Other: 260 credits/)).toBeVisible();
   await expect(page.getByRole("button", { name: /Week of 23 Nov: 152 credits/ })).toBeVisible();
@@ -235,6 +249,13 @@ test("deleted clients, unfinished scans and By person (27 Nov)", async ({ page }
       }),
     }),
   );
+  await page.route("**/rest/v1/usage_events**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([{ units: 173 * 52 }]),
+    }),
+  );
   await ready(page, "/usage");
   const rows = page.getByText("Old Co (deleted)").locator("visible=true");
   await expect(rows.first()).toBeVisible();
@@ -249,6 +270,13 @@ test("deleted clients, unfinished scans and By person (27 Nov)", async ({ page }
   await expect(
     people.getByText("Not recorded (before 27 Nov)").locator("visible=true").first(),
   ).toBeVisible();
+  // Scenes: 52 of 57 made today → 5 left, under 10% → amber "Running low".
+  const scenes = page
+    .getByRole("region", { name: "Free-tier meters" })
+    .getByRole("meter", { name: "Scenes today" });
+  await expect(scenes).toHaveAttribute("aria-valuetext", "5 of about 57 left");
+  await expect(scenes.locator("div")).toHaveClass(/bg-amber/);
+  await expect(page.getByText("Running low · Resets at midnight UTC")).toBeVisible();
   // Meters: ink by default (no yellow), amber only when low.
   const bar = page
     .getByRole("region", { name: "Free-tier meters" })
