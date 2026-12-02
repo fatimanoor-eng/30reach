@@ -11,8 +11,8 @@ export const messagesKey = (chatId: string | undefined) => ["studio_messages", c
 export const scenesKey = ["scenes_today"] as const;
 
 const CHAT_COLUMNS = "id, client_id, title, platform, size, visual_id, created_at, updated_at";
-const MESSAGE_COLUMNS =
-  "id, chat_id, role, body, chips, options, change, visual_id, before, scene, photo, created_at";
+// Every column ("*"): works before and after the inspiration column arrives (migration 20261216).
+const MESSAGE_COLUMNS = "*";
 
 /** This client's chats, newest first ("Recent" on 19m). */
 export function useChats(clientId: string | undefined, limit = 5) {
@@ -105,6 +105,8 @@ export type TurnInput = {
   photo?: AssetRef | null;
   cardId?: string | null;
   open?: { visualId: string; spec: VisualSpec } | null;
+  /** Live test: an inspiration image (JPEG data URL, ≤ 768 px). */
+  inspiration?: string | null;
 };
 export type TurnResult = {
   chatId: string;
@@ -127,6 +129,7 @@ export function useSendTurn() {
         ...(input.photo ? { photo: input.photo } : {}),
         ...(input.cardId ? { cardId: input.cardId } : {}),
         ...(input.open ? { open: input.open } : {}),
+        ...(input.inspiration ? { inspiration: input.inspiration } : {}),
       });
       if (!res.ok)
         throw new TurnError(

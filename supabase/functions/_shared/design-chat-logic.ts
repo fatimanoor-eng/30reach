@@ -206,6 +206,8 @@ export function turnUser(o: {
   open: string | null;
   history: readonly { role: "user" | "blip"; body: string }[];
   card?: string | null;
+  /** Live test: the inspiration image, described (never the image itself). */
+  inspiration?: string | null;
   attached: boolean;
   brandPhotos: number;
   size: string;
@@ -215,6 +217,7 @@ export function turnUser(o: {
     o.brief,
     `Making: ${o.platform}, ${o.size}. Brand photos: ${o.brandPhotos}. Attached photo: ${o.attached ? "yes" : "no"}.`,
     o.card ? `From the calendar card: ${o.card}` : "",
+    o.inspiration ?? "",
     o.open ?? "No post open yet.",
     o.history.length
       ? `Earlier:\n${o.history.map((h) => `${h.role === "user" ? "They" : "Blip"}: ${clip(h.body, 160)}`).join("\n")}`
@@ -305,12 +308,17 @@ export function validateTurn(
     scenes: boolean;
     /** The brand's palette: a bg that is one of its own colours becomes the matching style. */
     palette?: readonly { role: string; hex: string }[];
+    /** Live test: an inspiration image's design steers the options (its template, its kind of picture). */
+    inspiration?: Inspiration | null;
   },
 ): Turn | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const reply = str(r.reply, 300);
-  const scene = o.scenes ? str(r.scene, 300) : "";
+  // An inspiration with a photo and no scene from Blip: its own scene idea (still only when scenes are on).
+  const scene = o.scenes
+    ? str(r.scene, 300) || (o.inspiration?.hasPhoto ? o.inspiration.scene : "")
+    : "";
   const photos = { ...o.photos, scene: !!scene };
   let mode = r.mode === "edit" ? "edit" : r.mode === "answer" ? "answer" : "options";
   if (mode === "edit" && !o.hasOpen) mode = "options";
@@ -323,7 +331,8 @@ export function validateTurn(
   let posts: Draft[] = [];
   if (mode === "edit") posts = edits.slice(0, 1);
   else if (mode === "options") {
-    const words = cleanWords(r.words, edits, photos);
+    const found = cleanWords(r.words, edits, photos);
+    const words = found && o.inspiration ? steerWords(found, o.inspiration, photos.scene) : found;
     posts = words ? optionsFromWords(words, photos, o.palette ?? []) : [];
   }
   if (mode !== "answer" && !posts.length) return null;
@@ -448,7 +457,7 @@ export function optionsFromWords(
     photo: "none",
   }));
   const asked = w.bg; // an asked-for colour goes on Blip's pick only; the others show the brand's styles
-  return layouts.slice(0, MAX_OPTIONS).map((layout, i) => {
+  const drafts = layouts.slice(0, MAX_OPTIONS).map((layout, i) => {
     const photo: PhotoPick =
       layout === "photo"
         ? picture
@@ -478,6 +487,44 @@ export function optionsFromWords(
     };
     return paletteBg(draft, palette);
   });
+  return withPictures(drafts, w, photos);
+}
+
+/** How many of the 4 options show a picture when there is one to show (live test, 2 Dec). */
+export const MIN_PICTURE_OPTIONS = 2;
+
+/**
+ * Live test (2 Dec): the first options were all words on flat colour. When a picture is available (the one
+ * attached, a scene, brand photos), at least 2 options use one: the photo template counts; then a statement
+ * (or number / quote / list) gets it as a background. Blip's own pick (option 1) stays as it chose.
+ */
+export function withPictures(
+  drafts: Draft[],
+  w: Pick<Words, "photo">,
+  photos: { attached: boolean; brand: boolean; scene: boolean },
+): Draft[] {
+  const source: PhotoPick | null =
+    w.photo !== "none"
+      ? w.photo
+      : photos.scene
+        ? "scene"
+        : photos.attached
+          ? "attached"
+          : photos.brand
+            ? "brand"
+            : null;
+  if (!source) return drafts;
+  let count = drafts.filter((d) => d.slides[0].photo !== "none").length;
+  const out = drafts.map((d) => ({ ...d, slides: [...d.slides] }));
+  for (const layout of ["cover", "number", "quote", "list"] as const) {
+    for (let i = 1; i < out.length && count < MIN_PICTURE_OPTIONS; i++) {
+      const first = out[i].slides[0];
+      if (first.layout !== layout || first.photo !== "none") continue;
+      out[i].slides[0] = { ...first, photo: source };
+      count++;
+    }
+  }
+  return out;
 }
 
 /** A short chat title from the first message ("Black Friday post, big 40% off"). */
@@ -519,4 +566,90 @@ export function resolvePhotos(
     return { ...s, layout, photo };
   });
   return { style: d.style, bg: d.bg, slides };
+}
+
+// ───────────────────────────────────────────── inspiration images (live test, 2 Dec)
+//
+// "Redesign this in our brand": the vision model (qwen3.8-27b, free: ~8K tokens in and 1K out a minute)
+// reads the image's DESIGN only (layout, hierarchy, mood, photo style). The image is never stored; only this
+// short description is kept with the message. Words, logos and brand names in it are never transcribed.
+
+export type Inspiration = {
+  layout: Layout;
+  hierarchy: string;
+  mood: string;
+  photoStyle: string;
+  scene: string;
+  hasPhoto: boolean;
+  bigNumber: boolean;
+};
+
+/** The browser's JPEG data URL, ≤ 768 px on the long side (~700 tokens). */
+export const MAX_INSPIRATION_CHARS = 900_000;
+export const INSPIRATION_TOKENS = 350;
+
+export const INSPIRATION_SCHEMA = {
+  name: "inspiration",
+  schema: obj({
+    layout: { type: "string", enum: [...LAYOUTS] },
+    hierarchy: S,
+    mood: S,
+    photo_style: S,
+    scene: S,
+    has_photo: { type: "boolean" },
+    big_number: { type: "boolean" },
+  }),
+};
+
+export function inspirationSystem(): string {
+  return [
+    "You describe the DESIGN of a social media post image so an art director can make a new, different post in another brand's style. JSON only.",
+    "Never copy, quote or transcribe any words, numbers, logos or brand names you see. Describe shapes, sizes, positions, colours in plain words.",
+    "layout: the closest of cover (one big statement), quote (a quote or myth), number (a big number), list (several points), photo (a photo with words below), point (a carousel slide).",
+    "hierarchy: one sentence on what is biggest and how the eye moves. mood: 3–6 words. photo_style: one sentence on the photo (or 'no photo'). scene: one sentence describing a similar background picture with no people's faces and no text, or '' if there's no photo. has_photo, big_number: true or false.",
+  ].join("\n");
+}
+
+const unquoted = (v: unknown, n: number) =>
+  str(v, n)
+    .replace(/["“”'‘’][^"“”'‘’]{0,120}["“”'‘’]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function validateInspiration(raw: unknown): Inspiration | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const layout = (LAYOUTS as readonly string[]).includes(String(r.layout))
+    ? (r.layout as Layout)
+    : "cover";
+  const out: Inspiration = {
+    layout: layout === "point" ? "cover" : layout,
+    hierarchy: unquoted(r.hierarchy, 200),
+    mood: unquoted(r.mood, 60),
+    photoStyle: unquoted(r.photo_style, 200),
+    scene: unquoted(r.scene, 240),
+    hasPhoto: r.has_photo === true,
+    bigNumber: r.big_number === true,
+  };
+  return out.hierarchy || out.mood ? out : null;
+}
+
+/** The inspiration as a few lines for the design turn (~60 tokens). */
+export function inspirationBrief(i: Inspiration): string {
+  return [
+    "Inspiration image (take the idea only; never copy its words, logos or brand; make it in this brand's colours, fonts and voice):",
+    `closest template ${i.layout}; ${i.hierarchy}`,
+    `mood: ${i.mood}; photo: ${i.photoStyle || "none"}${i.bigNumber ? "; a big number leads" : ""}`,
+  ].join("\n");
+}
+
+/**
+ * The inspiration steers the 4 options: its template first (when the words can fill it), and a picture
+ * like its photo (a scene, else a brand photo) when it had one and Blip chose none.
+ */
+export function steerWords(w: Words, i: Inspiration, scenes: boolean): Words {
+  const lead = i.layout === "number" && !w.number ? w.lead : i.layout;
+  const photo: PhotoPick =
+    w.photo !== "none" || !i.hasPhoto ? w.photo : scenes && i.scene ? "scene" : "brand";
+  return { ...w, lead, photo };
 }

@@ -9,9 +9,8 @@ import { useEventRules } from "../calendar/useEventRules";
 import { useIdeas } from "../ideas/ideas-api";
 import { BlipComposer } from "./BlipComposer";
 import { type ComposerSettings, DEFAULT_SETTINGS } from "./composer-settings";
-import { useChats, useScenesLeft } from "./chat-api";
+import { type TurnInput, useChats, useScenesLeft } from "./chat-api";
 import { useCardVisuals } from "./studio-api";
-import { useBlipSend } from "./useBlipSend";
 import { formatFor } from "./visual-spec";
 import type { Platform } from "../../lib/platforms";
 
@@ -31,7 +30,6 @@ export function BlipStart() {
   const [settings, setSettings] = useState<ComposerSettings>(DEFAULT_SETTINGS);
   const scenes = useScenesLeft();
   const chats = useChats(clientId, 5);
-  const blip = useBlipSend((r) => navigate(path(`/studio/chat/${r.chatId}`)));
 
   // Smart starts.
   const today = format(new Date(), "yyyy-MM-dd");
@@ -54,17 +52,20 @@ export function BlipStart() {
   const ideas = useIdeas();
   const idea = (ideas.data ?? []).find((i) => i.note?.trim());
 
+  /** Live test (2 Dec): straight into the conversation; it shows the message and Blip thinking at once. */
   function send(message: string, extra: Partial<ComposerSettings> = {}) {
     if (!clientId) return;
     const s = { ...settings, ...extra };
-    blip.send({
+    const turn: TurnInput = {
       clientId,
       message,
       size: s.size,
       platform: s.platform,
       photo: s.photo,
       cardId: s.card?.id ?? null,
-    });
+      inspiration: s.inspiration,
+    };
+    navigate(path("/studio/chat/new"), { state: { turn } });
   }
 
   const starts: { title: string; detail: string; go: () => void }[] = [];
@@ -114,30 +115,12 @@ export function BlipStart() {
           settings={settings}
           onSettings={setSettings}
           onSend={(m) => send(m)}
-          busy={blip.busy}
-          wait={blip.wait}
-          onCancelWait={blip.cancel}
+          busy={false}
+          wait={null}
+          onCancelWait={() => undefined}
           autoFocus
           large
         />
-        {(blip.thinking || blip.error) && (
-          <p role="status" className="mt-3 px-1 text-body-sm text-muted">
-            {blip.error ? (
-              <>
-                {blip.error}{" "}
-                <button
-                  type="button"
-                  className="font-medium text-ink underline"
-                  onClick={blip.retry}
-                >
-                  Try again
-                </button>
-              </>
-            ) : (
-              "Blip’s working on it…"
-            )}
-          </p>
-        )}
       </div>
 
       {starts.length > 0 && (
@@ -147,7 +130,6 @@ export function BlipStart() {
               <button
                 type="button"
                 onClick={s.go}
-                disabled={blip.busy}
                 className="flex h-full min-h-18 w-full flex-col gap-1 rounded-card border border-line bg-surface px-4 py-3 text-left hover:border-ink/30 disabled:opacity-50"
               >
                 <span className="text-body-sm font-medium">{s.title}</span>

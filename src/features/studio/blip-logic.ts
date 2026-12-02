@@ -37,6 +37,8 @@ export type ChatMessage = {
   before: VisualSpec | null;
   scene: AssetRef | null;
   photo: AssetRef | null;
+  /** Live test: an inspiration image's design, as Blip read it (the image itself is never kept). */
+  inspiration?: { layout: string; mood: string; hierarchy: string } | null;
   created_at: string;
 };
 

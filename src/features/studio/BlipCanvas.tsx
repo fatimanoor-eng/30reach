@@ -39,7 +39,16 @@ const day = (iso: string) => new Date(`${iso}T12:00:00`);
  * Versions, the post (slide by slide for carousels), the checks Studio can work out itself, then Attach to a
  * card, Edit by hand (the full post maker, 19b) and Download.
  */
-export function BlipCanvas({ row, option }: { row: VisualRow; option: number | null }) {
+export function BlipCanvas({
+  row,
+  option,
+  chatId,
+}: {
+  row: VisualRow;
+  option: number | null;
+  /** The chat it's open in: Edit by hand comes back to it ("Back to chat"). */
+  chatId?: string;
+}) {
   const spec = row.spec;
   const navigate = useNavigate();
   const path = useClientPath();
@@ -191,7 +200,7 @@ export function BlipCanvas({ row, option }: { row: VisualRow; option: number | n
             {attach.isPending ? "Attaching…" : "Attach to a card"}
           </Button>
         )}
-        <Link to={path(`/studio/${row.id}`)} className={ghost}>
+        <Link to={path(`/studio/${row.id}${chatId ? `?chat=${chatId}` : ""}`)} className={ghost}>
           <Pencil size={16} aria-hidden="true" />
           Edit by hand
         </Link>

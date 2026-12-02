@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   canMakeScene,
   chatTitle,
+  inspirationBrief,
+  inspirationSystem,
+  validateInspiration,
   postFacts,
   resolvePhotos,
   scenePrompt,
@@ -186,6 +189,26 @@ describe("Design with Blip: 4 options from Blip's words", () => {
     expect(turn(WORDS({ bg: "#9DB0A0" })).posts[0]).toMatchObject({ style: "brand", bg: null });
   });
 
+  it("live test: at least 2 of the 4 options show a picture when there is one", () => {
+    const t = turn(WORDS({ lead: "cover", number: "", items: [] }));
+    expect(t.posts.filter((p) => p.slides[0].photo !== "none").length).toBeGreaterThanOrEqual(2);
+    // Blip's own pick stays as it chose (flat colour here)
+    expect(t.posts[0].slides[0].photo).toBe("none");
+    // no pictures anywhere: nothing to add
+    const none = validateTurn(
+      {
+        reply: "Four.",
+        chips: [],
+        mode: "options",
+        words: WORDS({ lead: "cover" }),
+        posts: [],
+        scene: "",
+      },
+      { hasOpen: false, photos: { attached: false, brand: false }, scenes: false },
+    )!;
+    expect(none.posts.every((p) => p.slides[0].photo === "none")).toBe(true);
+  });
+
   it("carousel lines become point slides on every option", () => {
     const t = turn(WORDS({ slides: ["It’s a medical treatment.", "You still build habits."] }));
     expect(t.posts.every((p) => p.slides.length === 3 && p.slides[2].layout === "point")).toBe(
@@ -290,5 +313,60 @@ describe("Design with Blip: the brief stays small (~1K tokens a turn)", () => {
   it("chat titles are short", () => {
     expect(chatTitle("Black Friday post, big 40% off")).toBe("Black Friday post, big 40% off");
     expect(chatTitle("A".repeat(10) + " " + "word ".repeat(30)).length).toBeLessThanOrEqual(58);
+  });
+});
+
+describe("Design with Blip: inspiration images (live test)", () => {
+  const raw = {
+    layout: "photo",
+    hierarchy: 'A big headline "SHOP NOW AT ACME" over a photo, small logo top left.',
+    mood: "warm, airy, editorial",
+    photo_style: "Soft daylight lifestyle photo of a kitchen.",
+    scene: "A sunlit kitchen counter with fresh greens, no people.",
+    has_photo: true,
+    big_number: false,
+  };
+
+  it("keeps the design, drops any quoted words", () => {
+    const i = validateInspiration(raw)!;
+    expect(i.layout).toBe("photo");
+    expect(i.hierarchy).not.toContain("ACME");
+    expect(i.hierarchy).toMatch(/A big headline over a photo/);
+    expect(inspirationBrief(i)).toContain("never copy its words, logos or brand");
+    expect(validateInspiration({ layout: "cover" })).toBeNull();
+  });
+
+  it("steers the options: its template first, a scene like its photo", () => {
+    const t = validateTurn(
+      {
+        reply: "Here it is in OBU's colours.",
+        chips: [],
+        mode: "options",
+        words: WORDS({ lead: "cover", number: "", items: [] }),
+        posts: [],
+        scene: "",
+      },
+      { hasOpen: false, photos: PHOTOS, scenes: true, inspiration: validateInspiration(raw) },
+    )!;
+    expect(t.posts[0].slides[0]).toMatchObject({ layout: "photo", photo: "scene" });
+    expect(t.scene).toBe("A sunlit kitchen counter with fresh greens, no people.");
+    // scenes off: a brand photo instead, no scene
+    const off = validateTurn(
+      {
+        reply: "Here.",
+        chips: [],
+        mode: "options",
+        words: WORDS({ lead: "cover" }),
+        posts: [],
+        scene: "",
+      },
+      { hasOpen: false, photos: PHOTOS, scenes: false, inspiration: validateInspiration(raw) },
+    )!;
+    expect(off.scene).toBeNull();
+    expect(off.posts[0].slides[0]).toMatchObject({ layout: "photo", photo: "brand" });
+  });
+
+  it("the vision prompt never asks for the image's words", () => {
+    expect(inspirationSystem()).toMatch(/Never copy, quote or transcribe/);
   });
 });

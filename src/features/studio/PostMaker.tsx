@@ -1,7 +1,7 @@
 import { format } from "date-fns";
 import { ChevronLeft, Plus } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BlipIdle } from "../../components/blip/BlipPoses";
 import { BottomSheet } from "../../components/BottomSheet";
@@ -99,6 +99,13 @@ function Maker({ row }: { row: VisualRow }) {
   const path = useClientPath();
   const toast = useToast();
   const draft = useAutoSave(row);
+  // Live test (2 Dec): opened with "Edit by hand" from a Blip chat → "Back to chat" (Blip then carries on
+  // from the hand-edited version: the chat reloads the post).
+  const [params] = useSearchParams();
+  const fromChat = params.get("chat");
+  const chatPath =
+    fromChat && /^[0-9a-f-]{36}$/i.test(fromChat) ? path(`/studio/chat/${fromChat}`) : null;
+
   const spec = draft.spec;
   const [slide, setSlide] = useState(0);
   const at = Math.min(slide, spec.slides.length - 1);
@@ -267,7 +274,7 @@ function Maker({ row }: { row: VisualRow }) {
       <>
         <div className="mb-3 flex items-center justify-between">
           <Link
-            to={path("/studio")}
+            to={chatPath ?? path("/studio")}
             onClick={(e) => {
               if (step > 1) {
                 e.preventDefault();
@@ -276,7 +283,8 @@ function Maker({ row }: { row: VisualRow }) {
             }}
             className="inline-flex min-h-11 items-center gap-1 text-body-sm text-muted"
           >
-            <ChevronLeft size={16} aria-hidden="true" /> Back
+            <ChevronLeft size={16} aria-hidden="true" />{" "}
+            {chatPath && step === 1 ? "Back to chat" : "Back"}
           </Link>
           <button
             type="button"
@@ -381,6 +389,15 @@ function Maker({ row }: { row: VisualRow }) {
   // ─────────────────────────────── tablet and desktop (19b)
   return (
     <>
+      {chatPath && (
+        <Link
+          to={chatPath}
+          className="mb-2 -ml-2 inline-flex min-h-11 items-center gap-1 px-2 text-body-sm text-muted hover:text-ink md:min-h-8"
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+          Back to chat
+        </Link>
+      )}
       <PageHeader
         title={row.title}
         crumbs={["Studio"]}

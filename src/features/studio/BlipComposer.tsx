@@ -1,15 +1,28 @@
 import { addDays, format } from "date-fns";
-import { ArrowUp, CalendarDays, Image as ImageIcon, X } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { ArrowUp, CalendarDays, Image as ImageIcon, Sparkles, Upload, X } from "lucide-react";
+import {
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { ModalPresence } from "../../components/ModalPresence";
 import { ResponsiveDialog } from "../../components/ResponsiveDialog";
 import { PLATFORM_ICON, PLATFORM_NAME, type Platform } from "../../lib/platforms";
 import { useClient } from "../../lib/useClient";
 import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
-import { useAssetUrls, useBrandAssets } from "../brand/brand-api";
+import {
+  type BrandAsset,
+  BrandError,
+  useAddAsset,
+  useAssetUrls,
+  useBrandAssets,
+} from "../brand/brand-api";
 import type { CalendarCard } from "../calendar/calendar-ui";
 import { useCalendarCards } from "../calendar/cards-api";
-import { type ComposerSettings } from "./composer-settings";
+import { type ComposerSettings, inspirationFrom } from "./composer-settings";
 import type { SizeId } from "./render/spec";
 import { useCardVisuals } from "./studio-api";
 import { type AssetRef, formatFor } from "./visual-spec";
@@ -69,6 +82,19 @@ export function BlipComposer({
     onSend(message);
     setText("");
   }
+  /** Live test: paste an image (from Pinterest, a screenshot…) to use it as inspiration. */
+  async function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const item = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"));
+    const file = item?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    const inspiration = await inspirationFrom(file);
+    if (inspiration) {
+      onSettings({ ...settings, inspiration });
+      if (!text.trim()) setText("Redesign this in our brand");
+    }
+  }
+
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -76,8 +102,14 @@ export function BlipComposer({
     }
   }
 
-  const chip =
-    "inline-flex min-h-11 items-center gap-1 rounded-full bg-soft px-2 text-small font-medium whitespace-nowrap text-ink hover:bg-line/60 md:min-h-8 md:gap-1.5 md:px-3";
+  const chipBase =
+    "inline-flex min-h-11 items-center gap-1 rounded-full px-2 text-small font-medium whitespace-nowrap md:min-h-8 md:gap-1.5 md:px-3";
+  const chip = `${chipBase} bg-soft text-ink hover:bg-line/60`;
+  // Selected (Platform · size): the app's selected style, ink with white words (AA).
+  const choice = (on: boolean) =>
+    on
+      ? `${chipBase} bg-ink text-white`
+      : `${chipBase} border border-line bg-surface text-ink hover:bg-soft`;
   return (
     <form
       onSubmit={submit}
@@ -94,6 +126,7 @@ export function BlipComposer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
+          onPaste={(e) => void onPaste(e)}
           rows={large ? 2 : 1}
           maxLength={1200}
           placeholder={placeholder}
@@ -110,6 +143,27 @@ export function BlipComposer({
           </button>
         )}
       </div>
+      {settings.inspiration && (
+        <div className="mt-2 flex items-center gap-2 px-1">
+          <img
+            src={settings.inspiration}
+            alt="Inspiration image"
+            className="size-12 rounded-control object-cover ring-1 ring-line"
+          />
+          <span className="text-small text-muted">
+            Inspiration: Blip takes the idea in the brand’s colours and fonts; its words and logos
+            aren’t copied.
+          </span>
+          <button
+            type="button"
+            aria-label="Remove the inspiration image"
+            onClick={() => onSettings({ ...settings, inspiration: null })}
+            className="ml-auto inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted hover:text-ink md:size-8"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {wait !== null && (
         <p role="status" className="mt-2 flex items-center gap-3 px-1 text-small text-muted">
           Blip needs a moment (Groq’s per-minute limit). Sending again in {wait} s.
@@ -122,7 +176,11 @@ export function BlipComposer({
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 md:gap-2">
           <button type="button" className={chip} onClick={() => setTool("photo")}>
             <ImageIcon size={14} aria-hidden="true" />
-            {settings.photo ? "Photo added" : "Photo"}
+            {settings.photo
+              ? "Photo added"
+              : settings.inspiration
+                ? "Photo · inspiration"
+                : "Photo"}
           </button>
           {settings.photo && (
             <button
@@ -177,6 +235,11 @@ export function BlipComposer({
             onSettings({ ...settings, photo });
             setTool(null);
           }}
+          onInspiration={(inspiration) => {
+            onSettings({ ...settings, inspiration });
+            if (!text.trim()) setText("Redesign this in our brand");
+            setTool(null);
+          }}
         />
       </ModalPresence>
       <ModalPresence open={tool === "size"}>
@@ -198,7 +261,7 @@ export function BlipComposer({
                     type="button"
                     aria-pressed={on}
                     onClick={() => onSettings({ ...settings, platform: p })}
-                    className={`${chip} ${on ? "bg-ink text-white hover:bg-ink" : ""}`}
+                    className={choice(on)}
                   >
                     <Icon className="size-3.5" aria-hidden="true" />
                     {PLATFORM_NAME[p]}
@@ -218,7 +281,7 @@ export function BlipComposer({
                     type="button"
                     aria-pressed={on}
                     onClick={() => onSettings({ ...settings, size: s.id })}
-                    className={`${chip} ${on ? "bg-ink text-white hover:bg-ink" : ""}`}
+                    className={choice(on)}
                   >
                     {s.label}
                   </button>
@@ -255,55 +318,160 @@ function PhotoPicker({
   onClose,
   value,
   onPick,
+  onInspiration,
 }: {
   open: boolean;
   onClose: () => void;
   value: AssetRef | null;
   onPick: (photo: AssetRef) => void;
+  onInspiration: (dataUrl: string) => void;
 }) {
   const client = useClient();
   const assets = useBrandAssets(client.data?.id);
-  const photos = (assets.data ?? []).filter((a) => a.kind === "photo").slice(0, 24);
-  const urls = useAssetUrls(photos);
+  const add = useAddAsset(client.data?.id);
+  const file = useRef<HTMLInputElement>(null);
+  const insp = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  // Every brand photo and every scene Blip made (newest scenes first).
+  const photos = (assets.data ?? []).filter((a) => a.kind === "photo");
+  const scenes = (assets.data ?? [])
+    .filter((a) => a.kind === "scene")
+    .sort((x, y) => y.created_at.localeCompare(x.created_at));
+  const urls = useAssetUrls([...photos, ...scenes]);
+
+  async function upload(f: File | undefined) {
+    if (!f) return;
+    setProblem(null);
+    try {
+      const ref = await add.mutateAsync({ kind: "photo", file: f });
+      if (ref) onPick(ref);
+    } catch (e) {
+      setProblem(
+        e instanceof BrandError && e.code === "too_many_photos"
+          ? "The brand already has 24 photos. Remove one on the Brand page first."
+          : "Couldn’t upload that picture. Try a JPEG or PNG.",
+      );
+    }
+  }
+
+  const grid = (list: BrandAsset[], label: string) => (
+    <ul aria-label={label} className="grid grid-cols-3 gap-2 md:grid-cols-4">
+      {list.map((p, i) => {
+        const on = value?.path === p.path;
+        return (
+          <li key={p.id}>
+            <button
+              type="button"
+              aria-pressed={on}
+              aria-label={p.alt || `${label} ${i + 1}`}
+              onClick={() => onPick({ bucket: p.bucket, path: p.path })}
+              className={`block aspect-square w-full overflow-hidden rounded-control bg-soft ${on ? "ring-2 ring-ink" : "ring-1 ring-line"}`}
+            >
+              {urls.data?.get(p.path) && (
+                <img src={urls.data.get(p.path)} alt="" className="h-full w-full object-cover" />
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <ResponsiveDialog
       open={open}
       onClose={onClose}
       title="Add a photo"
-      description="One of the brand’s photos. Add more on the Brand page."
+      description="A brand photo, a scene Blip made, or one from your computer."
     >
-      {assets.isPending ? (
-        <p aria-busy="true" className="text-body-sm text-muted">
-          Loading the photos…
+      <div className="flex max-h-[55dvh] flex-col gap-4 overflow-y-auto pr-1">
+        {assets.isPending ? (
+          <p aria-busy="true" className="text-body-sm text-muted">
+            Loading the photos…
+          </p>
+        ) : (
+          <>
+            <section aria-labelledby="pick-photos">
+              <h3 id="pick-photos" className="mb-2 mono-label text-muted">
+                Brand photos · {photos.length}
+              </h3>
+              {photos.length ? (
+                grid(photos, "Brand photo")
+              ) : (
+                <p className="text-body-sm text-muted">No brand photos yet.</p>
+              )}
+            </section>
+            {scenes.length > 0 && (
+              <section aria-labelledby="pick-scenes">
+                <h3 id="pick-scenes" className="mb-2 mono-label text-muted">
+                  Scenes · {scenes.length}
+                </h3>
+                {grid(scenes, "Scene")}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+      <div className="mt-4 flex flex-col items-start gap-2">
+        <input
+          ref={file}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            void upload(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => file.current?.click()}
+          disabled={add.isPending}
+          className="inline-flex min-h-11 items-center gap-2 rounded-control border border-line bg-surface px-4 text-body-sm font-medium hover:bg-soft disabled:opacity-40 md:min-h-10"
+        >
+          <Upload size={16} aria-hidden="true" />
+          {add.isPending ? "Uploading…" : "Upload from computer"}
+        </button>
+        {problem && (
+          <p role="alert" className="text-small text-spark-text">
+            {problem}
+          </p>
+        )}
+      </div>
+      <section aria-labelledby="pick-inspiration" className="mt-5 border-t border-line pt-4">
+        <h3 id="pick-inspiration" className="mb-1 mono-label text-muted">
+          Inspiration
+        </h3>
+        <p className="mb-2 text-small text-muted">
+          A post you like (a screenshot, Pinterest…). Blip redesigns the idea in the brand; it isn’t
+          saved, and its words and logos aren’t copied. You can also paste one into the message box.
         </p>
-      ) : photos.length ? (
-        <ul className="grid grid-cols-3 gap-2 md:grid-cols-4">
-          {photos.map((p, i) => {
-            const on = value?.path === p.path;
-            return (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  aria-pressed={on}
-                  aria-label={p.alt || `Brand photo ${i + 1}`}
-                  onClick={() => onPick({ bucket: p.bucket, path: p.path })}
-                  className={`block aspect-square w-full overflow-hidden rounded-control bg-soft ${on ? "ring-2 ring-ink" : "ring-1 ring-line"}`}
-                >
-                  {urls.data?.get(p.path) && (
-                    <img
-                      src={urls.data.get(p.path)}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="text-body-sm text-muted">No brand photos yet. Add some on the Brand page.</p>
-      )}
+        <input
+          ref={insp}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            const url = f ? await inspirationFrom(f) : null;
+            if (url) onInspiration(url);
+            else if (f) setProblem("Couldn’t read that image. Try a JPEG or PNG.");
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => insp.current?.click()}
+          className="inline-flex min-h-11 items-center gap-2 rounded-control border border-line bg-surface px-4 text-body-sm font-medium hover:bg-soft md:min-h-10"
+        >
+          <Sparkles size={16} aria-hidden="true" />
+          Choose an inspiration image
+        </button>
+      </section>
     </ResponsiveDialog>
   );
 }

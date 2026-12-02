@@ -1,7 +1,9 @@
 // `design-chat` Edge Function: Design with Blip (2 Dec 2026, Figma 19m / 19n / M28d). Team only.
 //
 // POST { clientId, chatId?, message, size, platform, photo?: {bucket, path}, cardId?,
-//        open?: { visualId, spec } }   (spec = the open post's VisualSpec, as the app has it)
+//        open?: { visualId, spec },   (spec = the open post's VisualSpec, as the app has it)
+//        inspiration?: "data:image/jpeg;base64,…" }   (live test, 2 Dec: ≤ 768 px, read by the vision
+//        model for its design only; never stored, never copied: only the description is kept)
 //   200 { chatId, user, blip, scenesLeft }   user / blip = the saved studio_messages rows
 //   400 { error: "bad_request" } · 404 { error: "not_found" } · 429 { error: "rate_limited", retryAfter }
 //   502 { error: "ai_unavailable" | "ai_invalid" }
@@ -12,11 +14,19 @@
 // and saves Blip's changes itself (as the person, so versions say who). The chat and both messages are
 // written only after Groq answered, so a rate-limited turn can simply be sent again.
 import { isUuid } from "../_shared/ai-logic.ts";
+import { VISION_MODEL } from "../_shared/brand-insights-logic.ts";
 import { clientRules } from "../_shared/ai-prompts.ts";
 import { aiFailure, groqJson, loadClientContext } from "../_shared/ai-server.ts";
 import {
   type AssetRef,
   canMakeScene,
+  INSPIRATION_SCHEMA,
+  INSPIRATION_TOKENS,
+  type Inspiration,
+  inspirationBrief,
+  inspirationSystem,
+  MAX_INSPIRATION_CHARS,
+  validateInspiration,
   chatTitle,
   type Draft,
   type PostFacts,
@@ -177,6 +187,33 @@ export default {
     const scenesOn = sceneConfigured() && canMakeScene(used);
     const c = card as { title?: string; hook?: string | null } | null;
 
+    // An inspiration image: its design, read first (vision model; ~700 tokens in, ≤ 350 out).
+    const image =
+      typeof body.inspiration === "string" &&
+      /^data:image\/(jpeg|png|webp);base64,/.test(body.inspiration) &&
+      body.inspiration.length <= MAX_INSPIRATION_CHARS
+        ? body.inspiration
+        : null;
+    let inspiration: Inspiration | null = null;
+    if (image) {
+      const seen = await groqJson<Inspiration>({
+        admin,
+        fn: "design-chat",
+        label: "design-chat inspiration",
+        clientId,
+        actor,
+        system: inspirationSystem(),
+        user: "Describe this post's design.",
+        schema: INSPIRATION_SCHEMA,
+        maxTokens: INSPIRATION_TOKENS,
+        model: VISION_MODEL,
+        image,
+        validate: validateInspiration,
+      });
+      if (!seen.ok) return aiFailure(seen);
+      inspiration = seen.value;
+    }
+
     const ai = await groqJson<Turn>({
       admin,
       fn: "design-chat",
@@ -204,6 +241,7 @@ export default {
           : null,
         history: ((history.data ?? []) as { role: "user" | "blip"; body: string }[]).reverse(),
         card: c?.title ? `${c.title}${c.hook ? ` · hook: ${c.hook}` : ""}` : null,
+        inspiration: inspiration ? inspirationBrief(inspiration) : null,
         attached: !!attached,
         brandPhotos: brandRefs.length,
         size,
@@ -217,6 +255,7 @@ export default {
           photos: { attached: !!attached, brand: brandRefs.length > 0 },
           scenes: scenesOn,
           palette: (brand?.palette ?? []) as { role: string; hex: string }[],
+          inspiration,
         }),
     });
     if (!ai.ok) return aiFailure(ai);
@@ -301,6 +340,7 @@ export default {
         role: "user",
         body: message,
         photo: attached,
+        inspiration,
         created_by: actor,
       })
       .select("*")

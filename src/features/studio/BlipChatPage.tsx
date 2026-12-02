@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ChevronLeft, Plus, Undo2 } from "lucide-react";
+import { ChevronLeft, Image as ImageIcon, Plus, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { BlipIdle, BlipThinking } from "../../components/blip/BlipPoses";
 import { LoadError } from "../../components/LoadError";
 import { ModalPresence } from "../../components/ModalPresence";
@@ -16,8 +16,8 @@ import { useBrand, useBrandAssets } from "../brand/brand-api";
 import { BlipCanvas } from "./BlipCanvas";
 import { BlipComposer } from "./BlipComposer";
 import { type ComposerSettings, DEFAULT_SETTINGS } from "./composer-settings";
-import { type ChatMessage, draftToSpec, formatOf } from "./blip-logic";
-import { setChatVisual, useChat, useMessages } from "./chat-api";
+import { type ChatMessage, type ChatRow, draftToSpec, formatOf } from "./blip-logic";
+import { setChatVisual, type TurnInput, useChat, useMessages } from "./chat-api";
 import { canvasMeasure } from "./render/measure";
 import type { SizeId } from "./render/spec";
 import { brandSnapshot, createVisual, useSaveVisual, useVisual, visualKey } from "./studio-api";
@@ -32,7 +32,13 @@ import { VisualThumb } from "./VisualThumb";
  * screen on phones, M28d). Every request makes a new version of the open post.
  */
 export function BlipChatPage() {
-  const { chatId } = useParams();
+  const { chatId: param } = useParams();
+  // Live test (2 Dec): 19m hands its first message over at once (/studio/chat/new + the turn in the
+  // route state); the chat's own address replaces "new" once Blip has answered. No grey flash.
+  const isNew = param === "new";
+  const chatId = isNew ? undefined : param;
+  const location = useLocation();
+  const startTurn = (location.state as { turn?: TurnInput } | null)?.turn;
   const client = useClient();
   const clientId = client.data?.id;
   const short = client.data?.short_name?.trim() || client.data?.name || "";
@@ -47,7 +53,15 @@ export function BlipChatPage() {
   const save = useSaveVisual(visual.data?.id);
   const brand = useBrand(clientId);
   const assets = useBrandAssets(clientId);
-  const [settings, setSettings] = useState<ComposerSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<ComposerSettings>(() =>
+    startTurn
+      ? {
+          ...DEFAULT_SETTINGS,
+          platform: startTurn.platform as Platform,
+          size: startTurn.size as SizeId,
+        }
+      : DEFAULT_SETTINGS,
+  );
   const [picked, setPicked] = useState<{ message: string; index: number } | null>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
@@ -113,6 +127,22 @@ export function BlipChatPage() {
   }
 
   const blip = useBlipSend((r, input) => {
+    if (isNew) {
+      const now = new Date().toISOString();
+      const row: ChatRow = {
+        id: r.chatId,
+        client_id: input.clientId,
+        title: input.message.slice(0, 60),
+        platform: input.platform,
+        size: input.size as SizeId,
+        visual_id: null,
+        created_at: now,
+        updated_at: now,
+      };
+      queryClient.setQueryData(["studio_chat", r.chatId], row);
+      navigate(path(`/studio/chat/${r.chatId}`), { replace: true, state: null });
+      return;
+    }
     const m = r.blip;
     const open = visual.data;
     if (m.change && open && m.visual_id === open.id && snapshot) {
@@ -130,6 +160,20 @@ export function BlipChatPage() {
       );
     }
   });
+
+  // A new chat: send 19m's message once (no message to send → back to Studio).
+  const started = useRef(false);
+  useEffect(() => {
+    if (!isNew || started.current || !clientId) return;
+    started.current = true;
+    if (!startTurn) {
+      navigate(path("/studio"), { replace: true });
+      return;
+    }
+    blip.send(startTurn);
+    // once, on arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNew, clientId]);
 
   // No post open yet (a new chat, or its first options arrived from 19m): option 1 becomes the post.
   const autoOpened = useRef<string | null>(null);
@@ -155,8 +199,9 @@ export function BlipChatPage() {
       photo: settings.photo,
       cardId: settings.card?.id ?? null,
       open: open ? { visualId: open.id, spec: open.spec } : null,
+      inspiration: settings.inspiration,
     });
-    setSettings((s) => ({ ...s, photo: null }));
+    setSettings((s) => ({ ...s, photo: null, inspiration: null }));
   }
 
   function undo(m: ChatMessage, asked: string) {
@@ -177,16 +222,16 @@ export function BlipChatPage() {
     bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [count, blip.thinking]);
 
-  if (chat.isError || messages.isError)
+  if (!isNew && (chat.isError || messages.isError))
     return <LoadError title="Couldn’t load this chat" onRetry={() => void messages.refetch()} />;
-  if (chat.isPending || messages.isPending)
+  if (!isNew && (chat.isPending || messages.isPending))
     return (
       <div aria-busy="true" aria-label="Loading the chat" className="flex flex-col gap-4">
         <SkeletonCard className="h-16" />
         <SkeletonCard className="h-56" />
       </div>
     );
-  if (!chat.data)
+  if (!isNew && !chat.data)
     return (
       <LoadError
         title="This chat isn’t here any more"
@@ -201,6 +246,7 @@ export function BlipChatPage() {
       <BlipCanvas
         row={visual.data}
         option={picked && lastOptions?.id === picked.message ? picked.index + 1 : null}
+        chatId={chatId}
       />
     ) : null;
 
@@ -208,7 +254,11 @@ export function BlipChatPage() {
     <ol aria-label="Conversation" className="flex flex-col gap-6">
       {list.map((m, i) =>
         m.role === "user" ? (
-          <UserBubble key={m.id} text={m.body} />
+          <UserBubble
+            key={m.id}
+            text={m.body}
+            note={m.inspiration?.mood ? `Inspiration · ${m.inspiration.mood}` : null}
+          />
         ) : (
           <li key={m.id} className="flex gap-3">
             <BlipAvatar />
@@ -283,30 +333,52 @@ export function BlipChatPage() {
           </li>
         ),
       )}
-      {blip.pending && <UserBubble text={blip.pending.message} />}
-      {(blip.thinking || blip.error) && (
-        <li className="flex items-center gap-3" role="status">
+      {blip.pending && (
+        <UserBubble text={blip.pending.message} image={blip.pending.inspiration ?? null} />
+      )}
+      {(blip.thinking || blip.wait !== null || blip.error) && (
+        <li className="flex gap-3" role="status" aria-live="polite">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface">
-            <BlipThinking className="h-auto w-5" />
+            <BlipThinking className="h-auto w-5" still={!!blip.error} />
           </span>
-          <p className="text-body text-muted">
-            {blip.error ? (
-              <>
-                {blip.error}{" "}
-                <button
-                  type="button"
-                  className="font-medium text-ink underline"
-                  onClick={blip.retry}
-                >
-                  Try again
-                </button>
-              </>
-            ) : /scene|background|picture|photo of/i.test(blip.pending?.message ?? "") ? (
-              `Making a scene in ${short}’s palette…`
-            ) : (
-              "Blip’s on it…"
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <p className="text-body text-muted">
+              {blip.error ? (
+                <>
+                  {blip.error}{" "}
+                  <button
+                    type="button"
+                    className="font-medium text-ink underline"
+                    onClick={blip.retry}
+                  >
+                    Try again
+                  </button>
+                </>
+              ) : /scene|background|picture|photo of/i.test(blip.pending?.message ?? "") ? (
+                `Making a scene in ${short}’s palette…`
+              ) : visual.data ? (
+                "Updating the post…"
+              ) : (
+                "Designing 4 options…"
+              )}
+            </p>
+            {!blip.error && !visual.data && (
+              // The 4 options' places while Blip designs them (the same grid as the options).
+              <ul
+                aria-hidden="true"
+                className="-mx-4 flex gap-3 overflow-hidden px-4 md:mx-0 md:grid md:grid-cols-4 md:px-0"
+              >
+                {[0, 1, 2, 3].map((k) => (
+                  <li key={k} className="w-[62%] shrink-0 md:w-auto">
+                    <div
+                      className="w-full animate-pulse rounded-tile bg-soft motion-reduce:animate-none"
+                      style={{ aspectRatio: ASPECT[settings.size] }}
+                    />
+                  </li>
+                ))}
+              </ul>
             )}
-          </p>
+          </div>
         </li>
       )}
     </ol>
@@ -314,7 +386,9 @@ export function BlipChatPage() {
 
   return (
     <div className="flex gap-8" data-blip-chat>
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Live test (2 Dec): at least the screen's height (minus the shell's bars and padding), so the
+          composer sits at the bottom even with one message; sticky when the chat is longer. */}
+      <div className="flex min-h-[calc(100dvh-14rem)] min-w-0 flex-1 flex-col md:min-h-[calc(100dvh-4rem)] xl:min-h-[calc(100dvh-5rem)]">
         {!desktop && (
           <div className="mb-4 flex items-center justify-between">
             <Link
@@ -334,11 +408,11 @@ export function BlipChatPage() {
           </div>
         )}
         <div className="mx-auto w-full max-w-170 flex-1">
-          <h1 className="sr-only">{chat.data.title || "Chat with Blip"}</h1>
+          <h1 className="sr-only">{chat.data?.title || "Chat with Blip"}</h1>
           {thread}
           <div ref={bottom} />
         </div>
-        <div className="sticky bottom-[calc(--spacing(16)+env(safe-area-inset-bottom))] z-10 mx-auto mt-6 w-full max-w-170 bg-gradient-to-t from-bg from-70% to-transparent pt-6 pb-3 md:bottom-0 md:pb-6">
+        <div className="sticky bottom-[calc(--spacing(16)+env(safe-area-inset-bottom))] z-10 mx-auto mt-auto w-full max-w-170 bg-gradient-to-t from-bg from-70% to-transparent pt-6 pb-3 md:bottom-0 md:pb-6">
           <BlipComposer
             placeholder="Ask for a change: bigger, warmer, new words…"
             settings={settings}
@@ -373,10 +447,40 @@ export function BlipChatPage() {
   );
 }
 
-function UserBubble({ text }: { text: string }) {
+const ASPECT: Record<SizeId, string> = {
+  "4:5": "4 / 5",
+  "1:1": "1 / 1",
+  "9:16": "9 / 16",
+  doc: "4 / 5",
+};
+
+function UserBubble({
+  text,
+  note = null,
+  image = null,
+}: {
+  text: string;
+  /** "Inspiration · minimalist, stark" (the image itself isn't kept). */
+  note?: string | null;
+  /** While it's being sent: the inspiration image itself. */
+  image?: string | null;
+}) {
   return (
-    <li className="flex justify-end">
+    <li className="flex flex-col items-end gap-1.5">
+      {image && (
+        <img
+          src={image}
+          alt="Inspiration image"
+          className="w-28 rounded-control object-cover ring-1 ring-line"
+        />
+      )}
       <p className="max-w-[85%] rounded-card bg-soft px-4 py-2.5 text-body">{text}</p>
+      {note && (
+        <span className="inline-flex items-center gap-1 text-small text-muted">
+          <ImageIcon size={12} aria-hidden="true" />
+          {note}
+        </span>
+      )}
     </li>
   );
 }

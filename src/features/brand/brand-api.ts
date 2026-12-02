@@ -83,8 +83,8 @@ export function useSaveBrand(clientId: string | undefined) {
 export type BrandAsset = {
   id: string;
   /** screenshot (2 Dec): the homepage as the scan saw it ("Their website"), one per client. */
-  kind: "photo" | "logo" | "screenshot";
-  source: "upload" | "website" | "instagram";
+  kind: "photo" | "logo" | "screenshot" | "scene";
+  source: "upload" | "website" | "instagram" | "ai";
   bucket: "brand-assets" | "client-logos";
   path: string;
   width: number | null;
@@ -177,6 +177,8 @@ export function useAddAsset(clientId: string | undefined) {
         await supabase.storage.from(bucket).remove([path]);
         throw new BrandError(error.message?.match(/^too_many_[a-z]+$/)?.[0] ?? "upload_failed");
       }
+      // Design with Blip: the composer selects a photo it just uploaded.
+      return { bucket, path };
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: assetsKey(clientId) }),
   });
