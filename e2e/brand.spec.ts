@@ -744,8 +744,10 @@ test("Studio is in the nav (Create) and under More on phones", async ({ page }) 
     .first()
     .click();
   await expect(page).toHaveURL(/\/c\/obu-health\/studio$/);
-  // Look + Voice confirmed: Studio home (S2).
-  await expect(page.getByRole("heading", { name: "Made this month" })).toBeVisible();
+  // Look + Voice confirmed: Studio opens as a conversation with Blip (19m).
+  await expect(
+    page.getByRole("heading", { name: /What are we making for OBU Health today/ }),
+  ).toBeVisible();
 });
 
 // ───────────────────────────────────────────── B3: Scan again, what changed, history

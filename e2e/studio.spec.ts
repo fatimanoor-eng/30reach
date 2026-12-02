@@ -2,7 +2,8 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { appUrl, noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
- * Studio S2 (19a, 19b, 19i, 09, 19h, M27, M28a–c): Studio home, making a post from a calendar card (one
+ * Studio S2 (19b, 19i, 09, 19h, M28a–c) and Design with Blip (19m, 19n, M28d): Blip's start, a conversation
+ * (design-chat stubbed: options, a change, Undo, the per-minute wait), making a post from a calendar card (one
  * make-options call, stubbed), the maker (option pick, edit, auto-save), Versions and Restore, Attach to card,
  * then the card's Visual block on the calendar. In-memory `visuals`, `visual_versions` and `calendar_cards`;
  * nothing reaches Supabase or Groq.
@@ -192,6 +193,80 @@ async function setup(page: Page) {
     return r.fallback();
   });
   await page.route("**/rest/v1/visual_versions**", (r) => r.fulfill(json([...versions].reverse())));
+
+  // Design with Blip (2 Dec): chats, messages, today's scenes, and design-chat answering from a queue.
+  const chats: Record<string, unknown>[] = [];
+  const messages: Record<string, unknown>[] = [];
+  const turns: { body: Record<string, unknown>; status: number }[] = [];
+  const answers: { status?: number; body?: Record<string, unknown> }[] = [];
+  await page.route("**/rest/v1/studio_chats**", (r: Route) => {
+    const req = r.request();
+    const url = new URL(req.url());
+    const single = (req.headers()["accept"] ?? "").includes("vnd.pgrst.object");
+    const id = url.searchParams.get("id")?.slice(3);
+    if (req.method() === "PATCH") {
+      Object.assign(chats.find((c) => c.id === id) ?? {}, req.postDataJSON());
+      return r.fulfill({ status: 204, body: "" });
+    }
+    const list = id ? chats.filter((c) => c.id === id) : chats;
+    return r.fulfill(json(single ? (list[0] ?? null) : list));
+  });
+  await page.route("**/rest/v1/studio_messages**", (r: Route) => {
+    const chat = new URL(r.request().url()).searchParams.get("chat_id")?.slice(3);
+    return r.fulfill(json(messages.filter((m) => m.chat_id === chat)));
+  });
+  await page.route("**/rest/v1/usage_events**", (r) => r.fulfill(json([{ units: 173 * 12 }])));
+  await page.route("**/functions/v1/design-chat", (r) => {
+    const body = r.request().postDataJSON() as Record<string, unknown>;
+    const a = answers.shift() ?? {};
+    turns.push({ body, status: a.status ?? 200 });
+    if (a.status && a.status !== 200) return r.fulfill(json(a.body ?? {}, a.status));
+    let chatId = body.chatId as string | undefined;
+    if (!chatId) {
+      chatId = `chat-${chats.length + 1}`;
+      chats.unshift({
+        id: chatId,
+        client_id: "client-1",
+        title: String(body.message).slice(0, 60),
+        platform: body.platform,
+        size: body.size,
+        visual_id: null,
+        created_at: NOW.toISOString(),
+        updated_at: NOW.toISOString(),
+      });
+    }
+    const stamp = new Date(NOW.getTime() + messages.length * 1000).toISOString();
+    const user = {
+      id: `m-${messages.length + 1}`,
+      chat_id: chatId,
+      role: "user",
+      body: body.message,
+      chips: null,
+      options: null,
+      change: null,
+      visual_id: null,
+      before: null,
+      scene: null,
+      photo: null,
+      created_at: stamp,
+    };
+    const blip = {
+      id: `m-${messages.length + 2}`,
+      chat_id: chatId,
+      role: "blip",
+      chips: null,
+      options: null,
+      change: null,
+      visual_id: null,
+      before: null,
+      scene: null,
+      photo: null,
+      created_at: stamp,
+      ...a.body,
+    };
+    messages.push(user, blip);
+    return r.fulfill(json({ chatId, user, blip, scenesLeft: 44 }));
+  });
   await page.route("**/functions/v1/make-options**", (r) => {
     optionsCalls++;
     return r.fulfill(json({ text: TEXT }));
@@ -199,7 +274,7 @@ async function setup(page: Page) {
   await page.route("**/functions/v1/check-claims**", (r) =>
     r.fulfill(json({ status: "clear", issues: [], hash: "x", checkedAt: NOW.toISOString() })),
   );
-  return { saves, visuals, optionsCalls: () => optionsCalls };
+  return { saves, visuals, optionsCalls: () => optionsCalls, chats, messages, turns, answers };
 }
 
 async function settle(page: Page) {
@@ -207,27 +282,175 @@ async function settle(page: Page) {
   await expect(page.locator('[role="img"][aria-busy="true"]')).toHaveCount(0, { timeout: 10_000 });
 }
 
-test("19a / M27 Studio home: the week as a visual plan", async ({ page }, info) => {
-  await setup(page);
+// ───────────────────────────────────────────── Design with Blip (19m / 19n / M28d)
+
+const draft = (
+  layout: string,
+  style: string,
+  headline: string,
+  extra: Record<string, unknown> = {},
+) => ({
+  style,
+  bg: null,
+  slides: [
+    {
+      layout,
+      headline,
+      small: "Black Friday",
+      number: "",
+      items: [],
+      fact: "",
+      big: false,
+      photo: null,
+      ...extra,
+    },
+  ],
+});
+const OPTIONS = [
+  draft("number", "dark", "Off every plan this week", { number: "40%" }),
+  draft("cover", "light", "Black Friday at OBU"),
+  draft("quote", "brand", "Black Friday is only for gadgets", {
+    small: "Myth",
+    fact: "Your plan is 40% off this week too.",
+  }),
+  draft("cover", "light", "Your plan, for less"),
+];
+
+test("19m Studio opens as a conversation: greeting, composer, smart starts, recent", async ({
+  page,
+}, info) => {
+  const s = await setup(page);
+  s.chats.push({
+    id: "chat-old",
+    client_id: "client-1",
+    title: "Holiday eating, no guilt",
+    platform: "instagram",
+    size: "4:5",
+    visual_id: null,
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+  });
   await ready(page, "/studio");
-  await expect(page.getByRole("heading", { name: "Studio", level: 1 })).toBeVisible();
-  await expect(page.getByText("30 – 6 December")).toBeVisible();
-  await expect(page.getByText("0 posts · 0 layouts · 0 styles")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Needs a visual/ })).toHaveCount(2);
-  await expect(page.getByText("Nothing made yet this month.", { exact: false })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /What are we making for OBU Health today\?/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("form", { name: "Message Blip" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Photo" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Instagram · 4:5" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "From a card" })).toBeVisible();
+  const starts = page.getByRole("list", { name: "Smart starts" });
+  await expect(starts.getByRole("button", { name: /2 cards need visuals/ })).toContainText(
+    "Thu 3 Dec · Myth vs fact: GLP-1 is a shortcut, and 1 more",
+  );
+  // 12 scenes made today (stub): 10,000 − 2,076 units → 45 left.
+  await expect(page.getByText(/Scenes today 45 left/)).toBeVisible();
+  await expect(page.getByRole("link", { name: /Holiday eating, no guilt/ })).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
-  await expect(page).toHaveScreenshot(`studio-home-${info.project.name}.png`, { fullPage: true });
+  await expect(page).toHaveScreenshot(`studio-blip-start-${info.project.name}.png`, {
+    fullPage: true,
+  });
+});
+
+test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minute wait", async ({
+  page,
+}, info) => {
+  const s = await setup(page);
+  const phone = (page.viewportSize()?.width ?? 0) < 1200;
+  // Phones / tablets: the canvas is a drawer ("‹ Chat" on phones, ✕ on tablets).
+  const closeCanvas = async () => {
+    await page.getByRole("button", { name: isPhone(page) ? "Chat" : "Close" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  };
+  await ready(page, "/studio");
+  s.answers.push({
+    body: {
+      body: "Here are 4 directions in OBU’s colours. I’d go with the first: one big number reads fastest.",
+      chips: ["Use this one", "More like the first", "Try a photo"],
+      options: OPTIONS,
+    },
+  });
+  await page
+    .getByRole("textbox", { name: "Message Blip" })
+    .fill("Black Friday post, big 40% off, keep it calm");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page).toHaveURL(/\/studio\/chat\/chat-1$/);
+  expect(s.turns[0].body).toMatchObject({
+    clientId: "client-1",
+    message: "Black Friday post, big 40% off, keep it calm",
+    size: "4:5",
+    platform: "instagram",
+  });
+  await expect(page.getByText(/Here are 4 directions/)).toBeVisible();
+  const options = page.getByRole("list", { name: "Options" });
+  await expect(options.getByRole("button")).toHaveCount(4);
+  // Option 1 becomes the post (version 1); the chat remembers it.
+  await expect.poll(() => s.visuals.length).toBe(1);
+  await expect.poll(() => s.chats[0].visual_id).toBe("v-1");
+  if (isPhone(page)) {
+    // M28d: full-screen chat, options swipe sideways.
+    await settle(page);
+    await expect(page).toHaveScreenshot(`studio-blip-thread-${info.project.name}.png`);
+  }
+  if (phone) {
+    await options.getByRole("button").first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  }
+  await settle(page);
+  await expect(page.getByText(/Option 1 · Version \d/)).toBeVisible();
+  await expect(page.getByText("Text is easy to read")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Attach to a card" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Edit by hand" })).toHaveAttribute(
+    "href",
+    /\/studio\/v-1$/,
+  );
+  await noSidewaysScroll(page);
+  if (phone && isPhone(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`studio-blip-chat-${info.project.name}.png`);
+  if (phone) await closeCanvas();
+
+  // A change: first Groq's per-minute limit (waits, then sends again by itself), then the new version.
+  s.answers.push({ status: 429, body: { error: "rate_limited", retryAfter: 3 } });
+  s.answers.push({
+    body: {
+      body: "Bigger headline on a purple background.",
+      chips: ["Warmer", "Try a photo"],
+      change: draft("number", "brand", "Off every plan this week", { number: "40%", big: true }),
+      visual_id: "v-1",
+      before: s.visuals[0].spec,
+    },
+  });
+  s.answers[1].body!.change = { ...(s.answers[1].body!.change as object), bg: "#3D2A6B" };
+  await page
+    .getByRole("textbox", { name: "Message Blip" })
+    .fill("bigger headline, purple background");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText(/Blip needs a moment \(Groq’s per-minute limit\)/)).toBeVisible();
+  await expect(page.getByText("Bigger headline on a purple background.")).toBeVisible({
+    timeout: 10_000,
+  });
+  expect(s.turns.map((t) => t.status)).toEqual([200, 429, 200]);
+  expect(s.turns[2].body).toMatchObject({ chatId: "chat-1", open: { visualId: "v-1" } });
+  await expect
+    .poll(() => s.saves.at(-1))
+    .toMatchObject({ reason: "blip", note: "bigger headline, purple background" });
+  if (phone) await page.getByRole("button", { name: "See the post" }).click();
+  await expect(page.getByText("Not a brand colour (#3D2A6B)")).toBeVisible();
+  if (phone) await closeCanvas();
+
+  // Undo puts the post back as it was (a new version: nothing is lost).
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect
+    .poll(() => s.saves.at(-1))
+    .toMatchObject({ reason: "restore", note: "undid “bigger headline, purple background”" });
+  await expect(page.getByText("The post is back as it was.")).toBeVisible();
 });
 
 test("19b / M28 making a post: options, edit, versions, attach to card", async ({ page }, info) => {
   const s = await setup(page);
   const phone = isPhone(page);
-  await ready(page, "/studio");
-  await page
-    .getByRole("link", { name: /Needs a visual/ })
-    .first()
-    .click();
+  // 09 "Make a visual" on card k1 (Studio home 19a is now Blip's start, 19m).
+  await ready(page, "/studio/new?card=k1");
 
   // One make-options call, then the maker opens on the new draft.
   await expect(page).toHaveURL(/\/c\/obu-health\/studio\/v-1$/);

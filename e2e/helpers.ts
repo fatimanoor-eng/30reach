@@ -201,6 +201,10 @@ export async function stubSupabase(
   // Studio S2: no posts made yet (studio.spec.ts serves its own).
   await page.route("**/rest/v1/visuals**", (route) => route.fulfill(ok([])));
   await page.route("**/rest/v1/visual_versions**", (route) => route.fulfill(ok([])));
+  // Design with Blip (2 Dec): no chats yet; no scenes made today (studio.spec.ts serves its own).
+  await page.route("**/rest/v1/studio_chats**", (route) => route.fulfill(ok([])));
+  await page.route("**/rest/v1/studio_messages**", (route) => route.fulfill(ok([])));
+  await page.route("**/rest/v1/usage_events**", (route) => route.fulfill(ok([])));
   await page.route("**/rest/v1/profiles**", (route) =>
     route.fulfill({
       status: 200,
