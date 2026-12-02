@@ -1043,7 +1043,11 @@ test("card — Suggest caption: 2 platform-style options, the picked one fills C
   const options = dialog.getByRole("button", { name: /Holiday plates|Party season/ });
   await expect(options).toHaveCount(2);
   if (isPhone(page)) await tapTargetsOk(page);
-  await dialog.getByText("Pick a caption").scrollIntoViewIfNeeded();
+  // Same scroll position every run (scrollIntoViewIfNeeded lands wherever the panel already was: flaky).
+  await dialog
+    .getByText("Pick a caption")
+    .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  await page.mouse.move(0, 0); // no hover border on whatever is now under the pointer
   await expect(dialog).toHaveScreenshot(`suggest-caption-${info.project.name}.png`);
   await options.first().click();
   await expect(dialog.getByRole("textbox", { name: "Caption" })).toHaveValue(CAPTIONS[0]);

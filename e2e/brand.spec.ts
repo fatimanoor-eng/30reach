@@ -1393,12 +1393,16 @@ test("Their website: the homepage screenshot under Look", async ({ page }, info)
   await expect(page.getByRole("heading", { name: "Their website" })).toBeVisible();
   await expect(
     page.getByText(
-      "Their homepage when Blip last looked, 1 Dec. Studio uses it as a style reference.",
+      "Their homepage when Blip last looked, 1 Dec. Studio uses it as a style reference. Scroll to see the whole page.",
     ),
   ).toBeVisible();
   await expect(
     page.getByRole("img", { name: "obuhealth.com homepage, as Blip saw it" }),
   ).toBeVisible();
+  // Full page since the logo fix: it scrolls inside its frame (keyboard too).
+  await expect(
+    page.getByRole("region", { name: "obuhealth.com homepage (scrolls)" }),
+  ).toHaveAttribute("tabindex", "0");
   const open = page.getByRole("link", { name: /Open obuhealth\.com/ });
   await expect(open).toHaveAttribute("href", "https://www.obuhealth.com");
   await expect(open).toHaveAttribute("target", "_blank");
@@ -1410,4 +1414,30 @@ test("Their website: the homepage screenshot under Look", async ({ page }, info)
     await expect(
       page.getByRole("heading", { name: "Their website" }).locator("xpath=ancestor::section[1]"),
     ).toHaveScreenshot(`brand-their-website-${info.project.name}.png`);
+});
+
+// ───────────────────────────────────────────── Logo fix (2 Dec): Fetch logo again
+
+test("Fetch logo again: reads the homepage for the logo, no rescan, no credits", async ({
+  page,
+}) => {
+  await setup(page, { brand: FULL });
+  const bodies: unknown[] = [];
+  let answer = { status: "ok", mark: true, logos: 1, credits: 0 };
+  await page.route("**/functions/v1/scan-site", (r) => {
+    bodies.push(r.request().postDataJSON());
+    return r.fulfill(json(answer));
+  });
+  await ready(page, "/brand");
+  if (isPhone(page)) await page.getByRole("button", { name: /Photos & assets/ }).click();
+  await page.getByRole("button", { name: "Fetch logo again" }).click();
+  await expect(page.getByText("Found their logo")).toBeVisible();
+  await expect(page.getByText("Mark updated · 1 logo added")).toBeVisible();
+  expect(bodies).toEqual([{ mode: "logo", clientId: "client-1" }]);
+
+  answer = { status: "not_found", mark: false, logos: 0, credits: 0 };
+  await page.getByRole("button", { name: "Fetch logo again" }).click();
+  await expect(page.getByText("Couldn’t find a logo on their website")).toBeVisible();
+  await expect(page.getByText("Upload one instead.")).toBeVisible();
+  if (isPhone(page)) await tapTargetsOk(page);
 });

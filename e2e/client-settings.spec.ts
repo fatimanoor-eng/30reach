@@ -133,6 +133,19 @@ test("Edit brand: name, website taken by another client, colour", async ({ page 
   await ready(page, "/client-settings");
   await page.getByRole("button", { name: "Edit brand" }).click();
   const drawer = page.getByRole("dialog", { name: "Edit brand" });
+  // Logo fix (2 Dec): the logo can be fetched from the website again (no credits).
+  let fetchBody: unknown = null;
+  await page.route("**/functions/v1/scan-site", (r) => {
+    fetchBody = r.request().postDataJSON();
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "ok", mark: true, logos: 0, credits: 0 }),
+    });
+  });
+  await drawer.getByRole("button", { name: "Fetch logo again" }).click();
+  await expect(page.getByText("Found their logo")).toBeVisible();
+  expect(fetchBody).toEqual({ mode: "logo", clientId: "client-1" });
   await drawer.getByLabel("Website").fill("www.all-the-best.co/shop");
   await expect(drawer.getByText("All The Best Co already uses all-the-best.co.")).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Save" })).toBeDisabled();
