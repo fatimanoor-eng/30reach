@@ -9,12 +9,14 @@ import {
   groqToday,
   STORAGE_LIMIT_BYTES,
 } from "../settings/settings-rules";
+import { scenesLeft } from "../studio/blip-logic";
+import { useScenesLeft } from "../studio/chat-api";
 import { runningLow } from "./usage-rules";
 
 /**
  * 17 / M20 free-tier meters, moved from Settings (13): Firecrawl credits left (live, 0 credits, cached
- * 5 min), Groq requests left today (from the last AI response), database and storage size. Four cards in a
- * row; two per row on phones. Ink bars; under 10% left → amber "Running low" (27 Nov: no yellow default).
+ * 5 min), Groq requests left today (from the last AI response), database and storage size, and Studio
+ * scenes left today (a full-width card under the other four). Ink bars; under 10% left → amber "Running low" (27 Nov: no yellow default).
  */
 export function FreeTierMeters({ now }: { now: number }) {
   const credits = useCredits();
@@ -24,6 +26,9 @@ export function FreeTierMeters({ now }: { now: number }) {
   const g = groq.data !== undefined ? groqToday(groq.data, now) : undefined;
   const s = sizes.data;
   const groqLimit = g?.limit ?? GROQ_DAY_LIMIT_FALLBACK;
+  // Studio scenes (2 Dec): Workers AI units used today (our own log) vs the 10,000 free a day.
+  const scenes = useScenesLeft();
+  const sceneMax = scenesLeft(0);
 
   return (
     <section
@@ -74,6 +79,14 @@ export function FreeTierMeters({ now }: { now: number }) {
         caption={sizes.isError ? "Couldn’t read the size." : "Thumbnails, idea images, logos"}
         retry={sizes.isError ? () => void sizes.refetch() : undefined}
       />
+      <MeterCard
+        className="col-span-2 xl:col-span-4"
+        label="Scenes today"
+        value={scenes.data === undefined ? null : `${scenes.data} of about ${sceneMax} left`}
+        fraction={scenes.data === undefined ? null : scenes.data / sceneMax}
+        low={scenes.data !== undefined && runningLow(scenes.data, sceneMax)}
+        caption="Resets at midnight UTC"
+      />
     </section>
   );
 }
@@ -83,6 +96,7 @@ export function FreeTierMeters({ now }: { now: number }) {
  * (database, storage) like the frame.
  */
 function MeterCard({
+  className = "",
   label,
   value,
   fraction,
@@ -91,6 +105,7 @@ function MeterCard({
   caption,
   retry,
 }: {
+  className?: string;
   label: string;
   /** null while loading */
   value: string | null;
@@ -103,7 +118,7 @@ function MeterCard({
   const bar = fraction === null ? 0 : Math.min(1, Math.max(0, used ? 1 - fraction : fraction));
   return (
     <div
-      className="flex min-w-0 flex-col gap-2.5 rounded-card border border-line bg-surface p-4 md:p-5"
+      className={`flex min-w-0 flex-col gap-2.5 rounded-card border border-line bg-surface p-4 md:p-5 ${className}`}
       aria-busy={value === null || undefined}
     >
       {/* Phones: the value goes under the label (two cards per row are narrow). */}

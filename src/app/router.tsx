@@ -11,7 +11,7 @@ import { SettingsPage } from "../features/settings/SettingsPage";
 import { CalendarPage } from "../features/calendar/CalendarPage";
 import { IdeasPage } from "../features/ideas/IdeasPage";
 import { BrandPage } from "../features/brand/BrandPage";
-import { BlipChatPage } from "../features/studio/BlipChatPage";
+import { BlipChatRoute } from "../features/studio/BlipChatPage";
 import { BlipChatsPage } from "../features/studio/BlipChatsPage";
 import { PostMaker } from "../features/studio/PostMaker";
 import { StudioNewPage } from "../features/studio/StudioNewPage";
@@ -95,7 +95,7 @@ const appRoutes: RouteObject[] = [
       { path: "studio", element: <StudioPage /> },
       { path: "studio/new", element: <StudioNewPage /> },
       // Design with Blip (2 Dec): conversations (19n / M28d) and the list behind "See all" (19m).
-      { path: "studio/chat/:chatId", element: <BlipChatPage /> },
+      { path: "studio/chat/:chatId", element: <BlipChatRoute /> },
       { path: "studio/chats", element: <BlipChatsPage /> },
       { path: "studio/:visualId", element: <PostMaker /> },
       { path: "settings", element: <SettingsPage /> },

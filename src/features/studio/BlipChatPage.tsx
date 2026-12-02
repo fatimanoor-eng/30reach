@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ChevronLeft, Image as ImageIcon, Plus, Undo2 } from "lucide-react";
+import { ChevronLeft, History, Image as ImageIcon, Plus, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { BlipIdle, BlipThinking } from "../../components/blip/BlipPoses";
@@ -15,6 +15,7 @@ import { MQ_DESKTOP_UP, useMediaQuery } from "../../lib/useMediaQuery";
 import { useBrand, useBrandAssets } from "../brand/brand-api";
 import { BlipCanvas } from "./BlipCanvas";
 import { BlipComposer } from "./BlipComposer";
+import { ChatsDrawer } from "./ChatsDrawer";
 import { type ComposerSettings, DEFAULT_SETTINGS } from "./composer-settings";
 import { type ChatMessage, type ChatRow, draftToSpec, formatOf } from "./blip-logic";
 import { setChatVisual, type TurnInput, useChat, useMessages } from "./chat-api";
@@ -31,7 +32,14 @@ import { VisualThumb } from "./VisualThumb";
  * open post (with Undo). Clicking a post opens it in the canvas (right on desktop; a drawer on tablet; full
  * screen on phones, M28d). Every request makes a new version of the open post.
  */
-export function BlipChatPage() {
+export function BlipChatRoute() {
+  const { chatId } = useParams();
+  const handover = (useLocation().state as { handover?: boolean } | null)?.handover;
+  // A fresh page per chat (opening another one from Chat history), but not when "new" gets its address.
+  return <BlipChatPage key={handover ? "new" : chatId} />;
+}
+
+function BlipChatPage() {
   const { chatId: param } = useParams();
   // Live test (2 Dec): 19m hands its first message over at once (/studio/chat/new + the turn in the
   // route state); the chat's own address replaces "new" once Blip has answered. No grey flash.
@@ -64,6 +72,7 @@ export function BlipChatPage() {
   );
   const [picked, setPicked] = useState<{ message: string; index: number } | null>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
   // The chat's platform and size, once.
@@ -140,7 +149,7 @@ export function BlipChatPage() {
         updated_at: now,
       };
       queryClient.setQueryData(["studio_chat", r.chatId], row);
-      navigate(path(`/studio/chat/${r.chatId}`), { replace: true, state: null });
+      navigate(path(`/studio/chat/${r.chatId}`), { replace: true, state: { handover: true } });
       return;
     }
     const m = r.blip;
@@ -389,8 +398,9 @@ export function BlipChatPage() {
       {/* Live test (2 Dec): at least the screen's height (minus the shell's bars and padding), so the
           composer sits at the bottom even with one message; sticky when the chat is longer. */}
       <div className="flex min-h-[calc(100dvh-14rem)] min-w-0 flex-1 flex-col md:min-h-[calc(100dvh-4rem)] xl:min-h-[calc(100dvh-5rem)]">
-        {!desktop && (
-          <div className="mb-4 flex items-center justify-between">
+        {/* Chat history (2 Dec): the history icon opens this client's chats at every size. */}
+        <div className="mb-4 flex items-center justify-between gap-2 xl:mb-2 xl:justify-end">
+          {!desktop && (
             <Link
               to={path("/studio")}
               className="-ml-2 inline-flex min-h-11 items-center gap-1 px-2 text-body-sm text-muted hover:text-ink"
@@ -398,15 +408,28 @@ export function BlipChatPage() {
               <ChevronLeft size={16} aria-hidden="true" />
               Studio
             </Link>
-            <Link
-              to={path("/studio")}
-              className="inline-flex min-h-11 items-center gap-1 px-2 text-body-sm text-muted hover:text-ink"
+          )}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Chat history"
+              title="Chat history"
+              onClick={() => setHistoryOpen(true)}
+              className="inline-flex size-11 items-center justify-center rounded-control text-muted hover:bg-soft hover:text-ink md:size-10"
             >
-              <Plus size={16} aria-hidden="true" />
-              New chat
-            </Link>
+              <History size={18} aria-hidden="true" />
+            </button>
+            {!desktop && (
+              <Link
+                to={path("/studio")}
+                className="inline-flex min-h-11 items-center gap-1 px-2 text-body-sm text-muted hover:text-ink"
+              >
+                <Plus size={16} aria-hidden="true" />
+                New chat
+              </Link>
+            )}
           </div>
-        )}
+        </div>
         <div className="mx-auto w-full max-w-170 flex-1">
           <h1 className="sr-only">{chat.data?.title || "Chat with Blip"}</h1>
           {thread}
@@ -443,6 +466,14 @@ export function BlipChatPage() {
           </Drawer>
         </ModalPresence>
       )}
+      <ModalPresence open={historyOpen}>
+        <ChatsDrawer
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          clientId={clientId}
+          currentId={chatId}
+        />
+      </ModalPresence>
     </div>
   );
 }
