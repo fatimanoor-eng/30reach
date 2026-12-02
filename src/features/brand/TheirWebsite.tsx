@@ -32,14 +32,20 @@ export function TheirWebsite({ shot, website }: { shot: BrandAsset; website: str
     >
       <p className="-mt-3 mb-4 text-small text-muted">
         Their homepage when Blip last looked, {formatShortDate(shot.created_at)}. Studio uses it as
-        a style reference.
+        a style reference. Scroll to see the whole page.
       </p>
-      <div className="aspect-[16/10] max-w-180 overflow-hidden rounded-control border border-line bg-soft">
+      {/* The whole page since the logo fix (2 Dec): scroll inside the frame. Older shots are one screen. */}
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label={`${site ?? "Their"} homepage (scrolls)`}
+        className="aspect-[16/10] max-w-180 overflow-y-auto overscroll-contain rounded-control border border-line bg-soft"
+      >
         {src && (
           <img
             src={src}
             alt={`${site ?? "Their"} homepage, as Blip saw it`}
-            className="size-full object-cover object-top"
+            className="block h-auto w-full"
             loading="lazy"
           />
         )}

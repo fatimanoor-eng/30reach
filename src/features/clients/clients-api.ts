@@ -353,3 +353,46 @@ export function useResetDemo() {
     onSuccess: () => void queryClient.invalidateQueries(),
   });
 }
+
+export type FetchLogoResult = {
+  status: "ok" | "not_found";
+  mark: boolean;
+  logos: number;
+  full?: boolean;
+};
+
+/**
+ * "Fetch logo again" (logo fix, 2 Dec; Brand page and Client settings): scan-site reads the homepage with a
+ * plain fetch (0 credits) and updates the client's mark and the brand's logos. No rescan.
+ */
+export function useFetchLogoAgain(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (): Promise<FetchLogoResult> => {
+      const res = await callFunction<FetchLogoResult>("scan-site", { mode: "logo", clientId });
+      if (!res.ok) throw new Error(String(res.data?.error ?? "failed"));
+      return res.data;
+    },
+    onSuccess: () => {
+      invalidateClient(queryClient, clientId);
+      void queryClient.invalidateQueries({ queryKey: ["brand_assets", clientId] });
+    },
+  });
+}
+
+/** What the toast says after "Fetch logo again". */
+export function fetchLogoMessage(r: FetchLogoResult): { title: string; detail?: string } {
+  const added = r.logos === 1 ? "1 logo" : `${r.logos} logos`;
+  if (r.mark && r.logos)
+    return { title: "Found their logo", detail: `Mark updated · ${added} added` };
+  if (r.mark)
+    return {
+      title: "Found their logo",
+      detail: r.full ? "Mark updated · the brand already has 3 logos" : "Mark updated",
+    };
+  if (r.logos) return { title: "Found their logo", detail: `${added} added` };
+  return {
+    title: "Couldn’t find a logo on their website",
+    detail: "Upload one instead.",
+  };
+}

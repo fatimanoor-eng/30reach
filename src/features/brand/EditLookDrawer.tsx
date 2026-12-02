@@ -1,3 +1,4 @@
+import { FetchLogoButton } from "../clients/FetchLogoButton";
 import { Plus, X } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "../../components/Button";
@@ -244,9 +245,12 @@ function LogosField({ clientId, logos }: { clientId: string; logos: BrandAsset[]
   const fileId = useId();
   return (
     <section aria-labelledby="look-logos">
-      <h3 id="look-logos" className="mb-3 mono-label text-muted">
-        Logos
-      </h3>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h3 id="look-logos" className="mono-label text-muted">
+          Logos
+        </h3>
+        <FetchLogoButton clientId={clientId} />
+      </div>
       <ul className="flex flex-wrap gap-3">
         {logos.map((logo, i) => (
           <li key={logo.id} className="group relative">

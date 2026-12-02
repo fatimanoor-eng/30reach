@@ -8,6 +8,7 @@
 // failure here can only cost a logo (initials instead), never a scan or a pull.
 import { decode, Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 import { fitsSquare, LOGO_PX, type LogoCandidate, MAX_LOGO_BYTES } from "./logo-logic.ts";
+import { measure } from "./logo-pick.ts";
 import { looksLikePhoto, pixelVariety, sitePhotoOk } from "./brand-scan-logic.ts";
 import type { SupabaseClient } from "./server.ts";
 
@@ -32,6 +33,7 @@ async function download(url: string): Promise<Uint8Array | null> {
 export async function squarePng(
   bytes: Uint8Array,
   kind: LogoCandidate["kind"],
+  px: number = LOGO_PX,
 ): Promise<Uint8Array | null> {
   try {
     const decoded = await decode(bytes);
@@ -40,7 +42,7 @@ export async function squarePng(
     const side = Math.max(img.width, img.height);
     const square = new Image(side, side); // transparent
     square.composite(img, Math.floor((side - img.width) / 2), Math.floor((side - img.height) / 2));
-    square.resize(LOGO_PX, LOGO_PX);
+    square.resize(px, px);
     return await square.encode(3);
   } catch {
     return null; // SVG / WebP / ICO / broken file
@@ -110,23 +112,36 @@ export async function photoJpeg(
   }
 }
 
-/** B5 (2 Dec): the homepage screenshot → a JPEG ≤ 1440 px wide, ≤ 300 KB (rule 8), or null. */
+/** Width of the stored homepage screenshot, and the tallest it's kept (a very long page is cut there). */
+export const SHOT_WIDTH = 800;
+export const SHOT_MAX_HEIGHT = 6000;
+const SHOT_MAX_PIXELS = 30_000_000;
+
+/**
+ * The homepage screenshot (full page since the logo fix, 2 Dec) → a JPEG 800 px wide, ≤ 6000 px tall and
+ * ≤ 300 KB (the brand-assets limit; aims for 200 KB), or null. 800 px keeps the page's text readable; a
+ * 1920 × 12149 page measured 211 KB at quality 60 (800 × 5062). Rule 8's 1600 px long side can't hold a
+ * whole page and stay readable, so a screenshot is the one picture allowed to be taller.
+ */
 export async function screenshotJpeg(
   bytes: Uint8Array,
 ): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
   try {
+    // Memory: a decoded page is 4 bytes a pixel (1920 × 12149 ≈ 93 MB). Longer than ~30 M pixels it isn't
+    // decoded at all (no screenshot), so a very long page can never take the scan down.
+    const size = measure(bytes);
+    if (!size || size.width * size.height > SHOT_MAX_PIXELS) return null;
     const decoded = await decode(bytes);
     const img = (Array.isArray(decoded) ? decoded[0] : decoded) as Image | undefined;
     if (!img) return null;
+    // Shrink first, then put on white (no second full-size copy).
+    if (img.width > SHOT_WIDTH) img.resize(SHOT_WIDTH, Image.RESIZE_AUTO);
+    if (img.height > SHOT_MAX_HEIGHT) img.crop(0, 0, img.width, SHOT_MAX_HEIGHT);
     const flat = new Image(img.width, img.height).fill(0xffffffff);
     flat.composite(img, 0, 0);
-    if (flat.width > 1440) flat.resize(1440, Image.RESIZE_AUTO);
-    // A viewport screenshot; a very tall one (full page) is cut to 16:10.
-    const h = Math.min(flat.height, Math.round(flat.width / 1.6));
-    if (h < flat.height) flat.crop(0, 0, flat.width, h);
-    for (const quality of [78, 66, 54]) {
+    for (const quality of [70, 60, 50, 40]) {
       const jpeg = await flat.encodeJPEG(quality);
-      if (jpeg.byteLength <= PHOTO_TARGET || (quality === 54 && jpeg.byteLength <= PHOTO_MAX))
+      if (jpeg.byteLength <= PHOTO_TARGET || (quality === 40 && jpeg.byteLength <= PHOTO_MAX))
         return { bytes: jpeg, width: flat.width, height: flat.height };
     }
     return null;

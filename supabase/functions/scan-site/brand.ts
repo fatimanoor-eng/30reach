@@ -48,8 +48,6 @@ import { rescan } from "./rescan.ts";
 import {
   creditsGate,
   instagramHandle,
-  LOGO_MAX,
-  LOGO_TYPES,
   MAX_LOGOS,
   MAX_PHOTOS,
   fetchSitePhotos,
@@ -59,6 +57,8 @@ import {
   saveNotes,
 } from "./scan-io.ts";
 import { isUuid } from "../_shared/ai-logic.ts";
+import { brandLogoFile, measureCandidates } from "../_shared/logo-fetch.ts";
+import { pageCandidates, pickBrandLogos } from "../_shared/logo-pick.ts";
 import { parsePage } from "../_shared/pull-logic.ts";
 import { domainOf, sitePage } from "../_shared/site-logic.ts";
 import {
@@ -175,7 +175,7 @@ async function siteStep(
   const raw = siteFonts(branding);
   const heading = await resolveFont(raw.heading, "heading");
   const body = await resolveFont(raw.body, "body");
-  const logos = await saveLogos(admin, clientId, branding);
+  const logos = await saveLogos(admin, clientId, page, `https://${host}`);
   // "Their website" (2 Dec): the homepage as it looks, for Studio's style reference. 0 extra credits.
   await saveScreenshot(admin, clientId, page.screenshot);
   // B5: the site's own photos (hero, product, team) from the page we already read: 0 credits.
@@ -233,38 +233,43 @@ async function siteStep(
   });
 }
 
-/** The site's logo(s) as delivered (≤ 200 KB, PNG / JPEG / WebP / SVG) into client-logos/{client}/. */
+/**
+ * The site's logo(s) into client-logos/{client}/ (logo fix, 2 Dec): every source on the page (Firecrawl
+ * branding incl. inline SVGs, the page's icon / og / header tags, the usual icon paths), measured and ranked:
+ * the site's own logo first (SVG kept), then the best square mark. As delivered, ≤ 200 KB; ≤ 3 logos.
+ */
 async function saveLogos(
   admin: SupabaseClient,
   clientId: string,
-  branding: Record<string, unknown>,
+  page: {
+    branding: Record<string, unknown> | null;
+    metadata: Record<string, unknown>;
+    html: string;
+  },
+  pageUrl: string,
 ): Promise<number> {
-  const images = (branding.images ?? {}) as Record<string, unknown>;
-  const urls = [branding.logo, images.logo, images.appleTouchIcon].filter(
-    (u, i, all): u is string =>
-      typeof u === "string" && /^https?:\/\//i.test(u) && all.indexOf(u) === i,
-  );
-  const { count } = await admin
+  const { data: known } = await admin
     .from("brand_assets")
-    .select("id", { count: "exact", head: true })
+    .select("hash")
     .eq("client_id", clientId)
     .eq("kind", "logo");
+  const count = known?.length ?? 0;
+  const room = Math.max(0, MAX_LOGOS - count);
+  if (!room) return count;
+  const hashes = new Set((known ?? []).map((k) => k.hash as string));
+  const found = await measureCandidates(pageCandidates(page, pageUrl));
   let saved = 0;
-  for (const url of urls.slice(0, Math.max(0, MAX_LOGOS - (count ?? 0)))) {
+  for (const f of pickBrandLogos(found, MAX_LOGOS)) {
+    if (saved >= room) break;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-      const ext = LOGO_TYPES[type];
-      if (!res.ok || !ext) {
-        await res.body?.cancel();
-        continue;
-      }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.byteLength > LOGO_MAX) continue;
-      const path = `${clientId}/brand-${crypto.randomUUID()}.${ext}`;
+      const file = brandLogoFile(f);
+      if (!file) continue;
+      const hash = await sha256Hex(file.bytes);
+      if (hashes.has(hash)) continue;
+      const path = `${clientId}/brand-${crypto.randomUUID()}.${file.ext}`;
       const { error } = await admin.storage
         .from("client-logos")
-        .upload(path, bytes, { contentType: type, upsert: false });
+        .upload(path, file.bytes, { contentType: file.type, upsert: false });
       if (error) continue;
       const { error: rowError } = await admin.from("brand_assets").insert({
         client_id: clientId,
@@ -272,20 +277,21 @@ async function saveLogos(
         source: "website",
         bucket: "client-logos",
         path,
-        bytes: bytes.byteLength,
-        hash: await sha256Hex(bytes),
-        position: saved,
+        bytes: file.bytes.byteLength,
+        hash,
+        position: count + saved,
       });
       if (rowError) {
         await admin.storage.from("client-logos").remove([path]);
         continue;
       }
+      hashes.add(hash);
       saved++;
     } catch {
-      // a logo that won't download is skipped; the hero shows initials
+      // a logo that won't save is skipped; the hero shows initials
     }
   }
-  return saved + (count ?? 0);
+  return saved + count;
 }
 
 // ───────────────────────────────────────────── voice + pillars

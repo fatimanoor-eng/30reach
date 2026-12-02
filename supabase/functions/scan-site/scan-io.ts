@@ -23,13 +23,6 @@ import {
   type SupabaseClient,
 } from "../_shared/server.ts";
 
-export const LOGO_MAX = 200 * 1024; // = client-logos bucket limit
-export const LOGO_TYPES: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-};
 export const MAX_LOGOS = 3;
 export const MAX_PHOTOS = 24; // = brand_assets_limit
 

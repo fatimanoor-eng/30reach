@@ -16,11 +16,15 @@ export function CardVisual({ cardId }: { cardId: string }) {
   const short = client.data?.short_name?.trim() || client.data?.name || "";
   const visuals = useCardVisuals(client.data?.id, [cardId]);
   const v = visuals.data?.get(cardId);
-  if (visuals.isPending && visuals.fetchStatus !== "idle")
-    return <div aria-hidden="true" className="h-24 rounded-tile bg-soft" />;
+  // While loading: the "No visual yet" layout, so the drawer doesn't jump when the answer comes.
+  const loading = visuals.isPending && visuals.fetchStatus !== "idle";
 
   return (
-    <section aria-label="Visual" className="rounded-tile border border-line p-3">
+    <section
+      aria-label="Visual"
+      aria-busy={loading || undefined}
+      className={`rounded-tile border border-line p-3 ${loading ? "invisible" : ""}`}
+    >
       {v ? (
         <div className="flex items-center gap-4">
           <Link

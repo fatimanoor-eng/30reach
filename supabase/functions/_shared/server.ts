@@ -203,8 +203,10 @@ export type SiteScrape = {
   credits: number;
   /** The site's own HTTP status (an error page still costs a credit). */
   statusCode: number | null;
-  /** B5 (2 Dec): a link to a viewport screenshot (Firecrawl keeps it 24 hours), if asked for. */
+  /** B5 (2 Dec): a link to a full-page screenshot (Firecrawl keeps it 24 hours), if asked for. */
   screenshot: string | null;
+  /** Logo fix (2 Dec): the page's raw HTML (first 400 KB) for its icon and logo tags, when branding is on. */
+  html: string;
 };
 
 /**
@@ -226,11 +228,13 @@ export async function scrapeSite(
       url,
       // A screenshot has no surcharge (Firecrawl docs, 2 Dec: 1 credit a page; only JSON / highlights /
       // PII / audio cost more). creditsUsed below is what's logged, so a change would show on Usage.
+      // rawHtml (logo fix) and a full-page screenshot have no surcharge either: checked 2 Dec on a real
+      // page, creditsUsed 1 with markdown + links + branding + rawHtml + full-page screenshot.
       formats: [
         ...(markdown ? ["markdown"] : []),
         "links",
-        ...(branding ? ["branding"] : []),
-        ...(screenshot ? ["screenshot"] : []),
+        ...(branding ? ["branding", "rawHtml"] : []),
+        ...(screenshot ? [{ type: "screenshot", fullPage: true }] : []),
       ],
       onlyMainContent: false,
       timeout: 30_000,
@@ -265,6 +269,7 @@ export async function scrapeSite(
     statusCode: Number.isFinite(status) ? status : null,
     screenshot:
       typeof d.screenshot === "string" && /^https:\/\//.test(d.screenshot) ? d.screenshot : null,
+    html: typeof d.rawHtml === "string" ? d.rawHtml.slice(0, 400_000) : "",
   };
 }
 

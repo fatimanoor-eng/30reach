@@ -1,3 +1,4 @@
+import { FetchLogoButton } from "./FetchLogoButton";
 import { NameFields } from "../../components/NameFields";
 import { aliasesText, parseAliases, shortNameValue } from "../../lib/names";
 import { ImagePlus, Trash2 } from "lucide-react";
@@ -150,6 +151,7 @@ export function EditBrandDrawer({
               Remove
             </button>
           )}
+          {client.website && !logo && <FetchLogoButton clientId={client.id} />}
         </div>
 
         <TextField

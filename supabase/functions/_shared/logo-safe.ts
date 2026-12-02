@@ -83,3 +83,17 @@ export async function screenshotSafely(
     return null;
   }
 }
+
+/**
+ * Logo fix (2 Dec): a bitmap mark (PNG / JPEG / GIF) → a square PNG of `px` (transparent padding), or null
+ * if it can't be read or isn't square enough. Never throws.
+ */
+export async function squarePngSafely(bytes: Uint8Array, px: number): Promise<Uint8Array | null> {
+  try {
+    const tools = await loadLogoTools();
+    return tools ? await tools.squarePng(bytes, "logo", px) : null;
+  } catch (e) {
+    console.error(`mark skipped: ${(e as Error)?.message ?? e}`);
+    return null;
+  }
+}

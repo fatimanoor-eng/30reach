@@ -16,8 +16,6 @@ export const MAX_LOGO_BYTES = 2_000_000;
 
 export type LogoCandidate = { url: string; kind: "logo" | "icon" };
 
-const s = (v: unknown) => (typeof v === "string" && /^https?:\/\//i.test(v) ? v : null);
-
 /**
  * Shopify CDN images take their size from the URL (`?width=32&height=32`): ask for 256 px instead, so a
  * favicon isn't blurry. Other URLs are left alone.
@@ -32,29 +30,6 @@ export function sizedUrl(url: string, px = 256): string {
   } catch {
     return url;
   }
-}
-
-/** Firecrawl's `branding` + page metadata → images to try, best first, no duplicates. */
-export function logoCandidates(
-  branding: Record<string, unknown> | null | undefined,
-  metadata: Record<string, unknown> | null | undefined,
-): LogoCandidate[] {
-  const images = (branding?.images ?? {}) as Record<string, unknown>;
-  const raw: [unknown, LogoCandidate["kind"]][] = [
-    [branding?.logo, "logo"],
-    [images.logo, "logo"],
-    [images.appleTouchIcon, "icon"],
-    [images.favicon, "icon"],
-    [metadata?.favicon, "icon"],
-  ];
-  const out: LogoCandidate[] = [];
-  for (const [v, kind] of raw) {
-    const url = s(v);
-    if (!url || /\.svg(\?|$)/i.test(url)) continue; // SVG can't be resized here
-    const sized = sizedUrl(url);
-    if (!out.some((c) => c.url === sized)) out.push({ url: sized, kind });
-  }
-  return out;
 }
 
 /** Does an image of this size make a good square mark? */

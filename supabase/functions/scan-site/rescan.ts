@@ -15,6 +15,8 @@
 // POST { …, step: "discard" }   a re-scan that stopped part way: its files and notes go.
 //   409 { error: "busy" | "changes_waiting" | "not_set_up" | "nothing_pending" } · others as brand.ts
 
+import { brandLogoFile, measureCandidates } from "../_shared/logo-fetch.ts";
+import { pageCandidates, pickBrandLogos } from "../_shared/logo-pick.ts";
 import {
   applyColours,
   changeLabel,
@@ -66,8 +68,6 @@ import {
 import {
   creditsGate,
   instagramHandle,
-  LOGO_MAX,
-  LOGO_TYPES,
   MAX_LOGOS,
   MAX_PHOTOS,
   fetchSitePhotos,
@@ -253,30 +253,28 @@ async function siteStep(
   };
   const changes: PendingChange[] = [];
 
-  // Logo: the site's main logo, compared by its file.
-  const images = (branding.images ?? {}) as Record<string, unknown>;
-  const logoUrl = [branding.logo, images.logo].find(
-    (u): u is string => typeof u === "string" && /^https?:\/\//i.test(u),
-  );
-  if (logoUrl) {
-    const file = await download(logoUrl, (t) => t in LOGO_TYPES, LOGO_MAX);
-    if (file) {
-      const hash = await sha256Hex(file.bytes);
-      const logos = await knownAssets(admin, clientId, "logo");
-      if (!logos.some((l) => l.hash === hash)) {
-        const path = `${clientId}/pending-logo-${crypto.randomUUID()}.${LOGO_TYPES[file.type]}`;
-        const { error: up } = await admin.storage
-          .from("client-logos")
-          .upload(path, file.bytes, { contentType: file.type, upsert: false });
-        if (!up)
-          changes.push({
-            id: "logo",
-            old: logos[0] ? { bucket: logos[0].bucket, path: logos[0].path } : null,
-            path,
-            hash,
-            bytes: file.bytes.byteLength,
-          });
-      }
+  // Logo: the site's main logo (logo fix, 2 Dec: picked from every source on the page), compared by its file.
+  const main = pickBrandLogos(
+    await measureCandidates(pageCandidates(page, `https://${host}`)),
+    1,
+  )[0];
+  const file = main ? brandLogoFile(main) : null;
+  if (file) {
+    const hash = await sha256Hex(file.bytes);
+    const logos = await knownAssets(admin, clientId, "logo");
+    if (!logos.some((l) => l.hash === hash)) {
+      const path = `${clientId}/pending-logo-${crypto.randomUUID()}.${file.ext}`;
+      const { error: up } = await admin.storage
+        .from("client-logos")
+        .upload(path, file.bytes, { contentType: file.type, upsert: false });
+      if (!up)
+        changes.push({
+          id: "logo",
+          old: logos[0] ? { bucket: logos[0].bucket, path: logos[0].path } : null,
+          path,
+          hash,
+          bytes: file.bytes.byteLength,
+        });
     }
   }
   changes.push(...colourChanges(brand?.palette ?? [], palette));

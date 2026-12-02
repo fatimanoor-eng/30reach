@@ -1,3 +1,4 @@
+import { FetchLogoButton } from "../clients/FetchLogoButton";
 import { type PillarStat, pillarLines } from "./look-rules";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
@@ -234,9 +235,12 @@ export function AssetsBody({
       ) : (
         <p className="text-body-sm text-muted">No photos yet. Upload their own images.</p>
       )}
-      <p className="mono-label text-muted">
-        {plural(photos.length, "photo")} · {plural(logoCount, "logo")}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-4">
+        <p className="mono-label text-muted">
+          {plural(photos.length, "photo")} · {plural(logoCount, "logo")}
+        </p>
+        <FetchLogoButton clientId={clientId} />
+      </div>
       {error && (
         <p role="alert" className="text-small text-spark-text">
           {error}
