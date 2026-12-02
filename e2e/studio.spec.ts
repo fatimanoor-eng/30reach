@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 import { appUrl, noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
@@ -8,6 +9,9 @@ import { appUrl, noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk }
  * then the card's Visual block on the calendar. In-memory `visuals`, `visual_versions` and `calendar_cards`;
  * nothing reaches Supabase or Groq.
  */
+const ICON = fileURLToPath(new URL("../public/icon-192.png", import.meta.url));
+/** Chat ids as the database makes them (uuids: "Back to chat" only follows a real id). */
+const CHAT_ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
 const NOW = new Date("2026-12-02T10:00:00Z"); // Wed 2 Dec 2026
 const json = (body: unknown, status = 200) => ({
@@ -198,7 +202,7 @@ async function setup(page: Page) {
   const chats: Record<string, unknown>[] = [];
   const messages: Record<string, unknown>[] = [];
   const turns: { body: Record<string, unknown>; status: number }[] = [];
-  const answers: { status?: number; body?: Record<string, unknown> }[] = [];
+  const answers: { status?: number; body?: Record<string, unknown>; delay?: number }[] = [];
   await page.route("**/rest/v1/studio_chats**", (r: Route) => {
     const req = r.request();
     const url = new URL(req.url());
@@ -216,14 +220,15 @@ async function setup(page: Page) {
     return r.fulfill(json(messages.filter((m) => m.chat_id === chat)));
   });
   await page.route("**/rest/v1/usage_events**", (r) => r.fulfill(json([{ units: 173 * 12 }])));
-  await page.route("**/functions/v1/design-chat", (r) => {
+  await page.route("**/functions/v1/design-chat", async (r) => {
     const body = r.request().postDataJSON() as Record<string, unknown>;
     const a = answers.shift() ?? {};
+    if (a.delay) await new Promise((done) => setTimeout(done, a.delay));
     turns.push({ body, status: a.status ?? 200 });
     if (a.status && a.status !== 200) return r.fulfill(json(a.body ?? {}, a.status));
     let chatId = body.chatId as string | undefined;
     if (!chatId) {
-      chatId = `chat-${chats.length + 1}`;
+      chatId = CHAT_ID(chats.length + 1);
       chats.unshift({
         id: chatId,
         client_id: "client-1",
@@ -364,6 +369,7 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   };
   await ready(page, "/studio");
   s.answers.push({
+    delay: 1200,
     body: {
       body: "Here are 4 directions in OBU’s colours. I’d go with the first: one big number reads fastest.",
       chips: ["Use this one", "More like the first", "Try a photo"],
@@ -374,7 +380,12 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
     .getByRole("textbox", { name: "Message Blip" })
     .fill("Black Friday post, big 40% off, keep it calm");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page).toHaveURL(/\/studio\/chat\/chat-1$/);
+  // Live test (2 Dec): straight into the chat: the message, Blip thinking, 4 skeleton cards; then the
+  // chat's own address (no grey flash).
+  await expect(page).toHaveURL(/\/studio\/chat\/new$/);
+  await expect(page.getByText("Black Friday post, big 40% off, keep it calm")).toBeVisible();
+  await expect(page.getByText("Designing 4 options…")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/studio/chat/${CHAT_ID(1)}$`));
   expect(s.turns[0].body).toMatchObject({
     clientId: "client-1",
     message: "Black Friday post, big 40% off, keep it calm",
@@ -402,7 +413,7 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   await expect(page.getByRole("button", { name: "Attach to a card" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit by hand" })).toHaveAttribute(
     "href",
-    /\/studio\/v-1$/,
+    new RegExp(`/studio/v-1\\?chat=${CHAT_ID(1)}$`),
   );
   await noSidewaysScroll(page);
   if (phone && isPhone(page)) await tapTargetsOk(page);
@@ -430,7 +441,7 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
     timeout: 10_000,
   });
   expect(s.turns.map((t) => t.status)).toEqual([200, 429, 200]);
-  expect(s.turns[2].body).toMatchObject({ chatId: "chat-1", open: { visualId: "v-1" } });
+  expect(s.turns[2].body).toMatchObject({ chatId: CHAT_ID(1), open: { visualId: "v-1" } });
   await expect
     .poll(() => s.saves.at(-1))
     .toMatchObject({ reason: "blip", note: "bigger headline, purple background" });
@@ -444,6 +455,85 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
     .poll(() => s.saves.at(-1))
     .toMatchObject({ reason: "restore", note: "undid “bigger headline, purple background”" });
   await expect(page.getByText("The post is back as it was.")).toBeVisible();
+});
+
+test("live-test fixes: every photo and scene, upload, readable picker, inspiration, Back to chat", async ({
+  page,
+}) => {
+  const s = await setup(page);
+  const asset = (i: number, kind: "photo" | "scene") => ({
+    id: `${kind}-${i}`,
+    kind,
+    source: kind === "scene" ? "ai" : "upload",
+    bucket: "brand-assets",
+    path: `client-1/${kind}-${i}.jpg`,
+    width: 400,
+    height: 400,
+    alt: null,
+    created_at: `2026-12-0${(i % 2) + 1}T10:00:00Z`,
+  });
+  await page.route("**/rest/v1/brand_assets**", (r) =>
+    r.fulfill(
+      json([
+        ...Array.from({ length: 12 }, (_, i) => asset(i, "photo")),
+        asset(1, "scene"),
+        asset(2, "scene"),
+      ]),
+    ),
+  );
+  await page.route("**/storage/v1/object/sign/brand-assets**", (r) => {
+    const { paths } = (r.request().postDataJSON() ?? { paths: [] }) as { paths: string[] };
+    return r.fulfill(
+      json(
+        paths.map((p) => ({
+          path: p,
+          signedURL: `/object/sign/brand-assets/${p}?t=1`,
+          error: null,
+        })),
+      ),
+    );
+  });
+  await ready(page, "/studio");
+
+  // 2) every brand photo and every scene, and Upload from computer.
+  await page.getByRole("button", { name: "Photo", exact: true }).click();
+  const photos = page.getByRole("dialog", { name: "Add a photo" });
+  await expect(photos.getByRole("list", { name: "Brand photo" }).getByRole("button")).toHaveCount(
+    12,
+  );
+  await expect(photos.getByRole("list", { name: "Scene" }).getByRole("button")).toHaveCount(2);
+  await expect(photos.getByRole("button", { name: "Upload from computer" })).toBeVisible();
+  // 1) an inspiration image (it's shrunk in the browser and sent with the message, never uploaded).
+  await photos.locator('input[type="file"]').nth(1).setInputFiles(ICON);
+  await expect(page.getByRole("img", { name: "Inspiration image" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message Blip" })).toHaveValue(
+    "Redesign this in our brand",
+  );
+
+  // 3) the selected platform and size read: ink with white words.
+  await page.getByRole("button", { name: /Instagram · 4:5/ }).click();
+  const picker = page.getByRole("dialog", { name: "Platform and size" });
+  const selected = picker.getByRole("button", { name: "Instagram", pressed: true });
+  const colours = await selected.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return [cs.color, cs.backgroundColor];
+  });
+  expect(colours).toEqual(["rgb(255, 255, 255)", "rgb(11, 11, 12)"]);
+  await picker.getByRole("button", { name: "Done" }).click();
+  await expect(picker).toBeHidden();
+
+  s.answers.push({ body: { body: "Here it is in OBU’s colours.", options: OPTIONS } });
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page).toHaveURL(new RegExp(`/studio/chat/${CHAT_ID(1)}$`));
+  expect(String(s.turns[0].body.inspiration)).toMatch(/^data:image\/jpeg;base64,/);
+  await expect.poll(() => s.visuals.length).toBe(1);
+
+  // 7) Edit by hand from the chat: Back to chat.
+  await ready(page, `/studio/v-1?chat=${CHAT_ID(1)}`);
+  await expect(page.getByRole("link", { name: "Back to chat" })).toHaveAttribute(
+    "href",
+    new RegExp(`/studio/chat/${CHAT_ID(1)}$`),
+  );
 });
 
 test("19b / M28 making a post: options, edit, versions, attach to card", async ({ page }, info) => {

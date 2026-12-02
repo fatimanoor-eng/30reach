@@ -956,6 +956,12 @@ test("card — Suggest hooks puts the picked hook in the field", async ({ page }
     format: "video",
   });
   if (isPhone(page)) await tapTargetsOk(page);
+  // The same view every run: the drawer's content scrolled to the top (the card header sticks).
+  await dialog.evaluate((d) =>
+    d.querySelectorAll("*").forEach((el) => {
+      if (el.scrollTop) el.scrollTop = 0;
+    }),
+  );
   await expect(dialog).toHaveScreenshot(`suggest-hooks-${info.project.name}.png`);
   await dialog.getByRole("button", { name: "One meal doesn’t undo your progress." }).click();
   await expect(dialog.getByRole("textbox", { name: "Hook" })).toHaveValue(
