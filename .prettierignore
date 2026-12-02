@@ -13,3 +13,4 @@ CLAUDE.md
 supabase/.temp
 # README uses * bullets on purpose (Prettier would turn them into -)
 README.md
+src/features/studio/render/fixtures/

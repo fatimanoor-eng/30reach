@@ -14,6 +14,8 @@ const FORBIDDEN = [
   "dev/test-pull",
   "TestPullPage",
   "Run test pull",
+  "dev/studio",
+  "StudioTemplatesPage",
 ];
 
 function files(dir) {

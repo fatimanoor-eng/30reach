@@ -43,6 +43,15 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
         lazy: () =>
           import("../features/dev/TestPullPage").then((m) => ({ Component: m.TestPullPage })),
       },
+      {
+        // Studio S1: every template × style at one size, with this client's brand; PNG per tile.
+        path: "dev/studio",
+        HydrateFallback: () => null,
+        lazy: () =>
+          import("../features/dev/StudioTemplatesPage").then((m) => ({
+            Component: m.StudioTemplatesPage,
+          })),
+      },
     ]
   : [];
 
