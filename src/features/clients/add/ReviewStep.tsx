@@ -72,7 +72,10 @@ export function ReviewStep({
   busy,
   error,
   competitorActions,
+  unresolved = [],
 }: {
+  /** Fix 2 Dec: competitors the team named whose website wasn't found. */
+  unresolved?: string[];
   draft: ReviewDraft;
   onChange: (d: ReviewDraft) => void;
   competitorActions: CompetitorActions;
@@ -91,7 +94,15 @@ export function ReviewStep({
   const rules = <RulesCard draft={draft} set={set} />;
   const platforms = <PlatformsCard draft={draft} set={set} tried={tried} />;
   const competitors = (
-    <CompetitorsCard draft={draft} set={set} tried={tried} actions={competitorActions} />
+    <>
+      {unresolved.length > 0 && (
+        <p role="status" className="rounded-card bg-soft/60 px-4 py-3 text-small">
+          Blip couldn’t find a website for {listOf(unresolved)}. Use “Add another competitor” to
+          look {unresolved.length === 1 ? "it" : "them"} up.
+        </p>
+      )}
+      <CompetitorsCard draft={draft} set={set} tried={tried} actions={competitorActions} />
+    </>
   );
 
   return (
@@ -985,4 +996,11 @@ function ManualCompetitorForm({
       </div>
     </div>
   );
+}
+
+/** "A", "A and B", "A, B and C". */
+function listOf(names: readonly string[]): string {
+  return names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }

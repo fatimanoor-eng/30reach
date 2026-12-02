@@ -11,6 +11,10 @@ export type FlowState = {
   /** One id per Add client run (Slice 17f): the scan's usage rows are claimed by the new client. */
   scanId: string;
   website: string;
+  /** Fix 2 Dec: "Know any competitors already?" (names or websites), optional. */
+  known?: string;
+  /** Named competitors whose website the search didn't find (Review says so). */
+  unresolved?: string[];
   scan: SiteScan | null;
   /** Closest rivals (Discovery 2.0). */
   suggestions: Suggestion[] | null;

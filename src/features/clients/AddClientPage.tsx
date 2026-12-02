@@ -278,14 +278,28 @@ export function AddClientPage() {
       body = (
         <WebsiteStep
           initial={state.website.replace(/^https?:\/\//, "")}
-          onScan={(website) =>
+          initialKnown={state.known ?? ""}
+          onScan={(website, known) =>
             // Same site after Back: return to Review with the edits kept, or carry on the scan where it
-            // stopped (its paid steps are kept): nothing is paid again.
-            state.website === website && state.draft
+            // stopped (its paid steps are kept): nothing is paid again. Named competitors changed after
+            // the search → look again (the website read is kept).
+            state.website === website && state.draft && (state.known ?? "") === known
               ? update({ step: "review" })
               : state.website === website && state.scanId && state.scan
-                ? update({ step: "scanning" })
-                : setState({ ...START, website, step: "scanning", scanId: crypto.randomUUID() })
+                ? update({
+                    step: "scanning",
+                    known,
+                    ...((state.known ?? "") !== known
+                      ? { suggestions: null, big: null, draft: null, unresolved: [] }
+                      : {}),
+                  })
+                : setState({
+                    ...START,
+                    website,
+                    known,
+                    step: "scanning",
+                    scanId: crypto.randomUUID(),
+                  })
           }
           onManual={() => update({ step: "manual", unreadable: null })}
         />
@@ -350,6 +364,7 @@ export function AddClientPage() {
           onCreate={() => void create()}
           busy={creating}
           error={createError}
+          unresolved={state.unresolved ?? []}
         />
       ) : null;
       break;

@@ -13,6 +13,10 @@ import {
   normName,
   discoverSystem,
   looksLikeBrandSite,
+  hasBrands,
+  matchKnown,
+  parseKnown,
+  validSort,
 } from "./discovery-logic.ts";
 import {
   accountsFromLinks,
@@ -366,5 +370,112 @@ describe("is this page really the brand's? (27 Nov, FAST-NUCES on Scribd)", () =
         "https://www.tiktok.com/",
       ]),
     ).toEqual([]);
+  });
+});
+
+// ───────────────────────────────────────────── fixes 2 Dec (The Coupon Chaser run, discovery_runs #2)
+
+describe("discovery fixes (2 Dec)", () => {
+  const res = cleanResults(
+    [
+      {
+        url: "https://simplycodes.com/",
+        title: "SimplyCodes: Find Verified Coupons",
+        description: "",
+        position: 1,
+      },
+      {
+        url: "https://www.couponcabin.com/",
+        title: "CouponCabin: Verified Coupons",
+        description: "",
+        position: 2,
+      },
+      { url: "https://www.retailmenot.com/", title: "RetailMeNot", description: "", position: 3 },
+      {
+        url: "https://thebeamofficial.com/blogs/news/couponclans-alternatives",
+        title: "6 CouponClans alternatives",
+        description: "",
+        position: 4,
+      },
+    ],
+    "thecouponchaser.com",
+  );
+
+  it("an empty or half-empty sort answer isn't a success", () => {
+    expect(validSort({}, 4)).toBeNull();
+    expect(validSort({ results: [] }, 4)).toBeNull();
+    expect(validSort({ results: [{ i: 0, kind: "competitor" }] }, 4)).toBeNull(); // 1 of 4
+    expect(
+      validSort(
+        {
+          results: [
+            { i: 0, kind: "" },
+            { i: 9, kind: "competitor" },
+          ],
+        },
+        4,
+      ),
+    ).toBeNull();
+    const ok = {
+      results: [
+        { i: 0, kind: "competitor" },
+        { i: 3, kind: "listicle" },
+      ],
+    };
+    expect(validSort(ok, 4)).toBe(ok); // 2 of 4
+    expect(hasBrands({})).toBeNull();
+    expect(hasBrands({ brands: [] })).toEqual({ brands: [] });
+  });
+
+  it("a list article's own site is never a rival", () => {
+    const { rivals } = assembleDiscovery({
+      results: res,
+      sort: { results: res.map((_, i) => ({ i, kind: "competitor", group: "rival" })) },
+      hop: null,
+      listBrands: [
+        { name: "The Beam", domain: "thebeamofficial.com", about: "" },
+        { name: "Raise", domain: "raise.com", about: "" },
+      ],
+      exclude: new Set(["thebeamofficial.com"]),
+      clientDomain: "thecouponchaser.com",
+      corpus: "",
+      isBlocked: () => false,
+    });
+    expect(rivals.map((r) => r.domain)).not.toContain("thebeamofficial.com");
+    expect(rivals.map((r) => r.domain)).toContain("raise.com");
+  });
+
+  it("competitors the team named: parsed, matched to a site, first and ticked", () => {
+    const known = parseKnown(
+      "SimplyCodes, https://www.honey.com/shop\nworthepenny.com; thecouponchaser.com, Dealspotr",
+      "thecouponchaser.com",
+    );
+    expect(known).toEqual([
+      { raw: "SimplyCodes", name: "SimplyCodes", domain: null },
+      { raw: "https://www.honey.com/shop", name: "Honey", domain: "honey.com" },
+      { raw: "worthepenny.com", name: "Worthepenny", domain: "worthepenny.com" },
+      { raw: "Dealspotr", name: "Dealspotr", domain: null },
+    ]);
+    const matched = matchKnown(known, res);
+    expect(matched[0]).toMatchObject({ name: "SimplyCodes", domain: "simplycodes.com" });
+    expect(matched[3].domain).toBeNull(); // not found anywhere: comes back as unresolved
+    const { rivals } = assembleDiscovery({
+      results: res,
+      sort: { results: [{ i: 2, kind: "competitor", group: "rival", name: "RetailMeNot" }] },
+      hop: null,
+      known: matched.filter((k): k is typeof k & { domain: string } => !!k.domain),
+      clientDomain: "thecouponchaser.com",
+      corpus: "",
+      isBlocked: (d) => d === "honey.com", // a named one is kept even if a rule would block it
+    });
+    expect(rivals.slice(0, 3).map((r) => [r.domain, r.why, r.sameModel])).toEqual([
+      ["simplycodes.com", "You named them", true],
+      ["honey.com", "You named them", true],
+      ["worthepenny.com", "You named them", true],
+    ]);
+    expect(rivals.map((r) => r.domain)).toContain("retailmenot.com");
+    expect(
+      parseKnown(Array.from({ length: 12 }, (_, i) => `Brand ${i}`).join(","), null),
+    ).toHaveLength(8);
   });
 });

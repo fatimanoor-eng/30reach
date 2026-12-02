@@ -1,6 +1,7 @@
 // `suggest-competitors` Edge Function: Add client (Slice 17d; Discovery 2.0, 25 Nov 2026). Team only.
 //
-// POST { name, website, industry, description, country, queries: string[], scope: "local" | "national", scanId }
+// POST { name, website, industry, description, country, queries: string[], scope: "local" | "national", scanId,
+//        known?: string (fix 2 Dec: "Know any competitors already?": names or websites) }
 //   200 { suggestions: Found[] (closest rivals, ≤ 10), big: Found[] ("Big in your space", ≤ 4, with
 //         approximate Instagram followers), credits, searched: string[] }
 //   400 { error: "bad_input" } · 409 { error: "low_credits", remaining } (< 14 left)
@@ -18,6 +19,11 @@
 //      enough; Groq lists their brands, and a proposal a page names is kept.
 //   5. Big in your space: ONE search of their Instagram profiles reads approximate followers.
 // National ≈ 8–11 credits here, local ≈ 6–9. A person ticks the ones to track (never added automatically).
+// Fixes 2 Dec (discovery_runs #2): Groq's sort must label ≥ half the results (else one retry, then search
+// order; an empty answer is never a success); Groq calls wait for room in the 8K tokens / minute window (from
+// the saved meter, ≤ 45 s in all) instead of failing; a list article's own site is never a rival; competitors
+// the team named come first (pre-ticked) and start the second hop ("{named} competitors", local too). Named
+// ones whose site wasn't found come back in `unresolved` (Review says so).
 // Every run is recorded in discovery_runs (searches, results, Groq's proposals kept or dropped, list pages
 // tried, what came out), so an empty result can be explained.
 
@@ -39,8 +45,13 @@ import {
   LIST_PAGE_BELOW,
   listPageCandidates,
   MAX_RIVALS,
+  hasBrands,
+  type Known,
+  matchKnown,
+  parseKnown,
   proposalChecks,
   resultsForLog,
+  validSort,
 } from "../_shared/discovery-logic.ts";
 import {
   blockerFor,
@@ -54,8 +65,8 @@ import {
   pageText,
   type SearchResult,
 } from "../_shared/site-logic.ts";
-import { groqJson } from "../_shared/ai-server.ts";
-import { isUuid } from "../_shared/ai-logic.ts";
+import { groqJson, waitForGroq } from "../_shared/ai-server.ts";
+import { estimateTokens, isUuid } from "../_shared/ai-logic.ts";
 import {
   userIdOf,
   fetchCreditUsage,
@@ -73,7 +84,8 @@ import {
 /** What this function can spend in the worst case (4 searches + 3 pages), plus a margin. */
 const FLOOR = 14;
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-const asObject = (raw: unknown) => (raw && typeof raw === "object" ? raw : null);
+/** Waiting for Groq's per-minute window, in all, per run (Edge Functions stop at 150 s). */
+const MAX_WAIT_MS = 45_000;
 
 /** One step of the run, for discovery_runs.steps. */
 type Step = { step: string; query?: string; url?: string; ok: boolean; note?: string };
@@ -97,6 +109,7 @@ export default {
       .slice(0, 2);
     if (!name) return json({ error: "bad_input" }, 400);
     if (queries.length === 0) queries = [[industry || name, "brands"].join(" ")];
+    let known: Known[] = parseKnown(body.known, clientDomain);
 
     const admin = ctx.supabaseAdmin;
     const actor = userIdOf(ctx);
@@ -125,6 +138,26 @@ export default {
         actor,
       });
     /** One search (2 credits when it answers). Null when it fails; rate limits go up to the caller. */
+    /**
+     * One Groq call, paced: waits for room in the per-minute window first (from the saved meter), and if Groq
+     * still says "slow down", waits and asks once more. All waiting together stays under MAX_WAIT_MS.
+     */
+    let waited = 0;
+    async function ask<T>(o: Parameters<typeof groqJson<T>>[0]) {
+      const need = estimateTokens(o.system, o.user, o.maxTokens);
+      waited += await waitForGroq(admin, need, MAX_WAIT_MS - waited);
+      let r = await groqJson<T>(o);
+      if (!r.ok && r.error === "rate_limited") {
+        const ms = Math.min(r.retryAfter * 1000 + 250, MAX_WAIT_MS - waited);
+        if (ms > 0 && r.retryAfter * 1000 <= MAX_WAIT_MS - waited) {
+          await new Promise((res) => setTimeout(res, ms));
+          waited += ms;
+          r = await groqJson<T>(o);
+        }
+      }
+      return r;
+    }
+
     async function search(q: string, step: string): Promise<SearchResult[] | null> {
       const r = await searchWeb(q, { limit: 10, country });
       searched.push(q);
@@ -179,7 +212,7 @@ export default {
       results = cleanResults(raw, clientDomain, isBlocked).slice(0, 20);
       const client = { name, domain: clientDomain, description, industry, country };
 
-      const sorted = await groqJson({
+      const sorted = await ask({
         admin,
         fn: "suggest-competitors",
         actor,
@@ -187,10 +220,18 @@ export default {
         user: discoverUser(client, results),
         schema: DISCOVER_SCHEMA,
         maxTokens: 3000,
-        validate: asObject,
+        // Fix 2 Dec: at least half the results labelled, or it isn't an answer (one retry, then search order).
+        validate: (raw) => validSort(raw, results.length),
       });
       sort = sorted.ok ? sorted.value : null;
-      steps.push({ step: "sort", ok: sorted.ok });
+      steps.push({
+        step: "sort",
+        ok: sorted.ok,
+        note: sorted.ok
+          ? `labelled ${results.length} results`
+          : `no usable answer (${sorted.error}); search order`,
+      });
+      const listHosts = new Set<string>();
       const extra: string[] = [];
       type Hop = Parameters<typeof assembleDiscovery>[0]["hop"];
       type ListBrand = { name: string; domain: string; about: string };
@@ -205,6 +246,8 @@ export default {
           hop,
           proposals: sort,
           listBrands,
+          known: known.filter((k): k is Known & { domain: string } => !!k.domain),
+          exclude: listHosts,
           clientDomain,
           corpus,
           isBlocked,
@@ -214,25 +257,31 @@ export default {
       let picked = pass(null);
 
       // 3. Second hop (national): the top rival's competitors, named by Semrush / Similarweb. With no rival
-      //    yet (the Duolingo run), the client's own alternatives.
+      //    yet (the Duolingo run), the client's own alternatives. Fix 2 Dec: a competitor the team named
+      //    starts it ("{named} competitors"), for local clients too.
       let hop: Hop = null;
       let hopResults: CleanResult[] = [];
+      known = matchKnown(known, results);
+      const named = known[0];
       const top = picked.rivals[0];
-      if (national) {
-        const about = top?.name ?? name;
-        const hopRaw = await search(`${about} alternatives`, "hop");
+      if (national || named) {
+        const about = named?.name ?? top?.name ?? name;
+        const hopRaw = await search(
+          named ? `${about} competitors` : `${about} alternatives`,
+          "hop",
+        );
         if (hopRaw) {
           extra.push(corpusOf(hopRaw));
           hopResults = cleanResults(hopRaw, clientDomain, isBlocked);
-          const known = new Set([
+          const alreadyFound = new Set([
             ...(clientDomain ? [clientDomain] : []),
             ...results.map((r) => r.domain),
             ...picked.rivals.map((r) => r.domain),
             ...picked.big.map((r) => r.domain),
           ]);
-          const domains = hopDomains(hopResults, known, isBlocked, clientDomain);
+          const domains = hopDomains(hopResults, alreadyFound, isBlocked, clientDomain);
           if (domains.length) {
-            const names = await groqJson({
+            const names = await ask({
               admin,
               fn: "suggest-competitors",
               label: "suggest-competitors hop",
@@ -241,11 +290,12 @@ export default {
               user: hopUser({ name, description }, domains.slice(0, 12)),
               schema: HOP_SCHEMA,
               maxTokens: 1200,
-              validate: asObject,
+              validate: hasBrands,
             });
             hop = { rival: about, domains, names: names.ok ? names.value : null };
           }
-          // Re-run either way: the hop's snippets can name Groq's proposals.
+          // Re-run either way: the hop's snippets can name Groq's proposals (and a named competitor's site).
+          known = matchKnown(known, hopResults);
           picked = pass(hop);
         }
       }
@@ -263,9 +313,11 @@ export default {
         }
         spent += read.credits;
         await log(read.credits);
+        // Fix 2 Dec: the page listing brands isn't one of them (a blog listed its own brand).
+        listHosts.add(page.domain);
         const text = pageText(read.markdown, 7000);
         extra.push(text.toLowerCase());
-        const brands = await groqJson({
+        const brands = await ask({
           admin,
           fn: "suggest-competitors",
           label: "suggest-competitors listicle",
@@ -274,16 +326,17 @@ export default {
           user: listicleUser(name, text),
           schema: LISTICLE_SCHEMA,
           maxTokens: 1500,
-          validate: asObject,
+          validate: hasBrands,
         });
         const before = picked.rivals.length;
         if (brands.ok) {
-          for (const b of listicleBrands(brands.value, new Set(), clientDomain, isBlocked)) {
+          for (const b of listicleBrands(brands.value, listHosts, clientDomain, isBlocked)) {
             if (!listBrands.some((x) => x.domain === b.domain))
               listBrands.push({ name: b.name, domain: b.domain, about: b.about });
           }
         }
-        // Re-run either way: the page's text can name Groq's proposals.
+        // Re-run either way: the page's text can name Groq's proposals (and a named competitor's site).
+        known = matchKnown(known, listBrands);
         picked = pass(hop, listBrands);
         steps.push({
           step: "list_page",
@@ -306,8 +359,17 @@ export default {
 
       rivals = picked.rivals.slice(0, MAX_RIVALS);
       bigOut = big;
+      if (waited)
+        steps.push({
+          step: "pace",
+          ok: true,
+          note: `waited ${Math.round(waited / 1000)} s for Groq`,
+        });
+      const unresolved = known.filter((k) => !k.domain).map((k) => k.raw);
+      if (unresolved.length)
+        steps.push({ step: "known", ok: false, note: `no site for ${unresolved.join(", ")}` });
       await saveRun(rivals.length || big.length ? "ok" : "empty");
-      return json({ suggestions: rivals, big, credits: spent, searched });
+      return json({ suggestions: rivals, big, credits: spent, searched, unresolved });
     } catch (e) {
       if (e instanceof FirecrawlRateLimited) {
         await saveRun("rate_limited");

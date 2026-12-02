@@ -58,6 +58,9 @@ import {
   validateClaims,
   validateHooks,
   validatePlan,
+  estimateTokens,
+  groqWaitMs,
+  parseResetMs,
 } from "./ai-logic.ts";
 import {
   ALL_KEYS,
@@ -2123,5 +2126,25 @@ describe("adaptive Plan {month} (round 3)", () => {
     });
     expect(p).toMatch(/Suggest 10 post ideas/);
     expect(p).toMatch(/Exactly: 6 instagram, 4 tiktok/);
+  });
+});
+
+describe("pacing Groq (discovery fix, 2 Dec)", () => {
+  it("reads Groq's reset times", () => {
+    expect(parseResetMs("7.66s")).toBe(7660);
+    expect(parseResetMs("1m2.5s")).toBe(62500);
+    expect(parseResetMs("120ms")).toBe(120);
+    expect(parseResetMs("nonsense")).toBeNull();
+    expect(parseResetMs(null)).toBeNull();
+  });
+
+  it("waits only when the window is short, and never too long", () => {
+    const base = { savedAt: 1000, now: 3000, need: 4000, max: 30000 };
+    expect(groqWaitMs({ ...base, remaining: 6000, resetTokens: "20s" })).toBe(0);
+    expect(groqWaitMs({ ...base, remaining: 1200, resetTokens: "20s" })).toBe(18250); // 20 s − 2 s gone
+    expect(groqWaitMs({ ...base, remaining: 1200, resetTokens: "1m30s" })).toBe(30000); // capped
+    expect(groqWaitMs({ ...base, remaining: 1200, resetTokens: "1s" })).toBe(0); // already reset
+    expect(groqWaitMs({ ...base, remaining: null, resetTokens: null })).toBe(0); // nothing known
+    expect(estimateTokens("a".repeat(400), "b".repeat(400), 1000)).toBe(1200);
   });
 });

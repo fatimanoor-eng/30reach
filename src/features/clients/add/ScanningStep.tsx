@@ -108,7 +108,9 @@ export function ScanningStep({
       // 2. Competitor suggestions (Discovery 2.0: ≈ 8–9 credits for a national brand, 6 local).
       if (!s.suggestions) {
         setSearching(true);
-        const r = await once(`suggest:${s.website}`, () => suggestCompetitors(s.scanId, s.scan!));
+        const r = await once(`suggest:${s.website}:${s.known ?? ""}`, () =>
+          suggestCompetitors(s.scanId, s.scan!, s.known),
+        );
         setSearching(false);
         if (halted()) return;
         if (isFailure(r)) {
@@ -121,7 +123,12 @@ export function ScanningStep({
           );
           return;
         }
-        update((p) => ({ suggestions: r.suggestions, big: r.big, credits: p.credits + r.credits }));
+        update((p) => ({
+          suggestions: r.suggestions,
+          big: r.big,
+          unresolved: r.unresolved,
+          credits: p.credits + r.credits,
+        }));
         s = { ...latest.current, suggestions: r.suggestions, big: r.big };
       }
       // 3. The top closest rivals' home pages (1 credit each, accounts + logo), two at a time. The rest,

@@ -101,11 +101,17 @@ export async function findCompetitor(
 export async function suggestCompetitors(
   scanId: string,
   scan: SiteScan,
-): Promise<{ suggestions: Suggestion[]; big: Suggestion[]; credits: number } | ScanFailure> {
+  /** Fix 2 Dec: competitors the team already knows (names or websites). */
+  known?: string,
+): Promise<
+  | { suggestions: Suggestion[]; big: Suggestion[]; credits: number; unresolved: string[] }
+  | ScanFailure
+> {
   const res = await callFunction<{
     suggestions: Omit<Suggestion, "accounts">[];
     big?: Omit<Suggestion, "accounts">[];
     credits: number;
+    unresolved?: string[];
   }>("suggest-competitors", {
     name: scan.name,
     website: scan.website,
@@ -115,12 +121,14 @@ export async function suggestCompetitors(
     queries: scan.queries,
     scope: scan.scope,
     scanId,
+    ...(known?.trim() ? { known: known.trim() } : {}),
   });
   if (res.ok) {
     return {
       suggestions: res.data.suggestions.map((s) => ({ ...s, group: "rival", accounts: null })),
       big: (res.data.big ?? []).map((s) => ({ ...s, group: "big", accounts: null })),
       credits: res.data.credits,
+      unresolved: res.data.unresolved ?? [],
     };
   }
   return failure(res.status, res.data);

@@ -1881,3 +1881,38 @@ export function textHash(s: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
+
+// ───────────────────────────────────────────── pacing (discovery fix, 2 Dec)
+
+/** Groq's reset header ("7.66s", "1m2.5s", "120ms") → milliseconds; null if it can't be read. */
+export function parseResetMs(v: string | null | undefined): number | null {
+  if (!v) return null;
+  const m = v
+    .trim()
+    .match(/^(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/);
+  if (!m || (!m[1] && !m[2] && !m[3])) return null;
+  return Math.round(Number(m[1] ?? 0) * 60_000 + Number(m[2] ?? 0) * 1000 + Number(m[3] ?? 0));
+}
+
+/** Rough tokens a request will count for (prompt ÷ 4 characters, plus what the answer may use). */
+export const estimateTokens = (system: string, user: string, maxTokens: number) =>
+  Math.ceil((system.length + user.length) / 4) + maxTokens;
+
+/**
+ * How long to wait before a request of `need` tokens, from the last saved Groq meter (remaining tokens this
+ * minute, and when they reset). 0 when there's room or nothing is known; never more than `max`.
+ */
+export function groqWaitMs(o: {
+  remaining: number | null;
+  resetTokens: string | null;
+  savedAt: number;
+  now: number;
+  need: number;
+  max: number;
+}): number {
+  if (o.remaining == null || o.remaining >= o.need) return 0;
+  const reset = parseResetMs(o.resetTokens);
+  if (reset == null) return 0;
+  const left = reset - (o.now - o.savedAt);
+  return Math.max(0, Math.min(o.max, left + 250));
+}

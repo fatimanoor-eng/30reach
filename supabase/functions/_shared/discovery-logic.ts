@@ -239,6 +239,10 @@ export function assembleDiscovery(input: {
   hop: { rival: string; domains: readonly string[]; names: unknown } | null;
   proposals: unknown;
   listBrands?: readonly { name: string; domain: string; about: string }[];
+  /** Fix 2 Dec: competitors the team named in Add client, first and pre-ticked. */
+  known?: readonly { name: string; domain: string }[];
+  /** Fix 2 Dec: list articles' own sites (the page that lists brands isn't one of them). */
+  exclude?: ReadonlySet<string>;
   clientDomain: string | null;
   corpus: string;
   isBlocked: (domain: string) => boolean;
@@ -248,14 +252,29 @@ export function assembleDiscovery(input: {
   const seen = new Set<string>(input.clientDomain ? [input.clientDomain] : []);
   const rivals: Found[] = [];
   const big: Found[] = [];
-  const add = (f: Omit<Found, "website"> & { website?: string }) => {
-    if (!f.domain || seen.has(f.domain) || input.isBlocked(f.domain)) return;
+  const add = (f: Omit<Found, "website"> & { website?: string }, named = false) => {
+    if (!f.domain || seen.has(f.domain)) return;
+    if (!named && (input.isBlocked(f.domain) || input.exclude?.has(f.domain))) return;
     if (isClientDomain(f.domain, input.clientDomain)) return; // its own subdomains (audit 1 Dec)
     const list = f.group === "big" ? big : rivals;
     if (list.length >= (f.group === "big" ? MAX_BIG : MAX_RIVALS)) return;
     seen.add(f.domain);
     list.push({ ...f, website: `https://${f.domain}`, name: f.name || f.domain });
   };
+
+  // 0. The ones the team named (Add client, fix 2 Dec): always first, ticked.
+  for (const k of input.known ?? [])
+    add(
+      {
+        name: k.name,
+        domain: k.domain,
+        about: "",
+        why: "You named them",
+        group: "rival",
+        sameModel: true,
+      },
+      true,
+    );
 
   // 1. Competitor sites among the search results.
   const byIndex = new Map(items<SortItem>(input.sort, "results").map((x) => [Number(x.i), x]));
@@ -563,3 +582,82 @@ export const hopUser = (
   client: { name: string; description: string },
   domains: readonly string[],
 ) => `Client: ${client.name} · ${client.description}\n\n${domains.join("\n")}`;
+
+// ───────────────────────────────────────────── fixes 2 Dec (The Coupon Chaser run)
+
+/**
+ * Groq's sort answer is only used when it labels at least half the results (a valid index and a kind). An
+ * empty or half-empty answer is not a success: groqJson asks once more, then the caller falls back to the
+ * search order.
+ */
+export function validSort(raw: unknown, results: number): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const labelled = new Set(
+    items<SortItem>(raw, "results")
+      .filter((x) => Number.isInteger(Number(x.i)) && Number(x.i) >= 0 && Number(x.i) < results)
+      .filter((x) => typeof x.kind === "string" && x.kind.trim())
+      .map((x) => Number(x.i)),
+  );
+  return labelled.size >= Math.ceil(results / 2) ? (raw as Record<string, unknown>) : null;
+}
+
+/** Hop / list answers: a `brands` list (possibly empty), not just any object. */
+export const hasBrands = (raw: unknown) =>
+  raw && typeof raw === "object" && Array.isArray((raw as { brands?: unknown }).brands)
+    ? (raw as Record<string, unknown>)
+    : null;
+
+export type Known = { raw: string; name: string; domain: string | null };
+
+/**
+ * "Know any competitors already?" (Add client): names or websites, separated by commas or new lines.
+ * At most 8. A website gives its domain; a name is matched to a site later (search results, list pages).
+ */
+export function parseKnown(v: unknown, clientDomain: string | null): Known[] {
+  const text = Array.isArray(v)
+    ? v.filter((x) => typeof x === "string").join("\n")
+    : typeof v === "string"
+      ? v
+      : "";
+  const out: Known[] = [];
+  for (const part of text.split(/[\n,;]+/)) {
+    const raw = part.trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!raw) continue;
+    const looksLikeSite = /^\S+\.[a-z]{2,}(\/\S*)?$/i.test(raw) || /^https?:\/\//i.test(raw);
+    const domain = looksLikeSite ? domainOf(raw) : null;
+    if (domain && isClientDomain(domain, clientDomain)) continue;
+    const name = domain ? siteName(domain) : raw;
+    if (out.some((k) => (domain && k.domain === domain) || normName(k.name) === normName(name)))
+      continue;
+    out.push({ raw, name, domain });
+    if (out.length === 8) break;
+  }
+  return out;
+}
+
+/** "simplycodes.com" → "Simplycodes" (until its own site gives the real name). */
+function siteName(domain: string): string {
+  const stem = domain.split(".")[0] ?? domain;
+  return stem.charAt(0).toUpperCase() + stem.slice(1);
+}
+
+/**
+ * Named competitors without a website → a site from what the run found (search and hop results, list
+ * pages, Groq's labels): a domain stem or a title that carries the name. Unmatched ones stay without one.
+ */
+export function matchKnown(
+  known: readonly Known[],
+  found: readonly { domain: string; title?: string; name?: string }[],
+): Known[] {
+  return known.map((k) => {
+    if (k.domain) return k;
+    const want = normName(k.name).replace(/ /g, "");
+    if (want.length < 3) return k;
+    const hit = found.find((f) => {
+      const stem = domainStem(f.domain);
+      const title = normName(`${f.name ?? ""} ${f.title ?? ""}`).replace(/ /g, "");
+      return stem === want || stem.startsWith(want) || title.includes(want);
+    });
+    return hit ? { ...k, domain: hit.domain } : k;
+  });
+}

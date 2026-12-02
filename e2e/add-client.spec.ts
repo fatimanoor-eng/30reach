@@ -141,7 +141,10 @@ type Calls = {
 };
 
 /** Mocks for the whole flow. `hold` keeps suggest-competitors waiting until released (15c mid-state). */
-async function stubFlow(page: Page, { unreadable = false, hold = false, suggestFails = 0 } = {}) {
+async function stubFlow(
+  page: Page,
+  { unreadable = false, hold = false, suggestFails = 0, unresolved = [] as string[] } = {},
+) {
   const calls: Calls = { scans: [], suggest: [], inserts: {}, starts: [] };
   let release!: () => void;
   const gate = hold ? new Promise<void>((r) => (release = r)) : Promise.resolve();
@@ -176,7 +179,7 @@ async function stubFlow(page: Page, { unreadable = false, hold = false, suggestF
     if (calls.suggest.length <= suggestFails)
       return r.fulfill(json({ error: "search_failed" }, 502));
     await r.fulfill(
-      json({ suggestions: SUGGESTIONS, big: BIG, credits: 8, searched: SCAN.queries }),
+      json({ suggestions: SUGGESTIONS, big: BIG, credits: 8, searched: SCAN.queries, unresolved }),
     );
   });
   for (const table of ["clients", "client_platforms", "competitors"]) {
@@ -598,4 +601,31 @@ test("discovery failed: Add competitors by hand goes on to Review (audit 1 Dec)"
     page.getByRole("heading", { level: 1, name: "Review All The Best Co" }),
   ).toBeVisible();
   await expect(page.getByText(/Add them here or later in Competitors/)).toBeVisible();
+});
+
+test("Know any competitors already? goes to the search; names it couldn't find are listed in Review", async ({
+  page,
+}) => {
+  const { calls } = await stubFlow(page, { unresolved: ["Petal & Co"] });
+  await ready(page, "/add-client");
+  await page.getByLabel("Website").fill("all-the-best.co");
+  const known = page.getByRole("textbox", { name: "Know any competitors already? (optional)" });
+  await expect(
+    page.getByText("Names or websites, separated by commas. Blip starts from these."),
+  ).toBeVisible();
+  await known.fill("Carnaby & Vine, baskits.com, Petal & Co");
+  await page.getByRole("button", { name: "Scan website" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Review All The Best Co" })).toBeVisible(
+    {
+      timeout: 10_000,
+    },
+  );
+  expect(calls.suggest[0]).toMatchObject({ known: "Carnaby & Vine, baskits.com, Petal & Co" });
+  await expect(
+    page.getByText(
+      "Blip couldn’t find a website for Petal & Co. Use “Add another competitor” to look it up.",
+    ),
+  ).toBeVisible();
+  // Left empty: nothing extra is sent.
+  await page.goto("/add-client");
 });

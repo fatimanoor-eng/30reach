@@ -15,6 +15,7 @@ import {
   type GroqMode,
   groqRequestBody,
   groqLimit,
+  groqWaitMs,
   postsInView,
   ideaFromAnswer,
   type PullData,
@@ -138,6 +139,42 @@ export async function groqJson<T>(o: {
     console.error(`${label}: invalid answer (attempt ${attempt})`);
   }
   return { ok: false, error: "ai_invalid" };
+}
+
+/**
+ * Discovery fix (2 Dec): waits until Groq's per-minute token window has room for `need` tokens, from the meter
+ * the last Groq answer saved (any function: the Add client profile call counts too). Waits at most `maxMs`;
+ * returns how long it waited. Never throws.
+ */
+export async function waitForGroq(
+  admin: SupabaseClient,
+  need: number,
+  maxMs: number,
+): Promise<number> {
+  if (maxMs <= 0) return 0;
+  try {
+    const { data } = await admin
+      .from("usage_meters")
+      .select("value, updated_at")
+      .eq("key", "groq")
+      .maybeSingle();
+    const meter = (data?.value ?? null) as {
+      remaining_tokens?: number | null;
+      reset_tokens?: string | null;
+    } | null;
+    const ms = groqWaitMs({
+      remaining: meter?.remaining_tokens ?? null,
+      resetTokens: meter?.reset_tokens ?? null,
+      savedAt: data?.updated_at ? Date.parse(data.updated_at) : 0,
+      now: Date.now(),
+      need,
+      max: maxMs,
+    });
+    if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+    return ms;
+  } catch {
+    return 0;
+  }
 }
 
 /** AiFailure → HTTP. 429 keeps Groq's wait time so the UI can say "try again in a minute". */

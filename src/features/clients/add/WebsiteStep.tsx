@@ -17,14 +17,20 @@ import { useCredits } from "../../../lib/useCredits";
  */
 export function WebsiteStep({
   initial,
+  initialKnown = "",
   onScan,
   onManual,
 }: {
   initial: string;
-  onScan: (website: string) => void;
+  /** Fix 2 Dec: "Know any competitors already?" kept after Back. */
+  initialKnown?: string;
+  onScan: (website: string, known: string) => void;
   onManual: () => void;
 }) {
   const [value, setValue] = useState(initial);
+  const [known, setKnown] = useState(initialKnown);
+  const knownId = useId();
+  const knownHint = useId();
   const [tried, setTried] = useState(false);
   const clients = useClients();
   const credits = useCredits();
@@ -53,7 +59,7 @@ export function WebsiteStep({
         onSubmit={(e) => {
           e.preventDefault();
           setTried(true);
-          if (host && !takenBy) onScan(`https://${host}`);
+          if (host && !takenBy) onScan(`https://${host}`, known.trim());
         }}
       >
         <label htmlFor={fieldId} className="sr-only">
@@ -105,6 +111,28 @@ export function WebsiteStep({
       ) : archivedOwner && host ? (
         <ArchivedSiteNote client={archivedOwner} host={host} className="mt-2 w-full text-left" />
       ) : null}
+      <div className="mt-5 w-full text-left">
+        <label htmlFor={knownId} className="mb-2 block mono-label text-muted">
+          Know any competitors already? (optional)
+        </label>
+        <input
+          id={knownId}
+          value={known}
+          onChange={(e) => setKnown(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && host && !takenBy) onScan(`https://${host}`, known.trim());
+          }}
+          placeholder="Their name, or rival.com"
+          aria-describedby={knownHint}
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={400}
+          className="min-h-11 w-full rounded-control border border-line bg-surface px-3.5 text-body outline-none placeholder:text-muted focus:border-ink"
+        />
+        <p id={knownHint} className="mt-1.5 text-small text-muted">
+          Names or websites, separated by commas. Blip starts from these.
+        </p>
+      </div>
       <p className="mt-4 mono-label text-muted">About 15–18 Firecrawl credits{left}</p>
       <button
         type="button"
