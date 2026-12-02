@@ -7,10 +7,11 @@ import { SkeletonCard } from "../../components/Skeleton";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { useBrand } from "../brand/brand-api";
 import { isSetUp, studioReady } from "../brand/brand-rules";
-import { StudioHome } from "./StudioHome";
+import { BlipStart } from "./BlipStart";
 
 /**
- * Studio (19e in B2; the post maker arrives in S2). A soft block until the brand is ready: Studio makes
+ * Studio (19e in B2). Design with Blip (2 Dec): once the brand is ready it opens as a conversation (19m,
+ * BlipStart), replacing the week plan (19a). A soft block until the brand is ready: Studio makes
  * posts in the client's colours, fonts and voice, so Look and Voice must be confirmed first. Before the
  * brand exists the button opens the Brand page (18a: find it, or start with a simple look); after a scan
  * it says "Check the brand".
@@ -77,5 +78,5 @@ export function StudioPage() {
     );
   }
 
-  return <StudioHome />;
+  return <BlipStart />;
 }

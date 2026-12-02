@@ -42,7 +42,12 @@ export type Slide = {
   items?: string[];
   /** number: "12+". point: "01" when left out. */
   number?: string;
-  /** photo: an image URL (a data URL when exporting). */
+  /** quote (Design with Blip, 2 Dec): the fact under a myth, after a divider and a "Fact" label. */
+  fact?: string;
+  /** Design with Blip: "bigger headline": the headline may grow 25 % (still fitted, so it never spills). */
+  big?: boolean;
+  /** photo: an image URL (a data URL when exporting). Other layouts (Design with Blip): a background
+   * picture, full-bleed under a scrim of the background colour so the words still read. */
   photo?: string | null;
   /** In a carousel: this slide's place ("1/5" in the corner). */
   index?: number;
@@ -59,7 +64,18 @@ export type BrandKit = {
   upper?: boolean;
 };
 
-export type Visual = { size: SizeId; style: StyleId; slide: Slide; brand: BrandKit };
+export type Visual = {
+  size: SizeId;
+  style: StyleId;
+  slide: Slide;
+  brand: BrandKit;
+  /** Design with Blip (2 Dec): a background colour someone asked for, maybe off-palette ("purple"). */
+  bg?: string | null;
+};
+
+/** A #RRGGBB colour, or null. */
+export const hexColour = (v: unknown): string | null =>
+  typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toUpperCase() : null;
 
 /**
  * bg / fg: background and words (AA). accent: small words and numbers in the accent colour (≥ 3:1, else the
@@ -84,17 +100,23 @@ function wordsOn(bg: string, palette: readonly Swatch[]): string {
  * The three styles from the brand's palette. Text always reads (AA, ≥ 4.5); the accent is used for bars and
  * big numbers only when it shows against the background (≥ 3), else the words' colour.
  */
-export function styleColours(palette: readonly Swatch[], style: StyleId): Colours {
+export function styleColours(
+  palette: readonly Swatch[],
+  style: StyleId,
+  /** An asked-for background (off-palette allowed): the words still read, AA. */
+  custom?: string | null,
+): Colours {
   const text = colorOf(palette, "text") ?? INK;
   const back = colorOf(palette, "bg") ?? WHITE;
   const bg =
-    style === "light"
+    hexColour(custom) ??
+    (style === "light"
       ? back
       : style === "dark"
         ? luminance(text) < 0.2
           ? text
           : INK
-        : (colorOf(palette, "primary") ?? colorOf(palette, "accent") ?? text);
+        : (colorOf(palette, "primary") ?? colorOf(palette, "accent") ?? text));
   const fg = wordsOn(bg, palette);
   const accent = colorOf(palette, "accent");
   return {

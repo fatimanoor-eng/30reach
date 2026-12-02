@@ -49,6 +49,8 @@ export type VisualSpec = {
   text?: OptionText;
   /** The option layouts shown last (Shuffle never shows them again straight away). */
   shown?: LayoutId[];
+  /** Design with Blip: an asked-for background colour (may be off-palette; flagged in the checks). */
+  bg?: string | null;
 };
 
 // ───────────────────────────────────────────── format and size
@@ -158,6 +160,7 @@ export function toVisual(
   return {
     size: spec.size,
     style: spec.style,
+    bg: spec.bg ?? null,
     brand: { ...spec.brand, logo: url(spec.brand.logo) },
     slide: {
       ...slide,
@@ -175,7 +178,7 @@ export function toVisual(
 export function altText(spec: VisualSpec, index: number, measure: Measure): string {
   const v = toVisual(spec, index);
   const d = layoutVisual(v, measure);
-  const c = styleColours(spec.brand.palette, spec.style);
+  const c = styleColours(spec.brand.palette, spec.style, spec.bg);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const slide = spec.slides[index];
   const brand = spec.brand.name;
@@ -183,7 +186,11 @@ export function altText(spec: VisualSpec, index: number, measure: Measure): stri
     .split(". ")
     .filter((w) => w && w !== brand && w.toLowerCase() !== brand.toLowerCase())
     .join(". ");
-  const photo = slide?.photo ? " A photo above the words." : "";
+  const photo = !slide?.photo
+    ? ""
+    : slide.layout === "photo"
+      ? " A photo above the words."
+      : " A picture behind the words.";
   const logo = spec.brand.logo
     ? ` ${brand} logo ${slide?.layout === "quote" ? "bottom" : "top"} left.`
     : "";

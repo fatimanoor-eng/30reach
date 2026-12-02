@@ -120,7 +120,7 @@ export function AppShell() {
                       type="button"
                       onClick={openAskPlain}
                       aria-label="Ask Blip"
-                      className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 inline-flex size-14 items-center justify-center rounded-full bg-ink shadow-lg md:hidden [body:has([data-select-bar])_&]:hidden [body:has(dialog[open])_&]:hidden"
+                      className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 inline-flex size-14 items-center justify-center rounded-full bg-ink shadow-lg md:hidden [body:has([data-blip-chat])_&]:hidden [body:has([data-select-bar])_&]:hidden [body:has(dialog[open])_&]:hidden"
                     >
                       <BlipIdle className="h-auto w-9" />
                     </button>

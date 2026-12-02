@@ -141,5 +141,7 @@ export function versionLine(v: {
   const note = v.note || "edited the post";
   if (v.reason === "create") return note;
   const first = v.actor?.full_name?.trim().split(/\s+/)[0];
+  // Design with Blip: the note is what was asked ("Fatima asked Blip: warmer").
+  if (v.reason === "blip") return `${first ? `${first} asked Blip` : "Blip"}: ${note}`;
   return first ? `${first} ${note}` : note.charAt(0).toUpperCase() + note.slice(1);
 }

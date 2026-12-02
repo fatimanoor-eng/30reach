@@ -31,7 +31,7 @@ export type Op =
       opacity?: number;
       anchor?: "start" | "end";
       /** What the words say, for screen readers / alt text (whole, not wrapped). */
-      role?: "headline" | "small" | "number" | "item" | "label" | "brand" | "page";
+      role?: "headline" | "small" | "number" | "item" | "label" | "brand" | "page" | "fact";
     }
   | {
       t: "image";
@@ -58,15 +58,25 @@ export type Drawing = {
 };
 
 const LH = { headline: 1.1, body: 1.3 };
+/** How much of the background colour covers a background picture. */
+export const SCRIM = 0.62;
+/** "Bigger headline": how much larger a big headline may be set. */
+const BIG = 1.25;
 
 export function layoutVisual(v: Visual, measure: Measure): Drawing {
   const { w: W, h: H } = SIZES[v.size];
-  const c = styleColours(v.brand.palette, v.style);
+  const c = styleColours(v.brand.palette, v.style, v.bg);
   const pad = Math.round(W * 0.074);
   const inner = W - 2 * pad;
   const head = v.brand.fonts.heading;
   const body = v.brand.fonts.body;
   const ops: Op[] = [{ t: "rect", x: 0, y: 0, w: W, h: H, fill: c.bg }];
+  // A background picture (scene) behind any template but the photo one, under a scrim of the background
+  // colour (62 %, the spike's value: the words keep their AA colour against it).
+  if (v.slide.photo && v.slide.layout !== "photo") {
+    ops.push({ t: "image", href: v.slide.photo, x: 0, y: 0, w: W, h: H, fit: "cover" });
+    ops.push({ t: "rect", x: 0, y: 0, w: W, h: H, fill: c.bg, opacity: SCRIM });
+  }
   const fitsAll: boolean[] = [];
   const sizes: number[] = [];
   const s = v.slide;
@@ -99,7 +109,7 @@ export function layoutVisual(v: Visual, measure: Measure): Drawing {
         height: box.h,
         family: o.font.family,
         weight: o.font.weight,
-        max: Math.round(o.max),
+        max: Math.round(o.role === "headline" && s.big ? o.max * BIG : o.max),
         min: Math.round(o.min),
         lineHeight: o.lineHeight,
         maxLines: o.maxLines,
@@ -244,8 +254,48 @@ export function layoutVisual(v: Visual, measure: Measure): Drawing {
       }
       logo(H - pad - logoH);
       const bottom = H - pad - logoH - Math.round(W * 0.06);
+      const quoted = upper(`“${s.headline.replace(/^["“]|["”]$/g, "")}”`);
+      if (s.fact?.trim()) {
+        // Myth / fact (2 Dec): the myth takes the top half, then a divider, "Fact" and the fact in the
+        // body font. Each block is fitted in its own box, so both always fit.
+        const gap = Math.round(W * 0.04);
+        const mythH = Math.round((bottom - y) * 0.48);
+        text(
+          quoted,
+          { x: pad, y, w: inner, h: mythH },
+          {
+            font: head,
+            max: W * 0.085,
+            min: W * 0.045,
+            lineHeight: LH.headline,
+            maxLines: 5,
+            fill: c.fg,
+            role: "headline",
+          },
+        );
+        let fy = y + mythH + gap;
+        const ruleH = Math.max(2, Math.round(W * 0.003));
+        ops.push({ t: "rect", x: pad, y: fy, w: inner, h: ruleH, fill: c.mark });
+        fy += ruleH + gap;
+        label("Fact", pad, fy, c.accent, "label");
+        fy += smallSize * 1.2 + Math.round(W * 0.025);
+        text(
+          s.fact.trim(),
+          { x: pad, y: fy, w: inner, h: bottom - fy },
+          {
+            font: body,
+            max: W * 0.06,
+            min: W * 0.035,
+            lineHeight: LH.body,
+            maxLines: 6,
+            fill: c.fg,
+            role: "fact",
+          },
+        );
+        break;
+      }
       text(
-        upper(`“${s.headline.replace(/^["“]|["”]$/g, "")}”`),
+        quoted,
         { x: pad, y, w: inner, h: bottom - y },
         {
           font: head,

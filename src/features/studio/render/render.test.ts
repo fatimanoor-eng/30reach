@@ -160,6 +160,51 @@ describe("templates", () => {
     );
   });
 
+  it("myth / fact: both blocks fit, in order, at every size and style", () => {
+    for (const size of ["4:5", "1:1", "9:16"] as const)
+      for (const style of ["light", "dark", "brand"] as const) {
+        const d = layoutVisual(
+          visual(
+            {
+              layout: "quote",
+              small: "Myth",
+              headline: "GLP-1 is a shortcut",
+              fact: "It works with a plan: food, movement and your doctor, week after week.",
+            },
+            size,
+            style,
+          ),
+          measure,
+        );
+        expect(d.fits).toBe(true);
+        expect(d.smallestText).toBeGreaterThanOrEqual(20);
+        const words = drawingText(d);
+        expect(words.indexOf("GLP-1")).toBeLessThan(words.indexOf("FACT"));
+        expect(words).toContain("It works with a plan");
+      }
+    // no fact: the quote is drawn as before (one big block)
+    const plain = layoutVisual(visual({ layout: "quote", small: "Myth" }), measure);
+    expect(plain.ops.some((o) => o.t === "text" && o.role === "fact")).toBe(false);
+  });
+
+  it("a background picture behind any template but photo, under a scrim; big headlines grow", () => {
+    const d = layoutVisual(
+      visual({ layout: "cover", photo: "data:image/jpeg;base64,AA" }),
+      measure,
+    );
+    expect(d.ops[1]).toMatchObject({ t: "image", x: 0, y: 0, fit: "cover" });
+    expect(d.ops[2]).toMatchObject({ t: "rect", opacity: 0.62 });
+    const size = (big: boolean) =>
+      layoutVisual(visual({ layout: "cover", headline: "40% off", big }), measure).ops.find(
+        (o): o is Extract<Op, { t: "text" }> => o.t === "text" && o.role === "headline",
+      )!.size;
+    expect(size(true)).toBeGreaterThan(size(false));
+    // an off-palette background: the words still read (AA)
+    const purple = layoutVisual({ ...visual({}), bg: "#3D2A6B" }, measure);
+    expect(purple.colours.bg).toBe("#3D2A6B");
+    expect(purple.colours.fg).not.toBe("#0B0B0C");
+  });
+
   it("photo: a picture when there is one, a soft block when not; logo as an image", () => {
     const withPhoto = layoutVisual(
       visual({ layout: "photo", photo: "data:image/jpeg;base64,AA" }),

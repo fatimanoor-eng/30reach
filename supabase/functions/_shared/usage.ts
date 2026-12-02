@@ -1,8 +1,9 @@
 // Usage events (Slice 17a): what each client costs in Firecrawl credits and Groq tokens. Pure, tested in
 // usage.test.ts; written by server.ts › recordUsage (service role). Table: public.usage_events.
 
-export type UsageKind = "pull" | "handle_check" | "scan" | "competitor_search" | "groq";
-export type UsageProvider = "firecrawl" | "groq";
+export type UsageKind = "pull" | "handle_check" | "scan" | "competitor_search" | "groq" | "scene";
+/** workers_ai (Design with Blip, 2 Dec): FLUX scenes, counted in `units` (neurons). */
+export type UsageProvider = "firecrawl" | "groq" | "workers_ai";
 
 export type UsageInput = {
   kind: UsageKind;
@@ -10,6 +11,8 @@ export type UsageInput = {
   clientName?: string | null;
   credits?: number | null;
   tokens?: number | null;
+  /** Workers AI neurons (kind "scene"). */
+  units?: number | null;
   requests?: number | null;
   fn?: string | null;
   refId?: string | null;
@@ -23,6 +26,7 @@ export type UsageRow = {
   provider: UsageProvider;
   credits: number;
   tokens: number;
+  units?: number;
   requests: number;
   fn: string | null;
   ref_id: string | null;
@@ -39,6 +43,23 @@ const uuid = (v: string | null | undefined) => (v && UUID.test(v) ? v : null);
  * e.g. a handle that doesn't exist; a Groq call with no tokens). Bad ids are dropped, not stored.
  */
 export function usageRow(e: UsageInput): UsageRow | null {
+  if (e.kind === "scene") {
+    const units = count(e.units);
+    if (!units) return null;
+    return {
+      client_id: uuid(e.clientId),
+      client_name: e.clientName?.trim().slice(0, 120) || null,
+      kind: "scene",
+      provider: "workers_ai",
+      credits: 0,
+      tokens: 0,
+      units,
+      requests: e.requests == null ? 1 : count(e.requests),
+      fn: e.fn?.slice(0, 40) || null,
+      ref_id: uuid(e.refId),
+      actor: uuid(e.actor),
+    };
+  }
   const provider: UsageProvider = e.kind === "groq" ? "groq" : "firecrawl";
   const credits = provider === "firecrawl" ? count(e.credits) : 0;
   const tokens = provider === "groq" ? count(e.tokens) : 0;

@@ -684,6 +684,23 @@ function SlideFields({
           )}
         </Labelled>
       )}
+      {s.layout === "quote" && (
+        // Myth / fact (2 Dec): the answer under the myth; empty = a plain quote.
+        <Labelled label="Fact (optional)">
+          {(id) => (
+            <textarea
+              id={id}
+              rows={2}
+              maxLength={160}
+              value={s.fact ?? ""}
+              onChange={(e) =>
+                onChange(updateSlide(spec, at, { fact: e.target.value || undefined }, M))
+              }
+              className={`[field-sizing:content] min-h-11 resize-none ${fieldClass}`}
+            />
+          )}
+        </Labelled>
+      )}
       {short && <AltField spec={spec} at={at} onChange={onChange} />}
       {more}
     </>

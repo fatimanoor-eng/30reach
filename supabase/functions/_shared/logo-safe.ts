@@ -97,3 +97,16 @@ export async function squarePngSafely(bytes: Uint8Array, px: number): Promise<Ui
     return null;
   }
 }
+
+/** Design with Blip: a FLUX scene as a stored-size JPEG, or null (no scene; never throws). */
+export async function sceneSafely(
+  bytes: Uint8Array,
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  try {
+    const tools = await loadLogoTools();
+    return tools ? await tools.sceneJpeg(bytes) : null;
+  } catch (e) {
+    console.error(`scene skipped: ${(e as Error)?.message ?? e}`);
+    return null;
+  }
+}

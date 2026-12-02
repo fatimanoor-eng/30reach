@@ -44,7 +44,7 @@ export type VisualRow = {
 export type VersionRow = {
   id: number;
   spec: VisualSpec;
-  reason: "create" | "option" | "edit" | "restore" | "attach";
+  reason: "create" | "option" | "edit" | "restore" | "attach" | "blip";
   note: string | null;
   created_at: string;
   updated_at: string;
@@ -153,7 +153,7 @@ export function useSaveVisual(id: string | undefined) {
   return useMutation({
     mutationFn: async (o: {
       spec: VisualSpec;
-      reason: "edit" | "option" | "restore";
+      reason: "edit" | "option" | "restore" | "blip";
       note: string;
     }) => {
       const { data, error } = await supabase

@@ -527,3 +527,8 @@ entrypoint = "./functions/brand-insights/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/make-options/index.ts"
+
+[functions.design-chat]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/design-chat/index.ts"

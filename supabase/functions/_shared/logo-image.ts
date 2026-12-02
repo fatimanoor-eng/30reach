@@ -149,3 +149,29 @@ export async function screenshotJpeg(
     return null;
   }
 }
+
+/**
+ * Design with Blip (2 Dec): a FLUX scene → a stored JPEG (rule 8: long side ≤ 1600 px, ~200 KB; FLUX gives
+ * 1024 × 1024, ~400 KB). No photo check: it's a picture someone asked for.
+ */
+export async function sceneJpeg(
+  bytes: Uint8Array,
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  try {
+    const decoded = await decode(bytes);
+    const img = (Array.isArray(decoded) ? decoded[0] : decoded) as Image | undefined;
+    if (!img) return null;
+    if (Math.max(img.width, img.height) > PHOTO_PX) {
+      if (img.width >= img.height) img.resize(PHOTO_PX, Image.RESIZE_AUTO);
+      else img.resize(Image.RESIZE_AUTO, PHOTO_PX);
+    }
+    for (const quality of [80, 70, 60, 50]) {
+      const jpeg = await img.encodeJPEG(quality);
+      if (jpeg.byteLength <= PHOTO_TARGET || (quality === 50 && jpeg.byteLength <= PHOTO_MAX))
+        return { bytes: jpeg, width: img.width, height: img.height };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

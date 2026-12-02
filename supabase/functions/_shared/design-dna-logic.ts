@@ -374,3 +374,19 @@ export function dnaBrief(d: DesignDna): string {
     `Images: ${d.imageStyle.recipe}`,
   ].join("\n");
 }
+
+/** The DNA for Design with Blip, every turn: the parts that change a post (≈ 130 tokens). */
+export function dnaBriefShort(d: DesignDna): string {
+  const big = d.type.scale[0];
+  return [
+    `Look: ${d.summary}`,
+    big
+      ? `Headlines: ${big.weight >= 600 ? "heavy" : "light"}${big.case === "upper" ? ", capitals" : ""}.`
+      : "",
+    `Corners: ${d.radii.style || `${d.radii.small}px`}.`,
+    d.composition.length ? `Layouts: ${d.composition.slice(0, 2).join("; ")}.` : "",
+    `Do: ${d.do.slice(0, 3).join("; ")}. Don't: ${d.dont.slice(0, 3).join("; ")}.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
