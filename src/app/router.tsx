@@ -11,6 +11,8 @@ import { SettingsPage } from "../features/settings/SettingsPage";
 import { CalendarPage } from "../features/calendar/CalendarPage";
 import { IdeasPage } from "../features/ideas/IdeasPage";
 import { BrandPage } from "../features/brand/BrandPage";
+import { PostMaker } from "../features/studio/PostMaker";
+import { StudioNewPage } from "../features/studio/StudioNewPage";
 import { StudioPage } from "../features/studio/StudioPage";
 import { CompetitorsPage } from "../features/competitors/CompetitorsPage";
 import { SocialPage } from "../features/social/SocialPage";
@@ -80,6 +82,8 @@ const appRoutes: RouteObject[] = [
       { path: "ideas", element: <IdeasPage /> },
       { path: "brand", element: <BrandPage /> },
       { path: "studio", element: <StudioPage /> },
+      { path: "studio/new", element: <StudioNewPage /> },
+      { path: "studio/:visualId", element: <PostMaker /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "client-settings", element: <ClientSettingsPage /> },
       { path: "usage", element: <UsagePage /> },

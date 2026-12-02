@@ -39,6 +39,7 @@ import { HookSuggestions, type HooksState } from "./HookSuggestions";
 import { useClientPath } from "../../lib/useClient";
 import { checkCopy } from "../../lib/client-rules";
 import { useClientDetails } from "../clients/clients-api";
+import { CardVisual } from "../studio/CardVisual";
 import { ChevronDown, MessageSquare } from "lucide-react";
 import { BottomSheet } from "../../components/BottomSheet";
 import { SegmentedControl } from "../../components/SegmentedControl";
@@ -612,6 +613,7 @@ export function CardPanel({
                 </span>
               </div>
             )}
+            {card && <CardVisual cardId={card.id} />}
             <Field
               label={yt ? "Title" : "Hook"}
               action={

@@ -40,6 +40,8 @@ const TABLES = [
   "brand_assets",
   "brand_events",
   "pull_looks", // Brand B4
+  "visuals", // Studio S2
+  "visual_versions",
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 

@@ -521,3 +521,9 @@ entrypoint = "./functions/delete-client/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/brand-insights/index.ts"
+
+# make-options (Studio S2): team only; Groq only (0 Firecrawl credits), one call per "Make options".
+[functions.make-options]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/make-options/index.ts"

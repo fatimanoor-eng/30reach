@@ -2,12 +2,12 @@ import { useNavigate } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BlipIdle } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
-import { EmptyState } from "../../components/EmptyState";
 import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { useBrand } from "../brand/brand-api";
 import { isSetUp, studioReady } from "../brand/brand-rules";
+import { StudioHome } from "./StudioHome";
 
 /**
  * Studio (19e in B2; the post maker arrives in S2). A soft block until the brand is ready: Studio makes
@@ -77,21 +77,5 @@ export function StudioPage() {
     );
   }
 
-  return (
-    <>
-      {header}
-      <div className="rounded-card border border-line bg-surface">
-        <EmptyState
-          label="Coming next"
-          title="The brand is ready"
-          text="Making posts from calendar cards arrives with the next Studio update."
-          actions={
-            <Button variant="secondary" onClick={() => navigate(path("/calendar"))}>
-              Open the calendar
-            </Button>
-          }
-        />
-      </div>
-    </>
-  );
+  return <StudioHome />;
 }

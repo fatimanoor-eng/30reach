@@ -14,6 +14,7 @@ import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
 import type { CalendarCard } from "./calendar-ui";
 import { CalendarLegend } from "./CalendarLegend";
 import { CardPanel } from "./CardPanel";
+import { useCardVisuals } from "../studio/studio-api";
 import { cardsKey, useCalendarCard, useCalendarCards, useMoveCard } from "./cards-api";
 import { useEventToggles } from "./event-toggles";
 import { EventToggles } from "./EventToggles";
@@ -58,6 +59,12 @@ export function CalendarPage() {
   const week = Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(focus), i));
 
   const cards = useCalendarCards(from, to);
+  // Studio S2 (19h): attached posts, drawn small on their cards.
+  const attached = useCardVisuals(
+    client.data?.id,
+    (cards.data ?? []).map((c) => c.id),
+  );
+  const visuals = new Map([...(attached.data ?? [])].map(([id, v]) => [id, v.spec]));
   const holidays = useHolidays(yearsIn(from, to));
   const { toggles, toggle } = useEventToggles();
   const rules = useEventRules();
@@ -315,6 +322,7 @@ export function CalendarPage() {
               onOpenCard={openCard}
               onAddPost={addPost}
               onShowDay={setDayList}
+              visuals={visuals}
             />
           </div>
           <IdeaPanel

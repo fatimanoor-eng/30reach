@@ -198,6 +198,9 @@ export async function stubSupabase(
       : route.fulfill({ status: 201, body: "" }),
   );
   await page.route("**/rest/v1/card_reviews**", (route) => route.fulfill(ok([])));
+  // Studio S2: no posts made yet (studio.spec.ts serves its own).
+  await page.route("**/rest/v1/visuals**", (route) => route.fulfill(ok([])));
+  await page.route("**/rest/v1/visual_versions**", (route) => route.fulfill(ok([])));
   await page.route("**/rest/v1/profiles**", (route) =>
     route.fulfill({
       status: 200,

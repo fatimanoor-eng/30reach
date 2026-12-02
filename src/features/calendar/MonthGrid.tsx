@@ -1,6 +1,7 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { Plus } from "lucide-react";
 import { EVENT_BG, type CalendarCard } from "./calendar-ui";
+import type { VisualSpec } from "../studio/visual-spec";
 import { CardTile } from "./CardTile";
 import { layoutWeek, eventsOn, type WeekBar } from "./events/bars";
 import { fromIso, type IsoDay } from "./events/dates";
@@ -32,6 +33,7 @@ export function MonthGrid({
   onOpenCard,
   onAddPost,
   onShowDay,
+  visuals,
 }: {
   weeks: IsoDay[][];
   /** 0 = January: days outside it are greyed */
@@ -43,6 +45,8 @@ export function MonthGrid({
   onAddPost: (day: IsoDay) => void;
   /** "+N more": the day's full list */
   onShowDay: (day: IsoDay) => void;
+  /** Studio S2 (19h): the post attached to a card, drawn small on its tile. */
+  visuals?: ReadonlyMap<string, VisualSpec>;
 }) {
   const gridStart = weeks[0][0];
 
@@ -74,6 +78,7 @@ export function MonthGrid({
                   onOpenCard={onOpenCard}
                   onAddPost={onAddPost}
                   onShowDay={onShowDay}
+                  visuals={visuals}
                 />
               ))}
               {bars.map((bar) => (
@@ -118,6 +123,7 @@ function DayCell({
   onOpenCard,
   onAddPost,
   onShowDay,
+  visuals,
 }: {
   day: IsoDay;
   first: boolean;
@@ -129,6 +135,7 @@ function DayCell({
   onOpenCard: (id: string) => void;
   onAddPost: (day: IsoDay) => void;
   onShowDay: (day: IsoDay) => void;
+  visuals?: ReadonlyMap<string, VisualSpec>;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: day });
   const shown = cards.slice(0, DAY_VISIBLE_CARDS);
@@ -160,7 +167,12 @@ function DayCell({
       {lanes > 0 && <div aria-hidden="true" style={{ height: lanes * LANE - 4 }} />}
       {events.length > 0 && <span className="sr-only">{events.map((e) => e.name).join(", ")}</span>}
       {shown.map((card) => (
-        <DraggableCard key={card.id} card={card} onOpen={onOpenCard} />
+        <DraggableCard
+          key={card.id}
+          card={card}
+          visual={visuals?.get(card.id)}
+          onOpen={onOpenCard}
+        />
       ))}
       {hidden > 0 && (
         <button
@@ -176,12 +188,21 @@ function DayCell({
   );
 }
 
-function DraggableCard({ card, onOpen }: { card: CalendarCard; onOpen: (id: string) => void }) {
+function DraggableCard({
+  card,
+  visual,
+  onOpen,
+}: {
+  card: CalendarCard;
+  visual?: VisualSpec;
+  onOpen: (id: string) => void;
+}) {
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: card.id });
   return (
     <CardTile
       ref={setNodeRef}
       card={card}
+      visual={visual}
       {...listeners}
       onClick={() => onOpen(card.id)}
       className={isDragging ? "opacity-40" : ""}

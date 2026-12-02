@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Slice 11 check: ask-blip, plan-month, check-claims, suggest-hooks, suggest-caption (and suggest-names) must refuse callers who
+ * Slice 11 check: ask-blip, plan-month, check-claims, suggest-hooks, suggest-caption (and suggest-names, make-options) must refuse callers who
  * aren't signed in.
  *
  *   node --env-file=.env.local scripts/check-ai-fns.mjs
@@ -24,6 +24,7 @@ const FUNCTIONS = [
   "brand-insights", // Brand B4
   "suggest-caption",
   "suggest-names", // 27 Nov: short names backfill
+  "make-options", // Studio S2
 ];
 const cases = [
   ["no token (publishable key only)", { apikey: KEY }],

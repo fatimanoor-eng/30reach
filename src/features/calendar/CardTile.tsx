@@ -1,4 +1,6 @@
 import { forwardRef, type HTMLAttributes } from "react";
+import { VisualThumb } from "../studio/VisualThumb";
+import type { VisualSpec } from "../studio/visual-spec";
 import { cardMeta, PLATFORM_BAR, STATUS_DOT, STATUS_LABEL, type CalendarCard } from "./calendar-ui";
 
 /** The black "AI" tag: this card started as an AI idea (origin = 'ai'). */
@@ -34,8 +36,12 @@ export function StatusDot({
  */
 export const CardTile = forwardRef<
   HTMLButtonElement,
-  { card: CalendarCard; dragging?: boolean } & HTMLAttributes<HTMLButtonElement>
->(function CardTile({ card, dragging = false, className = "", ...props }, ref) {
+  {
+    card: CalendarCard;
+    dragging?: boolean;
+    visual?: VisualSpec;
+  } & HTMLAttributes<HTMLButtonElement>
+>(function CardTile({ card, dragging = false, visual, className = "", ...props }, ref) {
   return (
     <button
       ref={ref}
@@ -47,7 +53,7 @@ export const CardTile = forwardRef<
         aria-hidden="true"
         className={`absolute inset-y-0 left-0 w-[3px] ${PLATFORM_BAR[card.platform ?? "none"]}`}
       />
-      <span className="flex min-w-0 flex-col gap-[3px]">
+      <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <span className="flex min-w-0 items-center gap-[3px]">
           <StatusDot status={card.status} />
           <span className="sr-only">{STATUS_LABEL[card.status]}, </span>
@@ -63,6 +69,12 @@ export const CardTile = forwardRef<
           {card.title}
         </span>
       </span>
+      {visual && (
+        <>
+          <VisualThumb spec={visual} className="ml-1 w-7 shrink-0 self-start rounded-[3px]" />
+          <span className="sr-only">, visual attached</span>
+        </>
+      )}
     </button>
   );
 });

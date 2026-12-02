@@ -15,7 +15,8 @@ export function VisualSvg({ visual, className = "" }: { visual: Visual; classNam
     if (!ready) return { svg: "", label: "" };
     clearMeasureCache();
     const d = layoutVisual(visual, canvasMeasure);
-    return { svg: toSvg(d), label: drawingText(d) };
+    // The wrapper is the image (with the words as its name); the SVG inside is hidden from screen readers.
+    return { svg: toSvg(d).replace("<svg ", '<svg aria-hidden="true" '), label: drawingText(d) };
   }, [ready, visual]);
   return (
     <div
