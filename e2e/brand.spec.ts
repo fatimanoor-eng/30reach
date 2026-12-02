@@ -1369,3 +1369,45 @@ test("Scan again: pick where photos come from", async ({ page }, info) => {
   expect(calls.map((c) => c.step)).toEqual(["site", "voice", "finish"]);
   expect(bodies[0]).toMatchObject({ step: "site", rescan: true, photos: ["website"] });
 });
+
+test("Their website: the homepage screenshot under Look", async ({ page }, info) => {
+  await setup(page, { brand: SCANNED, photos: 2 });
+  await page.route("**/rest/v1/brand_assets**", (r) =>
+    r.fulfill(
+      json([
+        {
+          id: "s1",
+          kind: "screenshot",
+          source: "website",
+          bucket: "brand-assets",
+          path: "client-1/site-1.jpg",
+          width: 1440,
+          height: 900,
+          alt: null,
+          created_at: "2026-12-01T10:00:00Z",
+        },
+      ]),
+    ),
+  );
+  await ready(page, "/brand");
+  await expect(page.getByRole("heading", { name: "Their website" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "Their homepage when Blip last looked, 1 Dec. Studio uses it as a style reference.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: "obuhealth.com homepage, as Blip saw it" }),
+  ).toBeVisible();
+  const open = page.getByRole("link", { name: /Open obuhealth\.com/ });
+  await expect(open).toHaveAttribute("href", "https://www.obuhealth.com");
+  await expect(open).toHaveAttribute("target", "_blank");
+  // The screenshot isn't a photo: the Photos count leaves it out.
+  if (!isPhone(page)) await expect(page.getByText("0 photos · 0 logos")).toBeVisible();
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  if (!isPhone(page))
+    await expect(
+      page.getByRole("heading", { name: "Their website" }).locator("xpath=ancestor::section[1]"),
+    ).toHaveScreenshot(`brand-their-website-${info.project.name}.png`);
+});

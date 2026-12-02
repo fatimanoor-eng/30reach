@@ -53,3 +53,33 @@ export async function signedLogoUrlSafely(
     return null;
   }
 }
+
+/**
+ * B5 fix: a picture → a stored-size JPEG if it's a real photo. "unavailable" when the image code can't load
+ * (the caller then keeps the old size check instead of losing every photo); null when it isn't a photo.
+ */
+export async function photoSafely(
+  bytes: Uint8Array,
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null | "unavailable"> {
+  try {
+    const tools = await loadLogoTools();
+    if (!tools) return "unavailable";
+    return await tools.photoJpeg(bytes);
+  } catch (e) {
+    console.error(`photo check skipped: ${(e as Error)?.message ?? e}`);
+    return "unavailable";
+  }
+}
+
+/** B5: the homepage screenshot as a stored-size JPEG, or null (no screenshot; never throws). */
+export async function screenshotSafely(
+  bytes: Uint8Array,
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  try {
+    const tools = await loadLogoTools();
+    return tools ? await tools.screenshotJpeg(bytes) : null;
+  } catch (e) {
+    console.error(`screenshot skipped: ${(e as Error)?.message ?? e}`);
+    return null;
+  }
+}

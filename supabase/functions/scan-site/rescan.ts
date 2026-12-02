@@ -33,8 +33,6 @@ import {
   type PhotoSource,
   MAX_SITE_PHOTOS,
   siteImageCandidates,
-  PHOTO_MAX_BYTES,
-  PHOTO_TYPES,
   photoSources,
   photosProblem,
   PHOTOS_FLOOR,
@@ -73,6 +71,8 @@ import {
   MAX_LOGOS,
   MAX_PHOTOS,
   fetchSitePhotos,
+  saveScreenshot,
+  keepPhoto,
   resolveFont,
   saveNotes,
 } from "./scan-io.ts";
@@ -218,7 +218,11 @@ async function siteStep(
 
   let page;
   try {
-    page = await scrapeSite(`https://${host}`, { branding: true, markdown: true });
+    page = await scrapeSite(`https://${host}`, {
+      branding: true,
+      markdown: true,
+      screenshot: true,
+    });
   } catch (e) {
     if (e instanceof FirecrawlRateLimited)
       return json({ error: "rate_limited", retryAfter: e.retryAfter ?? 30 }, 429);
@@ -238,6 +242,8 @@ async function siteStep(
     return json({ status: "unreadable", step: "site", credits: page?.credits ?? 0 });
   }
 
+  // "Their website" is a dated reference, not part of the brand: a new scan just updates it.
+  await saveScreenshot(admin, clientId, page.screenshot);
   const branding = page.branding ?? {};
   const palette = paletteFromBranding(branding.colors as Record<string, unknown> | undefined);
   const raw = siteFonts(branding);
@@ -427,8 +433,10 @@ async function photosStep(
   const room = MAX_PHOTOS - known.length - siteItems.length;
   const found: { hash: string; bytes: Uint8Array; type: string }[] = [];
   for (const url of photoSources(result.posts, MAX_SCAN_PHOTOS)) {
-    const file = await download(url, (t) => PHOTO_TYPES.test(t), PHOTO_MAX_BYTES);
-    if (file) found.push({ hash: await sha256Hex(file.bytes), bytes: file.bytes, type: file.type });
+    // 2 Dec: checked and re-encoded like the first scan's, so the hashes match.
+    const file = await download(url, (t) => /^image\/(jpeg|png|webp)$/.test(t), 4_000_000);
+    const photo = file ? await keepPhoto(file.bytes, file.type) : null;
+    if (photo) found.push(photo);
   }
   const knownHashes = new Set(
     [...known.map((k) => k.hash), ...siteItems.map((x) => x.hash)].filter((h): h is string => !!h),

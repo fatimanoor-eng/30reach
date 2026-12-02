@@ -56,6 +56,7 @@ import { ResponsiveDialog } from "../../components/ResponsiveDialog";
 import { scanningHere, useBrandScan } from "./scan-context";
 import { EditPillarsDrawer, EditRulesDrawer, EditVoiceDrawer } from "./BrandEditors";
 import { BrandHero } from "./BrandHero";
+import { TheirWebsite } from "./TheirWebsite";
 import { BrandInAction } from "./BrandInAction";
 import { AssetsBody, PillarsBody, RulesBody, UploadPhotos, VoiceBody } from "./BrandSections";
 import { BrandSetup } from "./BrandSetup";
@@ -116,6 +117,7 @@ export function BrandPage() {
 
   const logos = (assets.data ?? []).filter((a) => a.kind === "logo");
   const photos = (assets.data ?? []).filter((a) => a.kind === "photo");
+  const screenshot = (assets.data ?? []).find((a) => a.kind === "screenshot");
   const logoUrls = useAssetUrls(logos);
   const clientLogo = useLogoUrl(client.data?.logo_path);
   const logoUrl = (logos[0] && logoUrls.data?.get(logos[0].path)) || clientLogo.data || null;
@@ -437,6 +439,7 @@ export function BrandPage() {
                 : undefined
             }
           />
+          {screenshot && <TheirWebsite shot={screenshot} website={d.website} />}
 
           {tabletUp ? (
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:gap-6">

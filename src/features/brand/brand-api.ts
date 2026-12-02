@@ -82,7 +82,8 @@ export function useSaveBrand(clientId: string | undefined) {
 
 export type BrandAsset = {
   id: string;
-  kind: "photo" | "logo";
+  /** screenshot (2 Dec): the homepage as the scan saw it ("Their website"), one per client. */
+  kind: "photo" | "logo" | "screenshot";
   source: "upload" | "website" | "instagram";
   bucket: "brand-assets" | "client-logos";
   path: string;

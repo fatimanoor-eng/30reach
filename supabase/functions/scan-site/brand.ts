@@ -22,7 +22,6 @@ import {
   mergeNotes,
   MAX_SCAN_PHOTOS,
   paletteFromBranding,
-  PHOTO_MAX_BYTES,
   PHOTO_TYPES,
   photoSources,
   photosProblem,
@@ -54,6 +53,8 @@ import {
   MAX_LOGOS,
   MAX_PHOTOS,
   fetchSitePhotos,
+  saveScreenshot,
+  keepPhoto,
   resolveFont,
   saveNotes,
 } from "./scan-io.ts";
@@ -141,7 +142,11 @@ async function siteStep(
 
   let page;
   try {
-    page = await scrapeSite(`https://${host}`, { branding: true, markdown: true });
+    page = await scrapeSite(`https://${host}`, {
+      branding: true,
+      markdown: true,
+      screenshot: true,
+    });
   } catch (e) {
     if (e instanceof FirecrawlRateLimited)
       return json({ error: "rate_limited", retryAfter: e.retryAfter ?? 30 }, 429);
@@ -171,6 +176,8 @@ async function siteStep(
   const heading = await resolveFont(raw.heading, "heading");
   const body = await resolveFont(raw.body, "body");
   const logos = await saveLogos(admin, clientId, branding);
+  // "Their website" (2 Dec): the homepage as it looks, for Studio's style reference. 0 extra credits.
+  await saveScreenshot(admin, clientId, page.screenshot);
   // B5: the site's own photos (hero, product, team) from the page we already read: 0 credits.
   const sitePhotos = photos.includes("website")
     ? await saveSitePhotos(
@@ -429,12 +436,14 @@ async function copyPhoto(
       await res.body?.cancel();
       return false;
     }
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength > PHOTO_MAX_BYTES) return false;
-    const path = `${clientId}/ig-${crypto.randomUUID()}.${type === "image/webp" ? "webp" : "jpg"}`;
+    // 2 Dec: the same check as website photos (no text cards, flat graphics or blanks), as a JPEG.
+    const photo = await keepPhoto(new Uint8Array(await res.arrayBuffer()), type);
+    if (!photo) return false;
+    const { bytes } = photo;
+    const path = `${clientId}/ig-${crypto.randomUUID()}.${photo.type === "image/webp" ? "webp" : "jpg"}`;
     const { error } = await admin.storage
       .from("brand-assets")
-      .upload(path, bytes, { contentType: type, upsert: false });
+      .upload(path, bytes, { contentType: photo.type, upsert: false });
     if (error) return false;
     const { error: rowError } = await admin.from("brand_assets").insert({
       client_id: clientId,
@@ -443,7 +452,7 @@ async function copyPhoto(
       bucket: "brand-assets",
       path,
       bytes: bytes.byteLength,
-      hash: await sha256Hex(bytes),
+      hash: photo.hash,
       position,
     });
     if (rowError) {

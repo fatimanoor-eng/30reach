@@ -6,6 +6,8 @@ import {
   colourChanges,
   fontsChange,
   imageSize,
+  looksLikePhoto,
+  pixelVariety,
   newPhotos,
   partsOf,
   photoChoice,
@@ -459,5 +461,66 @@ describe("website photos", () => {
     expect(sitePhotoOk({ width: 911, height: 188 })).toBe(false); // a strip
     expect(sitePhotoOk({ width: 200, height: 200 })).toBe(false); // too small
     expect(sitePhotoOk(null)).toBe(false);
+  });
+});
+
+describe("photo or not (pixel variety, 2 Dec)", () => {
+  const image = (w: number, h: number, px: (x: number, y: number) => [number, number, number]) => {
+    const out: number[] = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out.push(...px(x, y), 255);
+    return out;
+  };
+  // A deterministic "photo": noisy colour with detail everywhere.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 255;
+
+  it("measures blank, gradient, icon and photo the way they look", () => {
+    const blank = pixelVariety(
+      image(48, 48, () => [244, 241, 234]),
+      48,
+      48,
+    );
+    expect(blank).toMatchObject({ detail: 0, colours: 1, topShare: 1 });
+    expect(blank.lumaStd).toBeCloseTo(0, 3);
+    const gradient = pixelVariety(
+      image(48, 48, (x) => [200 - x, 210 - x, 255]),
+      48,
+      48,
+    );
+    expect(gradient.detail).toBeLessThan(3);
+    const icon = pixelVariety(
+      image(48, 48, (x, y) => (Math.hypot(x - 24, y - 24) < 10 ? [52, 87, 186] : [255, 255, 255])),
+      48,
+      48,
+    );
+    expect(icon.topShare).toBeGreaterThan(0.75);
+    const photo = pixelVariety(
+      image(48, 48, () => [rnd(), rnd(), rnd()]),
+      48,
+      48,
+    );
+    expect(photo.colours).toBeGreaterThan(500);
+    expect([blank, gradient, icon, photo].map(looksLikePhoto)).toEqual([false, false, false, true]);
+  });
+
+  it("keeps black-and-white and small product photos; drops flat text cards (values measured 2 Dec)", () => {
+    // Instagram B&W portrait: few colours, lots of detail
+    expect(looksLikePhoto({ lumaStd: 46.7, detail: 14.4, colours: 15, topShare: 0.28 })).toBe(true);
+    // a small product shot: little detail at 48 px, but many colours
+    expect(looksLikePhoto({ lumaStd: 29, detail: 6.6, colours: 65, topShare: 0.27 })).toBe(true);
+    // a person on a white background (a magazine cover)
+    expect(looksLikePhoto({ lumaStd: 67.3, detail: 23.2, colours: 164, topShare: 0.69 })).toBe(
+      true,
+    );
+    // a text card ("That's cardio")
+    expect(looksLikePhoto({ lumaStd: 25.8, detail: 8.6, colours: 55, topShare: 0.46 })).toBe(false);
+    // a stamp logo on white
+    expect(looksLikePhoto({ lumaStd: 21.4, detail: 5.8, colours: 11, topShare: 0.96 })).toBe(false);
+  });
+
+  it("transparent pixels count as white", () => {
+    const v = pixelVariety([0, 0, 0, 0, 0, 0, 0, 0], 2, 1);
+    expect(v.colours).toBe(1);
+    expect(v.lumaStd).toBeCloseTo(0, 3);
   });
 });

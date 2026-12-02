@@ -674,3 +674,69 @@ export const sitePhotoOk = (s: { width: number; height: number } | null) =>
   Math.min(s.width, s.height) >= 300 &&
   Math.max(s.width, s.height) >= 500 &&
   Math.max(s.width, s.height) / Math.min(s.width, s.height) <= 3.5;
+
+// ───────────────────────────────────────────── photo or not? (B5 fix, 2 Dec)
+
+export type PixelVariety = {
+  /** Spread of brightness (0–255): ~0 for a blank or flat image. */
+  lumaStd: number;
+  /** Mean brightness change between neighbouring pixels: low for flat fills and smooth gradients. */
+  detail: number;
+  /** Different colours (16 levels per channel): photos have hundreds, icons and illustrations few. */
+  colours: number;
+  /** Share of pixels in the most common colour: high for a background, a fill or an icon on white. */
+  topShare: number;
+};
+
+/** Measures an RGBA image (already shrunk, e.g. 48 × 48). Transparent pixels count as white. */
+export function pixelVariety(rgba: ArrayLike<number>, width: number, height: number): PixelVariety {
+  const n = width * height;
+  const luma = new Float32Array(n);
+  const bins = new Map<number, number>();
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const a = rgba[i * 4 + 3] / 255;
+    const [r, g, b] = [0, 1, 2].map((k) => rgba[i * 4 + k] * a + 255 * (1 - a));
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    luma[i] = y;
+    sum += y;
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    bins.set(key, (bins.get(key) ?? 0) + 1);
+  }
+  const mean = sum / n;
+  let sq = 0;
+  for (let i = 0; i < n; i++) sq += (luma[i] - mean) ** 2;
+  let diff = 0;
+  let pairs = 0;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (x + 1 < width) {
+        diff += Math.abs(luma[i] - luma[i + 1]);
+        pairs++;
+      }
+      if (y + 1 < height) {
+        diff += Math.abs(luma[i] - luma[i + width]);
+        pairs++;
+      }
+    }
+  return {
+    lumaStd: Math.sqrt(sq / n),
+    detail: pairs ? diff / pairs : 0,
+    colours: bins.size,
+    topShare: Math.max(...bins.values()) / n,
+  };
+}
+
+/**
+ * A real photo, not a blank / flat background, a smooth gradient, or an icon / illustration (few colours,
+ * one colour filling most of it). Thresholds set on real site and Instagram images (2 Dec).
+ */
+export function looksLikePhoto(v: PixelVariety): boolean {
+  if (v.lumaStd < 12 || v.detail < 3) return false; // blank, flat, a smooth gradient
+  if (v.topShare > 0.75) return false; // nearly all one colour: a logo / icon on white, a fill
+  // Few colours AND little detail: a flat illustration or a text card. (Black-and-white photos have few
+  // colours but lots of detail; small product shots have little detail but many colours.)
+  if (v.colours < 60 && v.detail < 12) return false;
+  return true;
+}

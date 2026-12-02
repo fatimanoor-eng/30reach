@@ -8,6 +8,7 @@
 // failure here can only cost a logo (initials instead), never a scan or a pull.
 import { decode, Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 import { fitsSquare, LOGO_PX, type LogoCandidate, MAX_LOGO_BYTES } from "./logo-logic.ts";
+import { looksLikePhoto, pixelVariety, sitePhotoOk } from "./brand-scan-logic.ts";
 import type { SupabaseClient } from "./server.ts";
 
 /** One image, if it answers with an image type and isn't huge. */
@@ -69,4 +70,67 @@ export async function signedLogoUrl(admin: SupabaseClient, path: string | null) 
   if (!path) return null;
   const { data } = await admin.storage.from("client-logos").createSignedUrl(path, 3600);
   return data?.signedUrl ?? null;
+}
+
+// ───────────────────────────────────────────── brand photos (B5 fix, 2 Dec)
+
+/** Long side of a stored brand photo, and the size it aims for (rule 8: ~1600 px, ~200 KB). */
+const PHOTO_PX = 1600;
+const PHOTO_TARGET = 200 * 1024;
+const PHOTO_MAX = 300 * 1024; // = brand-assets bucket limit
+
+/**
+ * A downloaded picture → a JPEG to store, or null when it isn't a real photo: blank or flat, a smooth
+ * gradient, or an icon / illustration (pixel variety, measured on a 48 × 48 copy). Transparent parts go on
+ * white; the long side is capped at 1600 px and the quality stepped down until it's ~200 KB.
+ */
+export async function photoJpeg(
+  bytes: Uint8Array,
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  try {
+    const decoded = await decode(bytes);
+    const img = (Array.isArray(decoded) ? decoded[0] : decoded) as Image | undefined;
+    if (!img || !sitePhotoOk({ width: img.width, height: img.height })) return null;
+    const small = img.clone().resize(48, 48);
+    if (!looksLikePhoto(pixelVariety(small.bitmap, 48, 48))) return null;
+    const flat = new Image(img.width, img.height).fill(0xffffffff);
+    flat.composite(img, 0, 0);
+    if (Math.max(flat.width, flat.height) > PHOTO_PX) {
+      if (flat.width >= flat.height) flat.resize(PHOTO_PX, Image.RESIZE_AUTO);
+      else flat.resize(Image.RESIZE_AUTO, PHOTO_PX);
+    }
+    for (const quality of [82, 72, 62]) {
+      const jpeg = await flat.encodeJPEG(quality);
+      if (jpeg.byteLength <= PHOTO_TARGET || (quality === 62 && jpeg.byteLength <= PHOTO_MAX))
+        return { bytes: jpeg, width: flat.width, height: flat.height };
+    }
+    return null;
+  } catch {
+    return null; // WebP / SVG / broken file
+  }
+}
+
+/** B5 (2 Dec): the homepage screenshot → a JPEG ≤ 1440 px wide, ≤ 300 KB (rule 8), or null. */
+export async function screenshotJpeg(
+  bytes: Uint8Array,
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  try {
+    const decoded = await decode(bytes);
+    const img = (Array.isArray(decoded) ? decoded[0] : decoded) as Image | undefined;
+    if (!img) return null;
+    const flat = new Image(img.width, img.height).fill(0xffffffff);
+    flat.composite(img, 0, 0);
+    if (flat.width > 1440) flat.resize(1440, Image.RESIZE_AUTO);
+    // A viewport screenshot; a very tall one (full page) is cut to 16:10.
+    const h = Math.min(flat.height, Math.round(flat.width / 1.6));
+    if (h < flat.height) flat.crop(0, 0, flat.width, h);
+    for (const quality of [78, 66, 54]) {
+      const jpeg = await flat.encodeJPEG(quality);
+      if (jpeg.byteLength <= PHOTO_TARGET || (quality === 54 && jpeg.byteLength <= PHOTO_MAX))
+        return { bytes: jpeg, width: flat.width, height: flat.height };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

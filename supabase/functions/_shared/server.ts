@@ -203,6 +203,8 @@ export type SiteScrape = {
   credits: number;
   /** The site's own HTTP status (an error page still costs a credit). */
   statusCode: number | null;
+  /** B5 (2 Dec): a link to a viewport screenshot (Firecrawl keeps it 24 hours), if asked for. */
+  screenshot: string | null;
 };
 
 /**
@@ -211,14 +213,25 @@ export type SiteScrape = {
  */
 export async function scrapeSite(
   url: string,
-  { branding, markdown = branding }: { branding: boolean; markdown?: boolean },
+  {
+    branding,
+    markdown = branding,
+    screenshot = false,
+  }: { branding: boolean; markdown?: boolean; screenshot?: boolean },
 ): Promise<SiteScrape | null> {
   const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
     method: "POST",
     headers: { Authorization: `Bearer ${firecrawlKey()}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       url,
-      formats: [...(markdown ? ["markdown"] : []), "links", ...(branding ? ["branding"] : [])],
+      // A screenshot has no surcharge (Firecrawl docs, 2 Dec: 1 credit a page; only JSON / highlights /
+      // PII / audio cost more). creditsUsed below is what's logged, so a change would show on Usage.
+      formats: [
+        ...(markdown ? ["markdown"] : []),
+        "links",
+        ...(branding ? ["branding"] : []),
+        ...(screenshot ? ["screenshot"] : []),
+      ],
       onlyMainContent: false,
       timeout: 30_000,
     }),
@@ -250,6 +263,8 @@ export async function scrapeSite(
     branding: (d.branding ?? null) as Record<string, unknown> | null,
     credits: Number(meta.creditsUsed) || 1,
     statusCode: Number.isFinite(status) ? status : null,
+    screenshot:
+      typeof d.screenshot === "string" && /^https:\/\//.test(d.screenshot) ? d.screenshot : null,
   };
 }
 
