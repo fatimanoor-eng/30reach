@@ -173,4 +173,30 @@ describe("What's new with You (06e)", () => {
       "new tag #new",
     ]);
   });
+  it("on your first pull: 'First pull', never a move up from last place (Duolingo, 3 Dec)", async () => {
+    const { whatsNew } = await import("./metrics");
+    const at = (id: string, comp: string, likes: number) => ({
+      ...post(comp, likes),
+      id,
+      external_id: id,
+      hashtags: [],
+    });
+    // You weren't in the previous pull; now you're on top.
+    const previous = [at("h1", "hims", 90), at("r1", "ro", 50)];
+    const latest = [...previous, at("m1", "me", 500), at("m2", "me", 400)];
+    const f = { platform: "instagram" as const, days: 30 as const, brandIds: [] };
+    const out = whatsNew(
+      latest,
+      previous,
+      f,
+      "2026-11-17T20:00:00Z",
+      "2026-11-16T20:00:00Z",
+      brands,
+    );
+    expect(out.firstPull.has("me")).toBe(true);
+    expect(out.rankDelta.has("me")).toBe(false);
+    expect(out.rankDeltaBy.rate.has("me")).toBe(false);
+    expect(out.summary[0]).toBe("You: first pull");
+    expect(out.firstPull.has("hims")).toBe(false);
+  });
 });

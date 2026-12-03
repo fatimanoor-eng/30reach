@@ -223,6 +223,7 @@ function Dashboard({
                 })
               }
               rankDelta={news?.rankDeltaBy}
+              firstPull={news?.firstPull}
               allPlatforms
             />
             <TopPostsCard posts={posts} brands={brands} newIds={news?.newPostIds} />

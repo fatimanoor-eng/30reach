@@ -85,3 +85,10 @@ export function formatClock(input: string | number | Date): string {
   const d = input instanceof Date ? input : new Date(input);
   return Number.isNaN(d.getTime()) ? "" : clock.format(d);
 }
+
+/** A share as a percentage: "34%", and "<1%" for a small share that isn't nothing (never "0%"). */
+export function sharePct(share: number): string {
+  if (share <= 0) return "0%";
+  const pct = Math.round(share * 100);
+  return pct < 1 ? "<1%" : `${pct}%`;
+}

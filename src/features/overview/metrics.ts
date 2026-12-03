@@ -586,6 +586,11 @@ export type WhatsNew = {
   /** #11: the same for each leaderboard sort, so the arrows follow the sort that's shown. */
   rankDeltaBy: Record<LeaderSort, Map<string, number>>;
   /**
+   * Brands with no posts in the previous pull (just added, or the client's own accounts on their first
+   * pull): "First pull" on the board, never a move (Duolingo test, 3 Dec).
+   */
+  firstPull: Set<string>;
+  /**
    * "21 new posts · Hims moved up to #1 · new tag #dryjanuary". With the client's own accounts (2 Dec):
    * "You: 2 new posts, up to #3 · 19 new competitor posts · …".
    */
@@ -633,11 +638,15 @@ export function whatsNew(
         (r) => [r.brand.id, r.rank],
       ),
     );
+  // Not in the previous pull at all: it was ranked last there for having nothing, which isn't a move.
+  const wasThere = new Set(previous.map((p) => p.competitor_id));
+  const firstPull = new Set(brands.filter((b) => !wasThere.has(b.id)).map((b) => b.id));
   const deltas = (sortBy: LeaderSort) => {
     const a = ranks(now, nowAll, sortBy);
     const b = ranks(then, thenAll, sortBy);
     const out = new Map<string, number>();
     for (const [id, r] of a) {
+      if (firstPull.has(id)) continue;
       const delta = (b.get(id) ?? r) - r;
       if (delta !== 0) out.set(id, delta);
     }
@@ -652,7 +661,10 @@ export function whatsNew(
   const me = brands.find((b) => b.isSelf);
   const mine = (p: OverviewPost) => !!me && p.competitor_id === me.id;
   const summary: string[] = [];
-  if (me) {
+  if (me && firstPull.has(me.id)) {
+    // Everything is "new" on a first pull: say so instead of counting it.
+    if (now.some(mine)) summary.push("You: first pull");
+  } else if (me) {
     const n = fresh.filter(mine).length;
     const d = rankDelta.get(me.id);
     const moved = d ? `${d > 0 ? "up" : "down"} to #${rankNow.get(me.id)}` : "";
@@ -683,6 +695,7 @@ export function whatsNew(
     newCount: fresh.length,
     rankDelta,
     rankDeltaBy,
+    firstPull,
     summary,
     notPulled,
   };

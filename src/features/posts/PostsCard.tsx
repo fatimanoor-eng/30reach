@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Card } from "../../components/Card";
 import { SegmentedControl } from "../../components/SegmentedControl";
+import { Switch } from "../../components/Switch";
 import type { CompareColor } from "../../lib/brand-selection";
 import { plural } from "../../lib/format";
 import type { BrandRef, OverviewPost } from "../overview/metrics";
@@ -21,8 +22,8 @@ const linkButton =
  */
 export function PostsCard({
   title,
+  posts: allPosts,
   info,
-  posts,
   brands,
   desktop,
   collapsedCount,
@@ -69,6 +70,11 @@ export function PostsCard({
     onExpandedChange?.(v);
   };
   const [sort, setSort] = useState<PostSort>("top");
+  // "Hide ours" (3 Dec): off by default; only when the list mixes your posts with competitors'.
+  const [hideOurs, setHideOurs] = useState(false);
+  const isOurs = (p: OverviewPost) => brands.some((b) => b.id === p.competitor_id && b.isSelf);
+  const canHide = allPosts.some(isOurs) && allPosts.some((p) => !isOurs(p));
+  const posts = canHide && hideOurs ? allPosts.filter((p) => !isOurs(p)) : allPosts;
   const headerButton = useRef<HTMLButtonElement>(null);
   const listId = useId();
 
@@ -96,7 +102,7 @@ export function PostsCard({
       layout={layout}
       fallback={fallback}
       brandName={brandName(p.competitor_id)}
-      isSelf={brands.some((b) => b.id === p.competitor_id && b.isSelf)}
+      isSelf={isOurs(p)}
       color={colorFor?.(p.competitor_id) ?? null}
       thumbUrl={(p.thumbnail_path && thumbs.data?.get(p.thumbnail_path)) || undefined}
       isNew={newIds?.has(p.id)}
@@ -117,6 +123,13 @@ export function PostsCard({
     headerButton.current?.focus({ preventScroll: true });
     headerButton.current?.scrollIntoView({ block: "start" });
   };
+
+  const hideToggle = canHide && (
+    <label className="ml-auto inline-flex items-center gap-2 text-body-sm text-muted">
+      Hide ours
+      <Switch checked={hideOurs} onChange={setHideOurs} label="Hide ours" />
+    </label>
+  );
 
   return (
     <Card
@@ -145,6 +158,7 @@ export function PostsCard({
           <>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <p className="font-mono text-small text-muted">{plural(posts.length, "post")}</p>
+              {hideToggle}
               <SegmentedControl
                 label="Sort posts"
                 value={sort}
@@ -173,6 +187,7 @@ export function PostsCard({
           </>
         ) : (
           <>
+            {hideToggle && <div className="mb-3 flex justify-end md:-mt-1">{hideToggle}</div>}
             {desktop === "rows"
               ? rows(collapsed.slice(0, collapsedCount), "hidden md:block")
               : grid(collapsed.slice(0, collapsedCount))}

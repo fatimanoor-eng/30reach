@@ -47,8 +47,11 @@ function selfPosts(pullId: string, start: string, prefix = "") {
     }));
 }
 
-async function setup(page: Page, opts: { self?: boolean; accounts?: boolean } = {}) {
-  const { self = true, accounts = true } = opts;
+async function setup(
+  page: Page,
+  opts: { self?: boolean; accounts?: boolean; firstPull?: boolean } = {},
+) {
+  const { self = true, accounts = true, firstPull = false } = opts;
   await page.clock.setFixedTime(NOW);
   await stubSupabase(page);
   await signInAs(page);
@@ -75,7 +78,7 @@ async function setup(page: Page, opts: { self?: boolean; accounts?: boolean } = 
     [PREVIOUS.id]: [
       ...makePosts(PREVIOUS.id, new Date(PREVIOUS.started_at), { boost: { "c-hers": 1.4 } }),
       // Two of OBU's posts were already there; the rest are new since the last pull.
-      ...(self ? selfPosts(PREVIOUS.id, LATEST.started_at).slice(0, 2) : []),
+      ...(self && !firstPull ? selfPosts(PREVIOUS.id, LATEST.started_at).slice(0, 2) : []),
     ],
   };
   await page.route("**/rest/v1/posts**", (r) => {
@@ -150,6 +153,38 @@ test("06e–06f Overview: You in your real place, summary line, first chip, What
   await noSidewaysScroll(page);
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await expect(board).toHaveScreenshot(`self-audit-board-${info.project.name}.png`);
+});
+
+test("your first pull says 'First pull', never a move; Hide ours takes your posts out of Top posts", async ({
+  page,
+}) => {
+  await setup(page, { firstPull: true });
+  await ready(page);
+  const board = page.locator("section", {
+    has: page.getByRole("heading", { name: "Leaderboard" }),
+  });
+  const you = isPhone(page) ? board.locator("li.bg-tint-you") : board.locator("tr.bg-tint-you");
+  await expect(you).toContainText("First pull");
+  await expect(you).not.toContainText(/[▲▼]/);
+  await expect(page.getByRole("region", { name: "What's new since the last pull" })).toContainText(
+    "You: first pull",
+  );
+
+  // Top posts (every post, expanded): yours are in by default; "Hide ours" takes them out.
+  await ready(page, "/instagram?posts=all");
+  const top = page.locator("section", {
+    has: page.getByRole("heading", { name: "Top posts on Instagram" }),
+  });
+  const ours = top.getByText("How OBU’s clinicians check in every week").locator("visible=true");
+  await expect(ours.first()).toBeVisible();
+  const toggle = top.getByRole("switch", { name: "Hide ours" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(ours).toHaveCount(0);
+  await toggle.click();
+  await expect(ours.first()).toBeVisible();
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
 });
 
 test("06e platform page: the summary follows the sort; compare You vs Hims (06f)", async ({

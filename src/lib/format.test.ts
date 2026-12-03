@@ -6,6 +6,7 @@ import {
   plural,
   creditsOf,
   creditsTotal,
+  sharePct,
 } from "./format";
 
 describe("plural", () => {
@@ -77,4 +78,15 @@ describe("credit totals (Firecrawl's plan can be smaller than what's left)", () 
     expect(creditsOf(919, 1000)).toBe("919 of 1,000");
     expect(creditsOf(5000, 1000)).toBe("5,000");
   });
+});
+
+describe("sharePct (Duolingo, 3 Dec): small but real shares aren't 0%", () => {
+  it.each([
+    [0, "0%"],
+    [0.004, "<1%"],
+    [0.0001, "<1%"],
+    [0.005, "1%"],
+    [0.342, "34%"],
+    [1, "100%"],
+  ])("%f → %s", (n, expected) => expect(sharePct(n)).toBe(expected));
 });

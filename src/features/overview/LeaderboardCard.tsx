@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Card } from "../../components/Card";
 import { compareColor, type CompareColor } from "../../lib/brand-selection";
 import { useBrandSelection } from "../../lib/brand-selection-context";
-import { formatCompact, plural } from "../../lib/format";
+import { formatCompact, plural, sharePct } from "../../lib/format";
 import { InfoTip } from "../../components/InfoTip";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { type Platform, PLATFORM_ICON, PLATFORM_NAME, PLATFORMS } from "../../lib/platforms";
@@ -34,6 +34,7 @@ const MOBILE_ROWS = 4;
 export function LeaderboardCard({
   rowsFor,
   rankDelta,
+  firstPull,
   title = "Leaderboard",
   allPlatforms = false,
 }: {
@@ -41,6 +42,8 @@ export function LeaderboardCard({
   rowsFor: (sortBy: LeaderSort) => LeaderRow[];
   /** Rank changes since the previous pull, per sort. */
   rankDelta?: Partial<Record<LeaderSort, Map<string, number>>>;
+  /** Brands that weren't in the previous pull: "First pull", never a move. */
+  firstPull?: Set<string>;
   title?: string;
   /** Overview's All view (relative scores, followers per platform). */
   allPlatforms?: boolean;
@@ -67,6 +70,8 @@ export function LeaderboardCard({
 
   // Plain render helpers (not components) so React doesn't remount them on every render.
   const delta = (id: string) => {
+    if (firstPull?.has(id))
+      return tag("First pull", "Not in the previous pull, so there’s no move yet");
     const d = rankDelta?.[sortBy]?.get(id);
     if (!d) return null;
     return (
@@ -232,9 +237,7 @@ export function LeaderboardCard({
                 <td className="py-2.5 pr-4">
                   <div className="flex items-center gap-3">
                     {bar(row, "w-24 xl:w-28")}
-                    <span className="font-mono text-label text-muted">
-                      {Math.round(row.share * 100)}%
-                    </span>
+                    <span className="font-mono text-label text-muted">{sharePct(row.share)}</span>
                   </div>
                 </td>
               </tr>
