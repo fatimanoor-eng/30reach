@@ -94,7 +94,7 @@ test("dialog / sheet and toast", async ({ page }, info) => {
   if (info.project.name === "mobile-390") {
     // The floating Blip button hides while a sheet is open.
     await page.getByRole("button", { name: "Open bottom sheet" }).click();
-    await expect(page.getByRole("dialog", { name: "Refresh competitor data?" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Pull the latest posts?" })).toBeVisible();
     await expect(page.locator("button.fixed[aria-label='Ask Blip']")).toBeHidden();
   }
 });

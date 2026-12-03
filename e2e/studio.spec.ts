@@ -466,6 +466,125 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   await expect(page.getByText("The post is back as it was.")).toBeVisible();
 });
 
+const slide = (layout: string, headline: string, small = "") => ({
+  layout,
+  headline,
+  small,
+  number: "",
+  items: [],
+  fact: "",
+  big: false,
+  photo: null,
+});
+const TIPS = ["Listen every day", "Speak from day one", "Learn words in phrases"];
+const carousel = (style: string, cover: string, tips = TIPS) => ({
+  style,
+  bg: null,
+  slides: [
+    slide("cover", cover, "Swipe"),
+    ...tips.map((t) => slide("point", t)),
+    slide("cover", "Save this for later"),
+  ],
+});
+
+test("live test (3 Dec): a carousel request makes 2 real carousels; strip, swipe, a slide edit, ZIP", async ({
+  page,
+}, info) => {
+  const s = await setup(page);
+  const phone = (page.viewportSize()?.width ?? 0) < 1200;
+  await ready(page, "/studio");
+  s.answers.push({
+    delay: 800,
+    body: {
+      body: "Two carousels: a cover, one tip per slide and a save prompt at the end.",
+      chips: ["Another option", "Use this one"],
+      options: [
+        carousel("dark", "3 tips for learning Spanish"),
+        carousel("light", "Learn Spanish, one habit at a time"),
+      ],
+    },
+  });
+  await page
+    .getByRole("textbox", { name: "Message Blip" })
+    .fill("A carousel with 3 tips for learning Spanish");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Designing 2 carousels…")).toBeVisible();
+  const options = page.getByRole("list", { name: "Options" });
+  await expect(options.getByRole("button")).toHaveCount(2);
+  await expect(options.getByRole("button").first()).toHaveAccessibleName(
+    "Option 1: 3 tips for learning Spanish, 5 slides",
+  );
+  await expect(options.getByText("5 slides")).toHaveCount(2);
+  await expect.poll(() => s.visuals[0]?.format).toBe("carousel");
+
+  // The canvas: the slides, a strip and arrows.
+  if (phone) await options.getByRole("button").first().click();
+  await settle(page);
+  const strip = page.getByRole("list", { name: "Slides" });
+  await expect(strip.getByRole("button")).toHaveCount(5);
+  await expect(strip.getByRole("button", { name: /^Slide 1:/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await page.getByRole("button", { name: "Next slide" }).click();
+  await expect(page.getByText("2 / 5")).toBeVisible();
+  await strip.getByRole("button", { name: /^Slide 5:/ }).click();
+  await expect(page.getByText("5 / 5")).toBeVisible();
+  if (isPhone(page)) {
+    // Swipe right → back one slide.
+    const post = page.getByRole("dialog").locator("div.touch-pan-y").first();
+    const box = (await post.boundingBox())!;
+    await post.dispatchEvent("touchstart", {
+      touches: [{ identifier: 1, clientX: box.x + 40, clientY: box.y + 100 }],
+      changedTouches: [{ identifier: 1, clientX: box.x + 40, clientY: box.y + 100 }],
+    });
+    await post.dispatchEvent("touchend", {
+      touches: [],
+      changedTouches: [{ identifier: 1, clientX: box.x + 260, clientY: box.y + 100 }],
+    });
+    await expect(page.getByText("4 / 5")).toBeVisible();
+    await strip.getByRole("button", { name: /^Slide 2:/ }).click();
+  }
+  await noSidewaysScroll(page);
+  if (isPhone(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`studio-carousel-${info.project.name}.png`);
+
+  // Download offers the ZIP and the PDF.
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const dl = page.getByRole("dialog", { name: "Download" });
+  await expect(dl.getByRole("radio", { name: /ZIP of PNGs/ })).toBeChecked();
+  await expect(dl.getByText("5 slides, 1080 × 1350, for Instagram")).toBeVisible();
+  await expect(dl.getByRole("radio", { name: /^PDF/ })).toBeVisible();
+  await dl.getByRole("button", { name: "Cancel" }).click();
+  await expect(dl).toHaveCount(0);
+  if (phone) {
+    await page.getByRole("button", { name: isPhone(page) ? "Chat" : "Close", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  }
+
+  // "Make slide 2 shorter": the open carousel goes with it, and the change is saved.
+  s.answers.push({
+    body: {
+      body: "Slide 2 is shorter now.",
+      chips: [],
+      change: carousel("dark", "3 tips for learning Spanish", ["Listen daily", ...TIPS.slice(1)]),
+      visual_id: "v-1",
+      before: s.visuals[0].spec,
+    },
+  });
+  await page.getByRole("textbox", { name: "Message Blip" }).fill("make slide 2 shorter");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Slide 2 is shorter now.")).toBeVisible();
+  expect(s.turns.at(-1)?.body).toMatchObject({ open: { visualId: "v-1" } });
+  expect((s.turns.at(-1)?.body.open as { spec: { slides: unknown[] } }).spec.slides).toHaveLength(
+    5,
+  );
+  await expect.poll(() => s.saves.at(-1)?.reason).toBe("blip");
+  await expect
+    .poll(() => (s.visuals[0].spec as { slides: { headline: string }[] }).slides[1].headline)
+    .toBe("Listen daily");
+});
+
 test("live-test fixes: every photo and scene, upload, readable picker, inspiration, Back to chat", async ({
   page,
 }) => {

@@ -298,27 +298,45 @@ test("compare mode (2 brands) and one brand", async ({ page }, info) => {
   await expect(page).toHaveScreenshot("overview-compare.png", { fullPage: true });
 });
 
-test("date range filter, 90 days disabled", async ({ page }, info) => {
+test("date range: 7 and 30 days; 90 only after a 90-day pull, else ?days=90 falls back to 30", async ({
+  page,
+}, info) => {
+  const phone = info.project.name === "mobile-390";
   await setup(page, [LATEST]);
-  await ready(page);
-
-  if (info.project.name === "mobile-390") {
+  await ready(page, "/overview?days=90");
+  // A 30-day pull: no 90-day option, and ?days=90 shows 30 days (dropped from the URL).
+  await expect(page).not.toHaveURL(/days=/);
+  if (phone) {
     const select = page.getByRole("combobox", { name: "Date range" }); // the mobile select
+    await expect(select).toHaveValue("30");
+    await expect(select.locator('option[value="90"]')).toHaveCount(0);
     await select.selectOption("7");
-    await expect(page).toHaveURL(/days=7/);
-    await expect(select.locator('option[value="90"]')).toBeDisabled();
   } else {
+    await expect(page.getByRole("radio", { name: "30 days" })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "90 days" })).toHaveCount(0);
     await page.getByRole("radio", { name: "7 days" }).click();
-    await expect(page).toHaveURL(/days=7/);
-    const ninety = page.getByRole("radio", { name: "90 days" });
-    await expect(ninety).toHaveAttribute("aria-disabled", "true");
-    await ninety.hover();
-    await expect(
-      page.getByRole("tooltip", { name: "Needs a 90-day pull, coming later" }),
-    ).toBeVisible();
-    await ninety.click({ force: true }); // Playwright waits on aria-disabled; force it to prove nothing happens
-    await expect(page).toHaveURL(/days=7/); // unchanged
   }
+  await expect(page).toHaveURL(/days=7/);
+});
+
+test("a 90-day pull adds the 90 days option, kept in the URL", async ({ page }, info) => {
+  const phone = info.project.name === "mobile-390";
+  await setup(page, [{ ...LATEST, window_days: 90 } as typeof LATEST]);
+  await ready(page);
+  if (phone) {
+    const select = page.getByRole("combobox", { name: "Date range" });
+    await select.selectOption("90");
+  } else {
+    await page.getByRole("radio", { name: "90 days" }).click();
+    await expect(page.getByRole("radio", { name: "90 days" })).toBeChecked();
+  }
+  await expect(page).toHaveURL(/days=90/);
+  // A reload keeps it.
+  await page.reload();
+  await page.locator("h1").first().waitFor();
+  await expect(page).toHaveURL(/days=90/);
+  if (!phone) await expect(page.getByRole("radio", { name: "90 days" })).toBeChecked();
+  await noSidewaysScroll(page);
 });
 
 test("platform switch navigates and keeps brands + date range", async ({ page }, info) => {
@@ -595,8 +613,6 @@ test("pointer cursor on clickables, not-allowed when disabled (polish 2)", async
   ];
   // poll: a button can re-render while the page settles (a detached node has no computed style).
   for (const l of pointer) await expect.poll(() => cursor(l)).toBe("pointer");
-  // Disabled: the 90-day segment.
-  await expect.poll(() => cursor(page.getByRole("radio", { name: "90 days" }))).toBe("not-allowed");
 
   // Checkboxes (the shared one in Refresh): the input and its row.
   await page.route("**/functions/v1/pull-start**", (r) =>

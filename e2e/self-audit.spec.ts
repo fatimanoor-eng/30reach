@@ -283,7 +283,7 @@ test("Refresh shows what your own accounts add (06e)", async ({ page }) => {
   );
   await ready(page);
   await page.getByRole("button", { name: "Refresh" }).filter({ visible: true }).first().click();
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   await expect(dialog.getByText("incl. ~6 for your accounts")).toBeVisible();
   await expect(dialog.getByText("incl. ~4 for your accounts")).toBeVisible();
   // Unticked: the usual "keeps" line instead.
@@ -319,7 +319,7 @@ test("Refresh with no accounts of your own says where to add them", async ({ pag
   );
   await ready(page);
   await page.getByRole("button", { name: "Refresh" }).filter({ visible: true }).first().click();
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   await expect(dialog.getByText("Your own accounts aren’t pulled.")).toBeVisible();
   await dialog.getByRole("button", { name: "Add your accounts in Client settings" }).click();
   await expect(page).toHaveURL(/\/client-settings$/);

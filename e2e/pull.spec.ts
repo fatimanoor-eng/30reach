@@ -92,18 +92,19 @@ test("05 / M03 confirm cost", async ({ page }) => {
   await page.route("**/functions/v1/pull-start**", (r) => r.fulfill(json(preview(1021))));
   await openRefresh(page);
 
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("~36 credits")).toBeVisible();
   await expect(dialog.getByText("~24 credits")).toBeVisible();
-  await expect(dialog.getByText("up to 96 credits")).toBeVisible();
+  // 3 Dec: the expected cost first, then the cap.
+  await expect(dialog.getByText("About 60 credits (never more than 96)")).toBeVisible();
   // More than Firecrawl's plan total (extra credits): just the real number, no false "of 1,000".
   await expect(dialog.getByText("1,021", { exact: true })).toBeVisible();
   await expect(dialog.getByText("about 961")).toBeVisible();
 
   // Unticking TikTok updates the cost.
   await dialog.getByLabel("TikTok").uncheck();
-  await expect(dialog.getByText("up to 48 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 48\)/)).toBeVisible();
   await dialog.getByLabel("TikTok").check();
 
   await noSidewaysScroll(page);
@@ -124,12 +125,12 @@ test("05 / M03 confirm cost with LinkedIn (Slice 15a)", async ({ page }) => {
   await page.route("**/functions/v1/pull-start**", (r) => r.fulfill(json(withLinkedIn)));
   await openRefresh(page);
 
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   await expect(dialog.getByLabel("LinkedIn")).toBeChecked();
   await expect(dialog.getByText("~6 credits")).toBeVisible();
-  await expect(dialog.getByText("up to 120 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 120\)/)).toBeVisible();
   await dialog.getByLabel("LinkedIn").uncheck();
-  await expect(dialog.getByText("up to 96 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 96\)/)).toBeVisible();
   await dialog.getByLabel("LinkedIn").check();
 
   await noSidewaysScroll(page);
@@ -156,12 +157,12 @@ test("05 / M03 confirm cost with all four platforms (Slice 16a Facebook)", async
   await page.route("**/functions/v1/pull-start**", (r) => r.fulfill(json(withFacebook)));
   await openRefresh(page);
 
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   await expect(dialog.getByLabel("Facebook")).toBeChecked();
   await expect(dialog.getByText("~21 credits")).toBeVisible();
-  await expect(dialog.getByText("up to 168 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 168\)/)).toBeVisible();
   await dialog.getByLabel("Facebook").uncheck();
-  await expect(dialog.getByText("up to 120 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 120\)/)).toBeVisible();
   await dialog.getByLabel("Facebook").check();
 
   await noSidewaysScroll(page);
@@ -262,6 +263,105 @@ test("05b / M04 pulling → 05c progress → 05d complete", async ({ page }, inf
   await expect(page).toHaveScreenshot("pull-complete.png");
 });
 
+test("Period (3 Dec): 30 days by default; 90 days shows what it adds, then pulls 90 days", async ({
+  page,
+}, info) => {
+  await setup(page);
+  const p = preview(588);
+  const withLonger = {
+    ...p,
+    estimate: {
+      perPlatform: { ...p.estimate.perPlatform, facebook: { tasks: 6, expected: 24, max: 48 } },
+      expected: 84,
+      max: 144,
+    },
+    longer: {
+      windowDays: 90,
+      estimate: {
+        perPlatform: {
+          instagram: { tasks: 6, expected: 108, max: 120 },
+          tiktok: { tasks: 6, expected: 72, max: 96 },
+          facebook: { tasks: 6, expected: 24, max: 48 },
+        },
+        expected: 204,
+        max: 264,
+      },
+      selfCredits: {},
+    },
+  };
+  const started: Record<string, unknown>[] = [];
+  await page.route("**/functions/v1/pull-start**", (r) => {
+    const body = r.request().postDataJSON();
+    if (!body.preview) started.push(body);
+    return r.fulfill(json(withLonger));
+  });
+  await openRefresh(page);
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
+  await expect(dialog.getByRole("radio", { name: "30 days" })).toBeChecked();
+  // Shown before pulling: the total extra for 90 days, and Facebook's cap.
+  await expect(
+    dialog.getByText("90 days adds about 120 credits. Facebook: newest 12 posts."),
+  ).toBeVisible();
+  await expect(dialog.getByText("About 84 credits (never more than 144)")).toBeVisible();
+
+  await dialog.getByRole("radio", { name: "90 days" }).click();
+  await expect(dialog.getByText("~108 credits")).toBeVisible();
+  await expect(dialog.getByText("+72 for 90 days")).toBeVisible();
+  await expect(dialog.getByText("+48 for 90 days")).toBeVisible();
+  await expect(dialog.getByText("About 204 credits (never more than 264)")).toBeVisible();
+  // Unticking a platform takes its extra out of the line.
+  await dialog.getByLabel("TikTok").uncheck();
+  await expect(
+    dialog.getByText("90 days adds about 72 credits. Facebook: newest 12 posts."),
+  ).toBeVisible();
+  await dialog.getByLabel("TikTok").check();
+  await noSidewaysScroll(page);
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await expect(dialog).toHaveScreenshot(`refresh-period-90-${info.project.name}.png`);
+
+  await dialog.getByRole("button", { name: "Pull now" }).click();
+  await expect.poll(() => started[0]).toMatchObject({ days: 90 });
+});
+
+test("Period: 90 days that don't fit say so; 30 days still pulls without `days`", async ({
+  page,
+}) => {
+  await setup(page);
+  const p = preview(150);
+  const started: Record<string, unknown>[] = [];
+  await page.route("**/functions/v1/pull-start**", (r) => {
+    const body = r.request().postDataJSON();
+    if (!body.preview) started.push(body);
+    return r.fulfill(
+      json({
+        ...p,
+        longer: {
+          windowDays: 90,
+          estimate: {
+            perPlatform: {
+              instagram: { tasks: 6, expected: 108, max: 120 },
+              tiktok: { tasks: 6, expected: 72, max: 96 },
+            },
+            expected: 180,
+            max: 216,
+          },
+          selfCredits: {},
+        },
+      }),
+    );
+  });
+  await openRefresh(page);
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
+  await dialog.getByRole("radio", { name: "90 days" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Pick 30 days or untick platforms");
+  await expect(dialog.getByRole("button", { name: "Pull now" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: "30 days" }).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Pull now" }).click();
+  await expect.poll(() => started.length).toBe(1);
+  expect(started[0]).not.toHaveProperty("days");
+});
+
 test("05f not enough credits: the same picker, as many platforms as fit, with a warning (18b)", async ({
   page,
 }) => {
@@ -278,19 +378,19 @@ test("05f not enough credits: the same picker, as many platforms as fit, with a 
   await expect(dialog).toBeVisible();
   await expect(
     dialog.getByText(
-      "You have 64 credits left until 1 Dec. Untick platforms until it fits; they keep their last data.",
+      "You have 64 credits left until 1 Dec. Untick platforms until it fits; unticked platforms keep their last data.",
     ),
   ).toBeVisible();
   // As many as fit, in the usual order: Instagram (48) fits, TikTok (48 more) doesn't.
   await expect(dialog.getByLabel("Instagram")).toBeChecked();
   await expect(dialog.getByLabel("TikTok")).not.toBeChecked();
   await expect(dialog.getByText("Not pulled this time")).toBeVisible(); // no saved pull in these stubs
-  await expect(dialog.getByText("up to 48 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 48\)/)).toBeVisible();
   const pullNow = dialog.getByRole("button", { name: "Pull now" });
   await expect(pullNow).toBeEnabled();
   // Ticking TikTok too doesn't fit: the total turns red and Pull now waits.
   await dialog.getByLabel("TikTok").check();
-  await expect(dialog.getByText("up to 96 credits")).toBeVisible();
+  await expect(dialog.getByText(/never more than 96\)/)).toBeVisible();
   await expect(pullNow).toBeDisabled();
   await dialog.getByLabel("TikTok").uncheck();
   await expect(page).toHaveScreenshot("not-enough-credits.png");
@@ -316,7 +416,7 @@ test("YouTube in the Refresh dialog: free, and today's daily limit (18b)", async
     ),
   );
   await openRefresh(page);
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   // "free", with an ⓘ that says why.
   await expect(dialog.getByText(/^free/).first()).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Why YouTube is free" })).toBeVisible();
@@ -586,7 +686,7 @@ test("nothing to pull: the Refresh dialog explains (pull-start no_accounts)", as
     r.fulfill(json({ error: "no_accounts" }, 400)),
   );
   await openRefresh(page);
-  const dialog = page.getByRole("dialog", { name: "Refresh competitor data?" });
+  const dialog = page.getByRole("dialog", { name: "Pull the latest posts?" });
   await expect(dialog).toContainText(
     "OBU Health has no competitors with accounts yet. Add one to run a pull.",
   );
