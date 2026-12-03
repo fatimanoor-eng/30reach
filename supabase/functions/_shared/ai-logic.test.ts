@@ -699,6 +699,7 @@ describe("validateAskAnswer", () => {
       postIds: ["id-2"], // the inline ref still counts
       inData: true, // has points
       followUps: [], // none sent: the panel shows its usual starters
+      ideas: [], // 3 Dec: one idea (or none) isn't a list
     });
     expect(insight({ lead: "Can't see that in this pull", points: [] }).inData).toBe(false);
     expect(insight({ ...good, in_data: "yes" }).inData).toBe(true); // wrong type → default
@@ -2179,5 +2180,35 @@ describe("Blip on a 90-day view (3 Dec)", () => {
     expect(parseAskInput({ ...base, days: 90 })).toMatchObject({ days: 90 });
     expect(parseAskInput({ ...base, days: "90" })).not.toHaveProperty("days");
     expect(parseAskInput(base)).not.toHaveProperty("days");
+  });
+});
+
+describe("several ideas (3 Dec): each its own, so each can be added", () => {
+  it("cleans the list: numbers and bullets off, no refs or emoji, no duplicates, at most 5", async () => {
+    const { cleanIdeas } = await import("./ai-logic");
+    expect(
+      cleanIdeas([
+        "1) A myth-vs-fact carousel [p2]",
+        "- weekly check-in reel 🎬",
+        "A myth-vs-fact carousel",
+        3,
+        "",
+        "Clinician Q&A",
+        "Before you start: 3 questions",
+        "Day in the life",
+        "Sixth idea",
+      ]),
+    ).toEqual([
+      "A myth-vs-fact carousel",
+      "Weekly check-in reel",
+      "Clinician Q&A",
+      "Before you start: 3 questions",
+      "Day in the life",
+    ]);
+  });
+  it("one idea alone isn't a list (for_client carries it)", async () => {
+    const { cleanIdeas } = await import("./ai-logic");
+    expect(cleanIdeas(["Only one"])).toEqual([]);
+    expect(cleanIdeas(undefined)).toEqual([]);
   });
 });

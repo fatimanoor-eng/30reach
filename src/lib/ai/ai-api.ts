@@ -94,6 +94,8 @@ export type BlipInsight = {
   pull: { id: string; startedAt: string };
   /** 0–3 next questions about this answer (Smart Blip round 1): the chips above the input. */
   followUps?: string[];
+  /** 3 Dec: several post ideas, each added on its own (Add / Add all). Missing before ask-blip is redeployed. */
+  ideas?: string[];
 };
 /** Small talk: one or two warm sentences, no sources, nothing to add to the board. */
 export type BlipChat = {

@@ -119,7 +119,8 @@ function BlipChatPage() {
     if (!desktop && show) setCanvasOpen(true);
     const open = visual.data;
     try {
-      if (open && new Date(open.created_at) >= new Date(m.created_at)) {
+      // A posted post is locked (S4): an option then starts a new post instead.
+      if (open && open.status !== "posted" && new Date(open.created_at) >= new Date(m.created_at)) {
         // Already the open post: just show it (no new version).
         if (JSON.stringify(open.spec) === JSON.stringify(spec)) return;
         await save.mutateAsync({ spec, reason: "option", note: `picked option ${i + 1}` });
@@ -170,8 +171,16 @@ function BlipChatPage() {
       save.mutate(
         { spec, reason: "blip", note: input.message.slice(0, 120) },
         {
-          onError: () =>
-            toast.show({ title: "Couldn’t save Blip’s change. Try again.", pose: "error" }),
+          onError: (e) =>
+            toast.show(
+              e instanceof Error && e.message === "visual_posted"
+                ? {
+                    title: "This post is posted, so it’s locked.",
+                    detail: "Make a copy to change it.",
+                    pose: "error",
+                  }
+                : { title: "Couldn’t save Blip’s change. Try again.", pose: "error" },
+            ),
         },
       );
     }

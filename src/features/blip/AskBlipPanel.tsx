@@ -17,7 +17,8 @@ import { useBrandsWithSelf, useCompetitors } from "../../lib/useCompetitors";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { formatShortDate } from "../../lib/format";
 import { useMediaQuery } from "../../lib/useMediaQuery";
-import { createIdea } from "../ideas/ideas-api";
+import { addAiIdeaOnce } from "../ideas/ideas-api";
+import { BlipIdeasList } from "./BlipIdeasList";
 import { useBlipDays } from "../overview/filters";
 import { filterPosts } from "../overview/metrics";
 import { usePullPosts, useSavedPulls } from "../overview/useOverviewData";
@@ -548,6 +549,8 @@ function Answer({
   const [fadeIn] = useState(animate); // fade only when this answer was revealed, not on reopen
   const queryClient = useQueryClient();
   const [saved, setSaved] = useState<{ id: string } | "saving" | "error" | null>(null);
+  // 3 Dec: several ideas → each its own Add (+ Add all); the single-idea actions stay for one idea.
+  const many = (answer.ideas?.length ?? 0) >= 2 && answer.inData;
   const [copied, setCopied] = useState(false);
 
   const [captions, setCaptions] = useState<string[] | "loading" | "error" | null>(null);
@@ -581,7 +584,8 @@ function Answer({
     setSaved("saving");
     const first = answer.sources[0];
     try {
-      const idea = await createIdea(clientId, {
+      // Once only (3 Dec): the same idea already on the board is reused, never added twice.
+      const idea = await addAiIdeaOnce(clientId, {
         kind: "ai",
         note: answer.idea,
         tags: [],
@@ -635,6 +639,14 @@ function Answer({
       </div>
       {!animate && (
         <div className={`flex flex-col gap-2.5 md:gap-3 ${fadeIn ? "blip-fade-in" : ""}`}>
+          {many && (
+            <BlipIdeasList
+              ideas={answer.ideas!}
+              clientId={clientId}
+              sources={answer.sources}
+              onOpenIdea={(id) => onOpenIdea(id)}
+            />
+          )}
           {answer.sources.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-control bg-bg px-3 py-2.5">
               <p className="mono-label text-muted">
@@ -668,6 +680,7 @@ function Answer({
           <div className="flex flex-wrap items-center gap-x-4 text-small font-medium">
             {answer.idea &&
               answer.inData &&
+              !many &&
               (saved && typeof saved === "object" ? (
                 <span className="inline-flex min-h-11 items-center gap-1.5 text-fresh md:min-h-0">
                   Saved to idea board ·
@@ -689,7 +702,7 @@ function Answer({
                   {saved === "saving" ? "Adding…" : "Add idea to board"}
                 </button>
               ))}
-            {answer.idea && answer.inData && (
+            {answer.idea && answer.inData && !many && (
               <>
                 <button
                   type="button"

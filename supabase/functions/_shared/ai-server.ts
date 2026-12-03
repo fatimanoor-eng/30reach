@@ -307,6 +307,7 @@ export function insightResponse(
       .map((p) => sourcePost(p, loaded.data.brands)),
     pull: { id: loaded.data.pull.id, startedAt: loaded.data.pull.started_at },
     followUps: a.followUps,
+    ideas: a.ideas,
   };
 }
 

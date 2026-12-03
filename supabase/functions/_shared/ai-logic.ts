@@ -1127,6 +1127,8 @@ export const ASK_SCHEMA = {
     lead: { type: "string" },
     points: strArray,
     for_client: { type: "string" },
+    // 3 Dec: when Blip suggests several post ideas, each one (so each can be added on its own).
+    ideas: strArray,
     post_refs: strArray,
     in_data: { type: "boolean" },
     follow_ups: strArray,
@@ -1444,6 +1446,8 @@ export type AskInsight = {
   inData: boolean;
   /** 0–3 next questions about this answer, shown as chips (Smart Blip round 1). */
   followUps: string[];
+  /** 3 Dec: 2–5 separate post ideas when Blip suggests several (each gets its own Add); else []. */
+  ideas: string[];
 };
 /**
  * Small talk (greetings, hype, thanks, feelings, off-topic): 1–2 sentences, then back to the data. A
@@ -1563,7 +1567,29 @@ export function validateAskAnswer(
     postIds: postIds.slice(0, 8),
     inData: typeof raw.in_data === "boolean" ? raw.in_data : points.length > 0,
     followUps: cleanFollowUps(raw.follow_ups, labels),
+    ideas: cleanIdeas(raw.ideas, labels),
   };
+}
+
+/**
+ * Several post ideas (3 Dec): each a short line, no emoji or post refs, no duplicates, at most 5. One idea
+ * alone isn't a list (for_client already carries it): [].
+ */
+export function cleanIdeas(raw: unknown, labels: string[] = []): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (!isStr(x)) continue;
+    const t = cleanChat(stripEmoji(x).replace(/^\s*(?:\d+[.)]|[-•*])\s*/, ""), 140, labels).replace(
+      /\s*\[p\d+\]/g,
+      "",
+    );
+    const key = t.toLowerCase();
+    if (!t || seen.has(key)) continue;
+    seen.add(key);
+    out.push(t.charAt(0).toUpperCase() + t.slice(1));
+  }
+  return out.length >= 2 ? out.slice(0, 5) : [];
 }
 
 /** Topics the pull can't answer: a chip about them would only lead to "that's not in the data". */

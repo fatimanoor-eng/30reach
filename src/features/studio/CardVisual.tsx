@@ -7,6 +7,7 @@ import { useClient, useClientPath } from "../../lib/useClient";
 import { slidesLabel } from "./maker-logic";
 import { useCardVisuals } from "./studio-api";
 import { DownloadDialog } from "./DownloadDialog";
+import { StatusPill } from "./StudioReview";
 import { VisualThumb } from "./VisualThumb";
 
 /**
@@ -44,6 +45,12 @@ export function CardVisual({ cardId }: { cardId: string }) {
             <p className="mono-label text-muted">
               Made in Studio · {format(new Date(v.created_at), "d MMM")}
             </p>
+            {/* S4: sent, approved and posted together with this card (one Send for review below). */}
+            {v.status !== "draft" && (
+              <p className="mt-1">
+                <StatusPill row={v} />
+              </p>
+            )}
             <div className="mt-2 flex flex-wrap gap-2">
               <Link to={path(`/studio/${v.id}`)} className={buttonClass("secondary")}>
                 Edit in Studio

@@ -247,6 +247,7 @@ describe("insightResponse (what the browser gets)", () => {
         postIds: ["p-1", "missing"],
         inData: true,
         followUps: ["Who grew fastest?"],
+        ideas: ["A reel", "A carousel"],
       },
       {
         data: {
@@ -277,6 +278,7 @@ describe("insightResponse (what the browser gets)", () => {
         "followUps",
         "forClient",
         "idea",
+        "ideas",
         "inData",
         "lead",
         "points",

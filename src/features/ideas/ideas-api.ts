@@ -69,6 +69,29 @@ export type NewIdea = {
  * Saves an idea. With an image: the id is made here so the file can be stored at
  * {client_id}/{id}.webp (or .jpg when the browser can't make WebP) first; if saving the row then fails, the file is removed again.
  */
+/**
+ * An idea from Blip (kind 'ai'), added once (3 Dec): pressing Add twice, Add all after adding one, or a retry
+ * after a failure never makes a second copy: the same words already on this client's board are reused.
+ */
+export async function addAiIdeaOnce(
+  clientId: string,
+  idea: NewIdea,
+): Promise<{ id: string; existed: boolean }> {
+  if (idea.note) {
+    const { data } = await supabase
+      .from("ideas")
+      .select("id")
+      .eq("client_id", clientId)
+      .eq("kind", "ai")
+      .eq("note", idea.note)
+      .limit(1)
+      .maybeSingle();
+    if (data) return { id: (data as { id: string }).id, existed: true };
+  }
+  const created = await createIdea(clientId, idea);
+  return { id: created.id, existed: false };
+}
+
 export async function createIdea(clientId: string, idea: NewIdea): Promise<{ id: string }> {
   const id = crypto.randomUUID();
   let imagePath: string | null = null;

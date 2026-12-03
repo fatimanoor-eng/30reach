@@ -24,8 +24,8 @@ export const NOTIFY_TYPES: {
   { type: "reply", label: "Replies to your comments", hint: "Someone replies to your comment." },
   {
     type: "card_sent",
-    label: "Cards sent to you",
-    hint: "Someone asks you to approve or check a card.",
+    label: "Cards and posts sent to you",
+    hint: "Someone asks you to approve or check a card or a Studio post.",
   },
   {
     type: "pull_finished",

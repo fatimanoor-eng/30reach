@@ -34,6 +34,12 @@ export type VisualRow = {
     pillar: string | null;
   } | null;
   status: "draft" | "in_review" | "approved" | "posted";
+  /** S4 (3 Dec): who approved it, when, and their note (19k). Missing before the migration. */
+  approved_by?: string | null;
+  approved_at?: string | null;
+  approval_note?: string | null;
+  /** S3: the AI checks (review-api.ts VisualChecks). */
+  checks?: import("./review-api").VisualChecks | null;
   attached_at: string | null;
   created_at: string;
   updated_at: string;
@@ -51,8 +57,8 @@ export type VersionRow = {
   actor: { full_name: string | null } | null;
 };
 
-const COLUMNS =
-  "id, client_id, origin_card_id, card_id, idea_id, title, platform, format, spec, why, status, attached_at, created_at, updated_at";
+// Every column (S4 adds approval and checks columns): safe before and after the migration.
+const COLUMNS = "*";
 
 export const visualKey = (id: string | undefined) => ["visual", id] as const;
 export const versionsKey = (id: string | undefined) => ["visual_versions", id] as const;
@@ -162,12 +168,16 @@ export function useSaveVisual(id: string | undefined) {
         .eq("id", id!)
         .select(COLUMNS)
         .single();
-      if (error) throw error;
+      // A posted post is locked (S4): say so instead of "couldn't save".
+      if (error)
+        throw new Error(error.message?.includes("visual_posted") ? "visual_posted" : "failed");
       return data as VisualRow;
     },
     onSuccess: (row) => {
       queryClient.setQueryData(visualKey(id), row);
       void queryClient.invalidateQueries({ queryKey: versionsKey(id) });
+      // Editing an approved post sends it back to review (a trigger): the reviewers changed too.
+      void queryClient.invalidateQueries({ queryKey: ["visual_reviews", id] });
     },
   });
 }

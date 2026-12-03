@@ -1,22 +1,23 @@
 import { format } from "date-fns";
-import {
-  CalendarPlus,
-  CircleAlert,
-  CircleCheck,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  History,
-  Pencil,
-} from "lucide-react";
+import { CalendarPlus, ChevronLeft, ChevronRight, Download, History, Pencil } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button } from "../../components/Button";
 import { ModalPresence } from "../../components/ModalPresence";
 import { useToast } from "../../components/toast-context";
-import { useClientPath } from "../../lib/useClient";
+import { useClient, useClientPath } from "../../lib/useClient";
 import type { CalendarCard } from "../calendar/calendar-ui";
 import { AttachDialog } from "./AttachDialog";
+import {
+  ApproveButton,
+  ChecksList,
+  MarkPostedButton,
+  ReviewNote,
+  SendForReviewButton,
+  StatusPill,
+} from "./StudioReview";
+import { useChecksRows, useReview } from "./use-review";
+import { useCalendarCard } from "../calendar/cards-api";
 import { DownloadDialog } from "./DownloadDialog";
 import { canvasChecks, canvasLabel } from "./blip-logic";
 import { layoutVisual } from "./render/layout";
@@ -86,6 +87,17 @@ export function BlipCanvas({
     [spec],
   );
   const label = canvasLabel(option, versions.data?.length ?? null);
+  // S3 + S4: the checks (AI + code), the status and what can be done at this stage.
+  const client = useClient();
+  const review = useReview(row);
+  const card = useCalendarCard(row.card_id ?? row.origin_card_id);
+  const checkRows = useChecksRows(row, {
+    brand: client.data?.short_name?.trim() || client.data?.name || "the brand",
+    caption: card.data?.caption,
+    captionReady: !(row.card_id ?? row.origin_card_id) || !card.isPending,
+    code: checks,
+    spec,
+  });
 
   async function attachTo(c: Pick<CalendarCard, "id" | "date">) {
     try {
@@ -115,7 +127,10 @@ export function BlipCanvas({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="mono-label">{label || "Post"}</p>
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="mono-label">{label || "Post"}</span>
+          <StatusPill row={row} />
+        </span>
         <button
           type="button"
           onClick={() => setVersionsOpen(true)}
@@ -179,24 +194,13 @@ export function BlipCanvas({
         </ol>
       )}
 
-      <ul aria-label="Checks" className="flex flex-col gap-1.5">
-        {checks.map((c) => (
-          <li key={c.id} className="flex items-center gap-2 text-body-sm">
-            {c.ok ? (
-              <CircleCheck size={16} aria-hidden="true" className="shrink-0" />
-            ) : (
-              <CircleAlert size={16} aria-hidden="true" className="shrink-0 text-amber-text" />
-            )}
-            <span>
-              {c.label}
-              {!c.ok && <span className="sr-only"> (needs a look)</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <ReviewNote row={row} />
+      <ChecksList rows={checkRows.rows} onRetry={checkRows.retry} />
 
       <div className="flex flex-col gap-2">
-        {row.card_id ? (
+        {review.askedMe && <ApproveButton row={row} fullWidth />}
+        {review.approved && <MarkPostedButton row={row} fullWidth />}
+        {review.approved || review.locked ? null : row.card_id ? (
           <Link to={path(`/calendar?card=${row.card_id}`)} className={ghost}>
             <CalendarPlus size={16} aria-hidden="true" />
             Open card
@@ -211,10 +215,13 @@ export function BlipCanvas({
             {attach.isPending ? "Attaching…" : "Attach to a card"}
           </Button>
         )}
-        <Link to={path(`/studio/${row.id}${chatId ? `?chat=${chatId}` : ""}`)} className={ghost}>
-          <Pencil size={16} aria-hidden="true" />
-          Edit by hand
-        </Link>
+        {!review.approved && !review.locked && <SendForReviewButton row={row} fullWidth />}
+        {!review.locked && (
+          <Link to={path(`/studio/${row.id}${chatId ? `?chat=${chatId}` : ""}`)} className={ghost}>
+            <Pencil size={16} aria-hidden="true" />
+            Edit by hand
+          </Link>
+        )}
         <button type="button" className={ghost} onClick={() => setDownloadOpen(true)}>
           <Download size={16} aria-hidden="true" />
           Download

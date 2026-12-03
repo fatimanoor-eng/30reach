@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "../../components/Checkbox";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { BlipError, BlipIdle, BlipScanning } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
@@ -13,7 +13,7 @@ import {
   planMonth,
   type PlanSuggestion,
 } from "../../lib/ai/ai-api";
-import { createIdea, planIdea } from "../ideas/ideas-api";
+import { addAiIdeaOnce, PlanError, planIdea } from "../ideas/ideas-api";
 import { plannedLabel } from "../ideas/idea-rules";
 import { formatName, PLATFORM_BAR, PLATFORM_SHORT } from "./calendar-ui";
 import { shortDay } from "./format";
@@ -170,30 +170,77 @@ export function PlanMonthPanel({
   const navigate = useNavigate();
   const path = useClientPath();
   const [saving, setSaving] = useState<"board" | "calendar" | null>(null);
+  // 3 Dec: what's already on the board / calendar this round (by index), so pressing twice, a retry after
+  // a failure or Add all after one row never adds a second copy. The loops work on a local copy.
+  type Done = { ideaId: string; planned?: string };
+  const [doneState, setDoneState] = useState<{ round: number; map: Record<number, Done> }>({
+    round,
+    map: {},
+  });
+  const done = doneState.round === round ? doneState.map : {};
+  const mark = (local: Record<number, Done>, i: number, v: Done) => {
+    local[i] = { ...local[i], ...v };
+    setDoneState((d) => {
+      const base = d.round === round ? d.map : {};
+      return { round, map: { ...base, [i]: { ...base[i], ...v } } };
+    });
+  };
+  const inFlight = useRef(new Set<number>());
+  const [adding, setAdding] = useState<number | null>(null);
+  /** The suggestion on the board (once): its idea id, and whether it was there already. */
+  const ensureIdea = async (local: Record<number, Done>, i: number) => {
+    const had = local[i];
+    if (had) return { ideaId: had.ideaId, existed: true };
+    const r = await addAiIdeaOnce(clientId, ideaFromSuggestion(ideas[i]));
+    mark(local, i, { ideaId: r.id });
+    return { ideaId: r.id, existed: r.existed };
+  };
+  const pickedIdx = ideas.map((_, i) => i).filter((i) => !off.has(i));
   const [saveError, setSaveError] = useState<"board" | "calendar" | null>(null);
 
   async function save() {
     setSaving("board");
     setSaveError(null);
     let added = 0;
+    let there = 0;
+    const local = { ...done };
     try {
-      for (const s of picked) {
-        await createIdea(clientId, ideaFromSuggestion(s));
-        added++;
+      for (const i of pickedIdx) {
+        const r = await ensureIdea(local, i);
+        if (r.existed) there++;
+        else added++;
       }
     } catch {
       setSaveError("board");
     }
     setSaving(null);
     if (added) void queryClient.invalidateQueries({ queryKey: ["ideas"] });
-    if (added < picked.length) return; // stay open: the error says what happened
+    if (added + there < pickedIdx.length) return; // stay open: the error says what happened
     onClose();
     toast.show({
       title: `Added ${added} ${added === 1 ? "idea" : "ideas"} to the board 💡`,
-      detail: "Nothing is scheduled until you plan it.",
+      detail: there
+        ? `${there} ${there === 1 ? "was" : "were"} there already. Nothing is scheduled until you plan it.`
+        : "Nothing is scheduled until you plan it.",
       pose: "success",
       action: { label: "Open", onClick: () => navigate(path("/ideas?tab=ai")) },
     });
+  }
+
+  /** One suggestion → the board (its own Add, 3 Dec). */
+  async function addOne(i: number) {
+    if (inFlight.current.has(i)) return; // a double click
+    inFlight.current.add(i);
+    setAdding(i);
+    try {
+      await ensureIdea({ ...done }, i);
+      void queryClient.invalidateQueries({ queryKey: ["ideas"] });
+    } catch {
+      setSaveError("board");
+    } finally {
+      inFlight.current.delete(i);
+      setAdding(null);
+    }
   }
 
   /** Each ticked idea → the board, then plan_idea on its suggested day (an Idea card, origin 'ai'). */
@@ -202,19 +249,33 @@ export function PlanMonthPanel({
     setSaveError(null);
     const planned: { id: string; date: string }[] = [];
     let touched = false;
+    const local = { ...done };
     try {
-      for (const s of picked) {
-        const idea = await createIdea(clientId, ideaFromSuggestion(s));
+      for (const i of pickedIdx) {
+        const s = ideas[i];
+        const had = local[i];
+        if (had?.planned) {
+          planned.push({ id: had.ideaId, date: had.planned });
+          continue;
+        }
+        const { ideaId } = await ensureIdea(local, i);
         touched = true;
-        planned.push(
-          await planIdea({
-            ideaId: idea.id,
-            date: s.date,
-            platform: s.platform,
-            format: s.format,
-            title: s.title,
-          }),
-        );
+        try {
+          planned.push(
+            await planIdea({
+              ideaId,
+              date: s.date,
+              platform: s.platform,
+              format: s.format,
+              title: s.title,
+            }),
+          );
+        } catch (e) {
+          // Planned already (pressed twice, or a retry): it's on the calendar; never a second card.
+          if (!(e instanceof PlanError && e.reason === "already-planned")) throw e;
+          planned.push({ id: ideaId, date: s.date });
+        }
+        mark(local, i, { ideaId, planned: s.date });
       }
     } catch {
       setSaveError("calendar");
@@ -224,7 +285,7 @@ export function PlanMonthPanel({
       void queryClient.invalidateQueries({ queryKey: ["ideas"] });
       void queryClient.invalidateQueries({ queryKey: ["calendar_cards"] });
     }
-    if (planned.length < picked.length) return; // stay open: the error says what happened
+    if (planned.length < pickedIdx.length) return; // stay open: the error says what happened
     onClose();
     const first = [...planned].sort((a, b) => a.date.localeCompare(b.date))[0];
     toast.show({
@@ -400,6 +461,10 @@ export function PlanMonthPanel({
                 s={s}
                 checked={!off.has(i)}
                 onToggle={() => toggle(i)}
+                added={done[i]}
+                onAdd={() => void addOne(i)}
+                onOpen={(id) => navigate(path(`/ideas?idea=${id}`))}
+                disabled={busy || adding === i}
               />
             ))}
           </ul>
@@ -452,17 +517,26 @@ function Suggestion({
   s,
   checked,
   onToggle,
+  added,
+  onAdd,
+  onOpen,
+  disabled,
 }: {
   s: PlanSuggestion;
   checked: boolean;
   onToggle: () => void;
+  /** On the board already (and planned, with its day). */
+  added?: { ideaId: string; planned?: string };
+  onAdd: () => void;
+  onOpen: (ideaId: string) => void;
+  disabled: boolean;
 }) {
   const meta = [shortDay(s.date), PLATFORM_SHORT[s.platform], formatName(s.platform, s.format)]
     .join("  ·  ")
     .toUpperCase();
   return (
-    <li className="border-t border-line first:border-t-0">
-      <label className="flex cursor-pointer items-start gap-3 px-3.5 py-3 hover:bg-bg">
+    <li className="flex items-start border-t border-line first:border-t-0 hover:bg-bg">
+      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-3.5">
         <Checkbox checked={checked} onChange={onToggle} className="mt-0.5" />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-center gap-2">
@@ -476,6 +550,28 @@ function Suggestion({
           <span className="text-small text-muted">Why: {s.reason}</span>
         </span>
       </label>
+      {/* 3 Dec: each idea its own Add (the buttons below add all the ticked ones). */}
+      <span className="shrink-0 px-3.5 py-2">
+        {added ? (
+          <button
+            type="button"
+            onClick={() => onOpen(added.ideaId)}
+            className="inline-flex min-h-11 items-center text-small font-medium text-fresh hover:underline md:min-h-8"
+          >
+            {added.planned ? "Planned" : "Added"} · Open
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onAdd}
+            disabled={disabled}
+            aria-label={`Add to idea board: ${s.title}`}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center text-small font-medium text-blue hover:underline disabled:opacity-60 md:min-h-8"
+          >
+            Add
+          </button>
+        )}
+      </span>
     </li>
   );
 }

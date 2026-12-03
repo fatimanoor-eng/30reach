@@ -42,6 +42,7 @@ const TABLES = [
   "pull_looks", // Brand B4
   "visuals", // Studio S2
   "visual_versions",
+  "visual_reviews", // Studio S4
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 
@@ -142,6 +143,9 @@ const RPCS = {
   save_brand: { p_client: NO_SUCH_ID, p_part: "rules" }, // Brand B1
   claim_brand_scan: { p_client: NO_SUCH_ID, p_actor: NO_SUCH_ID, p_sources: {} }, // Brand B2
   claim_brand_rescan: { p_client: NO_SUCH_ID, p_actor: NO_SUCH_ID, p_sources: {} }, // Brand B3
+  send_visual: { p_visual: NO_SUCH_ID, p_people: [NO_SUCH_ID], p_kind: "look" }, // Studio S4
+  approve_visual: { p_visual: NO_SUCH_ID },
+  mark_visual_posted: { p_visual: NO_SUCH_ID },
 };
 for (const [fn, args] of Object.entries(RPCS)) {
   const { status, body } = await call("POST", `/rest/v1/rpc/${fn}`, {

@@ -53,9 +53,10 @@ export function rowParts(n: NotificationRow): Part[] {
       return [who, { text: " replied to your comment on " }, what];
     case "card_sent":
       // detail = what they were asked (send_card): "approve" or "look".
+      // Studio S4: a post (link /studio/…) says so; a card reads as before.
       return [
         who,
-        { text: " sent you " },
+        { text: n.link?.startsWith("/studio/") ? " sent you the Studio post " : " sent you " },
         what,
         { text: n.detail === "approve" ? " to approve" : " to check" },
       ];

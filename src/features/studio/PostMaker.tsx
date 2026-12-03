@@ -1,6 +1,6 @@
 import { format } from "date-fns";
 import { ChevronLeft, Download, Plus } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BlipIdle } from "../../components/blip/BlipPoses";
@@ -18,6 +18,17 @@ import { useAssetUrls, useBrandAssets, type BrandAsset } from "../brand/brand-ap
 import { type CalendarCard } from "../calendar/calendar-ui";
 import { useCalendarCard } from "../calendar/cards-api";
 import { AttachDialog } from "./AttachDialog";
+import { canvasChecks } from "./blip-logic";
+import { layoutVisual } from "./render/layout";
+import {
+  ApproveButton,
+  ChecksList,
+  MarkPostedButton,
+  ReviewNote,
+  SendForReviewButton,
+  StatusPill,
+} from "./StudioReview";
+import { useChecksRows, useReview } from "./use-review";
 import { DownloadDialog } from "./DownloadDialog";
 import {
   addSlide,
@@ -107,6 +118,15 @@ function Maker({ row }: { row: VisualRow }) {
   const chatPath =
     fromChat && /^[0-9a-f-]{36}$/i.test(fromChat) ? path(`/studio/chat/${fromChat}`) : null;
 
+  // S4: a posted post is locked (the record of what went out): nothing changes; Make a copy to edit.
+  const review = useReview(row);
+  const locked = review.locked;
+  const edit: typeof draft.edit = (next) => {
+    if (!locked) draft.edit(next);
+  };
+  const commit: typeof draft.commit = (...args) => {
+    if (!locked) draft.commit(...args);
+  };
   const spec = draft.spec;
   const [slide, setSlide] = useState(0);
   const at = Math.min(slide, spec.slides.length - 1);
@@ -124,6 +144,28 @@ function Maker({ row }: { row: VisualRow }) {
   const urls = useSpecUrls([spec]);
   const card = useCalendarCard(row.card_id ?? row.origin_card_id);
   const attach = useAttachVisual(row.id);
+  // S3 checks (19b): the code checks on the words as they are now; the AI checks on the saved post.
+  const code = useMemo(
+    () =>
+      canvasChecks(
+        spec,
+        spec.slides.map((_, i) => layoutVisual(toVisual(spec, i), canvasMeasure)),
+      ),
+    [spec],
+  );
+  const checks = useChecksRows(row, {
+    brand: client.data?.short_name?.trim() || client.data?.name || "the brand",
+    caption: card.data?.caption,
+    captionReady: !(row.card_id ?? row.origin_card_id) || !card.isPending,
+    code,
+    spec,
+  });
+  const checksBlock = (
+    <div className="flex flex-col gap-3">
+      <h2 className="mono-label text-muted">Checks</h2>
+      <ChecksList rows={checks.rows} onRetry={checks.retry} />
+    </div>
+  );
 
   const firstPhoto = photos[0] ? { bucket: photos[0].bucket, path: photos[0].path } : null;
   const options = spec.text
@@ -143,7 +185,7 @@ function Maker({ row }: { row: VisualRow }) {
     .join(" · ");
 
   function pick(option: VisualSpec, i: number) {
-    draft.commit(
+    commit(
       { ...applyOption(spec, option, M), shown: option.shown },
       "option",
       `picked option ${i + 1}`,
@@ -202,7 +244,7 @@ function Maker({ row }: { row: VisualRow }) {
   // 19g: next to Attach to card (the latest edits, not the last saved version).
   const downloadButton = (
     <Button
-      variant="secondary"
+      variant={review.approved || locked ? "primary" : "secondary"}
       onClick={() => setDownloadOpen(true)}
       fullWidth={!tabletUp}
       icon={tabletUp ? undefined : <Download size={16} aria-hidden="true" />}
@@ -210,6 +252,34 @@ function Maker({ row }: { row: VisualRow }) {
       Download
     </Button>
   );
+
+  // 19k: approved → Mark as posted + Download; posted → Download (Make a copy is on the note). Before that:
+  // Send for review + Attach to card, and Approve for the person asked.
+  const reviewActions =
+    review.approved || locked ? (
+      <>
+        {review.approved && <MarkPostedButton row={row} fullWidth={!tabletUp} />}
+        {downloadButton}
+      </>
+    ) : (
+      <>
+        {review.askedMe && <ApproveButton row={row} fullWidth={!tabletUp} />}
+        {/* 19j: Download · Send for review · Attach to card; M28c: Attach, Send for review, Download. */}
+        {tabletUp ? (
+          <>
+            {downloadButton}
+            <SendForReviewButton row={row} placement="below" />
+            {attachButton}
+          </>
+        ) : (
+          <>
+            {attachButton}
+            <SendForReviewButton row={row} fullWidth />
+            {downloadButton}
+          </>
+        )}
+      </>
+    );
 
   const modals = (
     <>
@@ -226,7 +296,7 @@ function Maker({ row }: { row: VisualRow }) {
           onClose={() => setVersionsOpen(false)}
           visualId={row.id}
           onRestore={(old, when) => {
-            draft.commit(old, "restore", `restored ${format(when, "HH:mm")}`);
+            commit(old, "restore", `restored ${format(when, "HH:mm")}`);
             setVersionsOpen(false);
             setSlide(0);
           }}
@@ -367,7 +437,7 @@ function Maker({ row }: { row: VisualRow }) {
             <SlideFields
               spec={spec}
               at={at}
-              onChange={draft.edit}
+              onChange={edit}
               short
               more={
                 <MoreOptions
@@ -375,7 +445,7 @@ function Maker({ row }: { row: VisualRow }) {
                   at={at}
                   photos={photos}
                   urls={photoUrls.data}
-                  onChange={draft.edit}
+                  onChange={edit}
                 />
               }
             />
@@ -393,15 +463,14 @@ function Maker({ row }: { row: VisualRow }) {
                   {slidesLabel(row.format, spec.slides.length)}
                 </span>
                 <span className="block text-body">{row.title}</span>
-                <span className="block mono-label text-muted">
-                  {spec.slides.every((s) => s.alt.trim())
-                    ? "Alt text on every slide"
-                    : "Some slides have no alt text"}
+                <span className="mt-1 block">
+                  <StatusPill row={row} />
                 </span>
               </span>
             </div>
-            {attachButton}
-            {downloadButton}
+            <ReviewNote row={row} />
+            <div className="rounded-card border border-line bg-surface p-4">{checksBlock}</div>
+            {reviewActions}
           </div>
         )}
         {modals}
@@ -426,18 +495,22 @@ function Maker({ row }: { row: VisualRow }) {
         subline={
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-body-sm text-muted">
             <span>{meta}</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-soft px-2.5 py-0.5 text-small text-ink">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-muted" />
-              <span>
-                Draft ·{" "}
-                <SaveText
-                  state={draft.state}
-                  savedAt={draft.savedAt}
-                  fresh={draft.fresh}
-                  onRetry={draft.retry}
-                />
-              </span>
-            </span>
+            <StatusPill
+              row={row}
+              extra={
+                review.approved || locked ? null : (
+                  <>
+                    {" · "}
+                    <SaveText
+                      state={draft.state}
+                      savedAt={draft.savedAt}
+                      fresh={draft.fresh}
+                      onRetry={draft.retry}
+                    />
+                  </>
+                )
+              }
+            />
           </p>
         }
         actions={
@@ -445,11 +518,11 @@ function Maker({ row }: { row: VisualRow }) {
             <Button variant="text" onClick={() => setVersionsOpen(true)}>
               Versions
             </Button>
-            {downloadButton}
-            {attachButton}
+            {reviewActions}
           </div>
         }
       />
+      <ReviewNote row={row} className="mb-4" />
       <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-[280px_minmax(0,1fr)_300px]">
         <div className="flex flex-col gap-4 md:order-2 xl:order-1">
           {why}
@@ -464,7 +537,7 @@ function Maker({ row }: { row: VisualRow }) {
             <SegmentedControl<SizeId>
               label="Size"
               value={spec.size}
-              onChange={(size) => draft.edit({ ...spec, size })}
+              onChange={(size) => edit({ ...spec, size })}
               options={[
                 { value: "4:5", label: "4:5" },
                 { value: "1:1", label: "1:1" },
@@ -480,11 +553,11 @@ function Maker({ row }: { row: VisualRow }) {
               at={at}
               onSelect={setSlide}
               onMove={(i, dir) => {
-                draft.edit(moveSlide(spec, i, dir, M));
+                edit(moveSlide(spec, i, dir, M));
                 setSlide(i + dir);
               }}
               onAdd={() => {
-                draft.edit(addSlide(spec, M));
+                edit(addSlide(spec, M));
                 setSlide(spec.slides.length);
               }}
             />
@@ -504,7 +577,7 @@ function Maker({ row }: { row: VisualRow }) {
                 variant="text"
                 className="px-2"
                 onClick={() => {
-                  draft.edit(removeSlide(spec, at, M));
+                  edit(removeSlide(spec, at, M));
                   setSlide(Math.max(0, at - 1));
                 }}
               >
@@ -512,16 +585,13 @@ function Maker({ row }: { row: VisualRow }) {
               </Button>
             )}
           </div>
-          <SlideFields spec={spec} at={at} onChange={draft.edit} />
-          <StyleField spec={spec} onChange={draft.edit} />
-          <PhotoField
-            spec={spec}
-            at={at}
-            photos={photos}
-            urls={photoUrls.data}
-            onChange={draft.edit}
-          />
-          <AltField spec={spec} at={at} onChange={draft.edit} />
+          <fieldset disabled={locked} className="flex flex-col gap-5 disabled:opacity-60">
+            <SlideFields spec={spec} at={at} onChange={edit} />
+            <StyleField spec={spec} onChange={edit} />
+            <PhotoField spec={spec} at={at} photos={photos} urls={photoUrls.data} onChange={edit} />
+            <AltField spec={spec} at={at} onChange={edit} />
+          </fieldset>
+          <div className="border-t border-line pt-5">{checksBlock}</div>
         </section>
       </div>
       {modals}

@@ -7,6 +7,8 @@ import { Checkbox } from "../../components/Checkbox";
 import { useToast } from "../../components/toast-context";
 import { initialsFor } from "../../lib/auth/domain";
 import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
+import { sendVisual, visualReviewsKey } from "../studio/review-api";
+import { visualKey } from "../studio/studio-api";
 import { cardReviewsKey, type ReviewKind, sendCard, sendLabel } from "./card-comments-api";
 import { useMentionables } from "./use-mentionables";
 
@@ -16,16 +18,23 @@ const NOTE_MAX = 300;
  * "Send for review" (Figma 20d): pick people, Approve or Just have a look, an optional note.
  * From 768 px a popover above the "Send to someone" button (render it inside a `relative` wrapper);
  * on phones a bottom sheet. They get a notification (email comes with N4).
+ * Studio S4 (19j): the same popover for a post (`visualId`): "They see the visual, the caption and the
+ * checks." A card with a visual attached sends both (one notification; the database does it).
  */
 export function SendCard({
   open,
   onClose,
   cardId,
+  visualId,
   initial = [],
+  placement = "above",
 }: {
   open: boolean;
   onClose: () => void;
-  cardId: string;
+  cardId?: string;
+  visualId?: string;
+  /** Tablet / desktop popover: above its button (card drawer footer), or below (a page header, S4). */
+  placement?: "above" | "below";
   /** Ticked when it opens (the reviewer chip: the people already asked). */
   initial?: string[];
 }) {
@@ -43,6 +52,9 @@ export function SendCard({
   const kindId = useId();
 
   const names = people.filter((p) => picked.includes(p.id)).map((p) => p.label);
+  const description = visualId
+    ? "They see the visual, the caption and the checks."
+    : "They get a notification.";
   const toggle = (id: string) =>
     setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
 
@@ -51,8 +63,16 @@ export function SendCard({
     setBusy(true);
     setFailed(false);
     try {
-      await sendCard(cardId, picked, kind, note);
-      void queryClient.invalidateQueries({ queryKey: cardReviewsKey(cardId) });
+      if (visualId) {
+        await sendVisual(visualId, picked, kind, note);
+        void queryClient.invalidateQueries({ queryKey: visualReviewsKey(visualId) });
+        void queryClient.invalidateQueries({ queryKey: visualKey(visualId) });
+      } else if (cardId) {
+        await sendCard(cardId, picked, kind, note);
+        void queryClient.invalidateQueries({ queryKey: cardReviewsKey(cardId) });
+        // Its attached visual went too (In review).
+        void queryClient.invalidateQueries({ queryKey: ["visuals"] });
+      }
       toast.show({
         title: `Sent to ${names.length === 1 ? names[0] : `${names.length} people`}`,
         pose: "success",
@@ -170,7 +190,7 @@ export function SendCard({
         open={open}
         onClose={onClose}
         title="Send for review"
-        description="They get a notification."
+        description={description}
         primary={{
           label: busy ? "Sending…" : sendLabel(names),
           onClick: () => void send(),
@@ -189,13 +209,13 @@ export function SendCard({
       role="dialog"
       aria-labelledby={titleId}
       tabIndex={-1}
-      className="absolute right-0 bottom-full z-20 mb-2 flex w-100 max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-dialog border border-line bg-surface p-5 text-left shadow-xl outline-none"
+      className={`absolute right-0 z-20 flex w-100 ${placement === "below" ? "top-full mt-2" : "bottom-full mb-2"} max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-dialog border border-line bg-surface p-5 text-left shadow-xl outline-none`}
     >
       <div>
         <h2 id={titleId} className="text-card">
           Send for review
         </h2>
-        <p className="mt-1 text-small text-muted">They get a notification.</p>
+        <p className="mt-1 text-small text-muted">{description}</p>
       </div>
       {body}
       <div className="flex items-center justify-end gap-2">
