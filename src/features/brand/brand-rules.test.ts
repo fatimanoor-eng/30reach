@@ -32,7 +32,7 @@ import {
   openProblems,
   partsToConfirm,
   problemsHeadline,
-  samplePosts,
+  inActionTiles,
   scanChecklist,
   scanCostLabel,
   scanFoundLine,
@@ -258,47 +258,53 @@ describe("fonts", () => {
   });
 });
 
-describe("brand in action (18c samples)", () => {
-  const look = [
-    { role: "text" as const, hex: "#0B0B0C" },
-    { role: "bg" as const, hex: "#F4F1EA" },
-    { role: "primary" as const, hex: "#9DB0A0" },
-    { role: "accent" as const, hex: "#F2684F" },
-  ];
-  it("uses the brand's own words, with placeholders while they're empty", () => {
-    const empty = samplePosts(brand({ palette: look }), 0);
-    expect(empty.map((s) => s.headline)).toEqual([
-      "Your headline goes right here",
-      "Your headline goes right here",
-      "Three things to know",
-    ]);
-    const full = samplePosts(
-      brand({
-        palette: look,
-        voice: { sample: "You need a plan that works with your body." },
-        pillars: [
-          { id: "a", name: "Myth-busting", description: "Clearing up myths" },
-          { id: "b", name: "Real stories", description: "" },
-        ],
-      }),
-      0,
-    );
-    expect(full[0].headline).toBe("You need a plan that works with your body.");
-    expect(full[1]).toMatchObject({
-      headline: "Myth-busting",
-      small: "Clearing up myths",
-      bgRole: "primary",
-    });
-    expect(full[2].items).toEqual(["Myth-busting", "Real stories"]);
+describe("brand in action: real posts (3 Dec)", () => {
+  const post = (
+    id: string,
+    likes: number | null,
+    comments = 0,
+    o: Record<string, unknown> = {},
+  ) => ({
+    id,
+    likes,
+    comments,
+    counts_hidden: likes === null,
+    posted_at: "2026-12-01T10:00:00Z",
+    ...o,
   });
-
-  it("Shuffle rotates the big sample and the brand colour behind the second", () => {
-    const b = brand({ palette: look });
-    expect(samplePosts(b, 1)[0].kind).toBe("cover");
-    expect(samplePosts(b, 1)[0].bgRole).toBe("accent");
-    expect(samplePosts(b, 2)[0].kind).toBe("list");
-    // No tint colours: everything sits on the background.
-    expect(samplePosts(brand({ palette: look.slice(0, 2) }), 0)[1].bgRole).toBe("bg");
+  const visual = (id: string, status: string, updated_at = "2026-12-02T10:00:00Z") => ({
+    id,
+    status,
+    updated_at,
+  });
+  it("own posts best first (hidden counts last), then approved / posted Studio posts", () => {
+    const tiles = inActionTiles(
+      [post("a", 10), post("b", null), post("c", 90, 10), post("d", 40)],
+      [
+        visual("v1", "approved"),
+        visual("v2", "draft"),
+        visual("v3", "posted", "2026-11-01T00:00:00Z"),
+      ],
+      5,
+    );
+    expect(tiles.map((t) => (t.kind === "own" ? t.post.id : t.row.id))).toEqual([
+      "c",
+      "d",
+      "a",
+      "v3",
+      "v1",
+    ]);
+  });
+  it("keeps places for Studio posts; nothing at all → empty", () => {
+    const own = [post("a", 5), post("b", 4), post("c", 3)];
+    expect(inActionTiles(own, [visual("v1", "posted")], 2).map((t) => t.kind)).toEqual([
+      "own",
+      "studio",
+    ]);
+    expect(inActionTiles([], [visual("v1", "posted"), visual("v2", "approved")], 5)).toHaveLength(
+      2,
+    );
+    expect(inActionTiles([], [visual("v1", "draft")], 5)).toEqual([]);
   });
 });
 

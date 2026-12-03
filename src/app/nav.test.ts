@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { platformsWithAccounts } from "../lib/platforms";
-import { platformOfPath, socialTabTarget, visibleNavSections } from "./nav";
+import {
+  navEntries,
+  platformOfPath,
+  platformsOpen,
+  socialTabTarget,
+  visibleNavSections,
+} from "./nav";
 
 const comp = (o: Record<string, string | null>) => ({
   instagram_handle: null,
@@ -52,5 +58,31 @@ describe("nav (Slice 16b)", () => {
     expect(platformOfPath("/tiktok")).toBe("tiktok");
     expect(platformOfPath("/overview")).toBeUndefined();
     expect(platformOfPath("/competitors")).toBeUndefined();
+  });
+});
+
+describe("Platforms group (3 Dec)", () => {
+  it("one group where the platform pages were; none when no platform is visible", () => {
+    const [research] = visibleNavSections(["instagram", "facebook"]);
+    expect(
+      navEntries(research.items).map((e) =>
+        e.kind === "item" ? e.item.label : `Platforms(${e.items.map((i) => i.label).join(",")})`,
+      ),
+    ).toEqual(["Overview", "Platforms(Instagram,Facebook)", "Competitors"]);
+    const [none] = visibleNavSections([]);
+    expect(navEntries(none.items).map((e) => e.kind)).toEqual(["item", "item"]);
+  });
+  it("closed by default, open on a platform page, the person's toggle wins where it was made", () => {
+    expect(platformsOpen(false, "/c/obu/overview", null)).toBe(false);
+    expect(platformsOpen(true, "/c/obu/tiktok", null)).toBe(true);
+    expect(platformsOpen(true, "/c/obu/tiktok", { open: false, at: "/c/obu/tiktok" })).toBe(false);
+    // Closed on TikTok, then another platform page: open again by itself.
+    expect(platformsOpen(true, "/c/obu/instagram", { open: false, at: "/c/obu/tiktok" })).toBe(
+      true,
+    );
+    // Opened on Overview: stays open on Calendar.
+    expect(platformsOpen(false, "/c/obu/calendar", { open: true, at: "/c/obu/overview" })).toBe(
+      true,
+    );
   });
 });

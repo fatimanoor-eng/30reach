@@ -102,3 +102,32 @@ export function platformOfPath(pathname: string): Platform | undefined {
   const first = pathname.split("/")[1];
   return navSections[0].items.find((i) => i.platform && i.to === `/${first}`)?.platform;
 }
+
+/**
+ * Live review test (3 Dec 2026): the platform pages sit in one collapsible "Platforms" group, where the first
+ * platform page was (between Overview and Competitors). No platforms visible → no group.
+ */
+export type NavEntry = { kind: "item"; item: NavItem } | { kind: "platforms"; items: NavItem[] };
+
+export function navEntries(items: readonly NavItem[]): NavEntry[] {
+  const platforms = items.filter((i) => i.platform);
+  const out: NavEntry[] = [];
+  for (const item of items) {
+    if (!item.platform) out.push({ kind: "item", item });
+    else if (item === platforms[0]) out.push({ kind: "platforms", items: platforms });
+  }
+  return out;
+}
+
+/**
+ * Is the Platforms group open? Closed by default; open by itself on a platform page. A toggle by the person
+ * wins on the page it was made on; off platform pages it stays as they left it.
+ */
+export function platformsOpen(
+  onPlatform: boolean,
+  pathname: string,
+  toggle: { open: boolean; at: string } | null,
+): boolean {
+  if (toggle && toggle.at === pathname) return toggle.open;
+  return onPlatform || (toggle?.open ?? false);
+}

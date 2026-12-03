@@ -1,4 +1,6 @@
 import { useKeepDays } from "../features/overview/filters";
+import { ChevronDown, Layers } from "lucide-react";
+import { useId } from "react";
 import { Link, NavLink } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { BlipError, BlipIdle } from "../components/blip/BlipPoses";
@@ -7,10 +9,10 @@ import { Tooltip } from "../components/Tooltip";
 import { NotificationBell } from "../features/notifications/NotificationBell";
 import { useCurrentUser } from "../lib/auth/useCurrentUser";
 import { useClientPath } from "../lib/useClient";
-import { creditsFraction } from "../lib/format";
 import { creditsSummary, useCredits } from "../lib/useCredits";
 import { RailClientSwitcher } from "./ClientSwitcher";
-import { useNavSections } from "./useNav";
+import { navEntries, type NavItem } from "./nav";
+import { useNavSections, usePlatformsGroup } from "./useNav";
 
 const railButton =
   "relative inline-flex size-11 items-center justify-center rounded-control transition-colors";
@@ -31,6 +33,30 @@ export function IconRail({
   const navSections = useNavSections();
   const path = useClientPath();
   const keepDays = useKeepDays(); // polish #19
+  const platforms = usePlatformsGroup();
+  const groupId = useId();
+  const link = ({ to, label, icon: Icon }: NavItem) => (
+    <li key={to}>
+      <Tooltip side="right" content={label}>
+        {(t) => (
+          <NavLink
+            to={path(keepDays(to))}
+            aria-label={label}
+            aria-describedby={t["aria-describedby"]}
+            className={({ isActive }) =>
+              `${railButton} ${
+                isActive
+                  ? "bg-sidebar-2 text-white before:absolute before:inset-y-2.5 before:-left-2.5 before:w-0.75 before:rounded-full before:bg-flash"
+                  : "text-sidebar-text hover:bg-sidebar-2/60 hover:text-white"
+              }`
+            }
+          >
+            <Icon size={20} aria-hidden="true" />
+          </NavLink>
+        )}
+      </Tooltip>
+    </li>
+  );
 
   return (
     <aside
@@ -47,28 +73,43 @@ export function IconRail({
         {navSections.map((section, i) => (
           <ul key={section.label} className="flex flex-col items-center gap-1">
             {i > 0 && <li aria-hidden="true" className="my-2 h-px w-8 bg-sidebar-line" />}
-            {section.items.map(({ to, label, icon: Icon }) => (
-              <li key={to}>
-                <Tooltip side="right" content={label}>
-                  {(t) => (
-                    <NavLink
-                      to={path(keepDays(to))}
-                      aria-label={label}
-                      aria-describedby={t["aria-describedby"]}
-                      className={({ isActive }) =>
-                        `${railButton} ${
-                          isActive
-                            ? "bg-sidebar-2 text-white before:absolute before:inset-y-2.5 before:-left-2.5 before:w-0.75 before:rounded-full before:bg-flash"
-                            : "text-sidebar-text hover:bg-sidebar-2/60 hover:text-white"
-                        }`
-                      }
+            {navEntries(section.items).map((e) =>
+              e.kind === "item" ? (
+                link(e.item)
+              ) : (
+                // 3 Dec: the platform pages in one group, closed unless you're on one.
+                <li key="platforms" className="flex flex-col items-center gap-1">
+                  <Tooltip side="right" content="Platforms">
+                    {(t) => (
+                      <button
+                        type="button"
+                        aria-label="Platforms"
+                        aria-expanded={platforms.open}
+                        aria-controls={groupId}
+                        aria-describedby={t["aria-describedby"]}
+                        onClick={platforms.toggle}
+                        className={`${railButton} text-sidebar-text hover:bg-sidebar-2/60 hover:text-white`}
+                      >
+                        <Layers size={20} aria-hidden="true" />
+                        <ChevronDown
+                          size={10}
+                          aria-hidden="true"
+                          className={`absolute right-0.5 bottom-1 transition-transform motion-reduce:transition-none ${platforms.open ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                    )}
+                  </Tooltip>
+                  {platforms.open && (
+                    <ul
+                      id={groupId}
+                      className="flex flex-col items-center gap-1 rounded-control bg-sidebar-2/40 py-1"
                     >
-                      <Icon size={20} aria-hidden="true" />
-                    </NavLink>
+                      {e.items.map(link)}
+                    </ul>
                   )}
-                </Tooltip>
-              </li>
-            ))}
+                </li>
+              ),
+            )}
           </ul>
         ))}
       </nav>
@@ -99,17 +140,9 @@ export function IconRail({
         >
           {(t) => {
             const ready = credits.status === "ready" ? credits.credits : null;
-            const pct = ready ? creditsFraction(ready.remaining, ready.plan) * 100 : 0;
+            // 3 Dec: a count only; the meter, reset date and history are on Usage.
             const meter = (
-              <>
-                <div className="relative h-14 w-1 overflow-hidden rounded-full bg-sidebar-line">
-                  <div
-                    className="absolute inset-x-0 bottom-0 rounded-full bg-flash transition-[height] duration-300"
-                    style={{ height: `${pct}%` }}
-                  />
-                </div>
-                <span className="font-mono text-label">{ready ? ready.remaining : "—"}</span>
-              </>
+              <span className="font-mono text-label">{ready ? ready.remaining : "—"}</span>
             );
             return credits.status === "error" ? (
               <button

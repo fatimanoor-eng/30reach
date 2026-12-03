@@ -271,10 +271,10 @@ test("18c brand page (M26 on phones): hero, pillars, voice, photos, rules, brand
       page.getByText("No before / after photos or guaranteed weight loss"),
     ).toBeVisible();
     await expect(page.getByText("5 photos · 0 logos")).toBeVisible();
-    await expect(
-      page.getByRole("img", { name: /Sample post: You don’t need more willpower/ }),
-    ).toBeVisible();
   }
+  // 3 Dec: real posts, not samples. No pull of their own accounts yet and nothing approved: calm, empty.
+  await expect(page.getByText("No posts to show yet").filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: /Sample post/ })).toHaveCount(0);
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`brand-page-${info.project.name}.png`, { fullPage: true });
@@ -1215,6 +1215,71 @@ async function stubLooks(
   });
   return calls;
 }
+
+test("Brand in action (3 Dec): the client's own posts from the latest pull, best first", async ({
+  page,
+}) => {
+  await setup(page, { brand: FULL, photos: 5 });
+  await stubLooks(page);
+  await page.route("**/rest/v1/competitors**", (r) =>
+    r.fulfill(
+      json([
+        {
+          id: "c-self",
+          name: "OBU Health",
+          initials: "OB",
+          is_self: true,
+          instagram_handle: "obu",
+        },
+        { id: "c-hims", name: "Hims", initials: "Hi", instagram_handle: "hims" },
+      ]),
+    ),
+  );
+  const own = (id: string, likes: number) => ({
+    id,
+    competitor_id: "c-self",
+    platform: "instagram",
+    external_id: id,
+    url: `https://instagram.com/p/${id}`,
+    posted_at: "2026-11-24T10:00:00Z",
+    format: "image",
+    caption: `Our post ${id}`,
+    hashtags: [],
+    likes,
+    comments: 0,
+    views: null,
+    shares: null,
+    counts_hidden: false,
+    thumbnail_path: `client-1/pull-1/${id}.png`,
+    duration_seconds: null,
+  });
+  await page.route("**/rest/v1/posts**", (r) =>
+    r.fulfill(
+      json(
+        r.request().url().includes("pull_id=eq.pull-1")
+          ? [
+              own("o1", 40),
+              own("o2", 1200),
+              own("o3", 300),
+              { ...own("h1", 9000), competitor_id: "c-hims" },
+            ]
+          : [],
+      ),
+    ),
+  );
+  await ready(page, "/brand");
+  const posts = page
+    .getByRole("link", { name: /^OBU Health on Instagram/ })
+    .filter({ visible: true });
+  // Best first; a competitor's post never shows here. Phones (M26) show two.
+  await expect(posts.first()).toHaveAccessibleName(
+    "OBU Health on Instagram, 1.2K likes (opens the post)",
+  );
+  await expect(posts).toHaveCount(isPhone(page) ? 2 : 3);
+  await expect(posts.first()).toHaveAttribute("href", "https://instagram.com/p/o2");
+  await expect(page.getByText("No posts to show yet")).toHaveCount(0);
+  await noSidewaysScroll(page);
+});
 
 test("18c Next to competitors: made once from the latest pull, with pillar stats", async ({
   page,

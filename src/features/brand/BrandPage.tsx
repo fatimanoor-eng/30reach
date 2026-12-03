@@ -574,7 +574,7 @@ export function BrandPage() {
                 aria-label="Brand in action"
                 className="xl:sticky xl:top-6 xl:w-90 xl:shrink-0"
               >
-                <BrandInAction brand={b} brandName={shortName} logoUrl={logoUrl} />
+                <BrandInAction brandName={shortName} />
               </aside>
             </div>
           ) : (
@@ -621,7 +621,7 @@ export function BrandPage() {
                   onOpen={() => setSection("competitors")}
                 />
               </ul>
-              <BrandInAction brand={b} brandName={shortName} logoUrl={logoUrl} compact />
+              <BrandInAction brandName={shortName} compact />
             </>
           )}
         </div>

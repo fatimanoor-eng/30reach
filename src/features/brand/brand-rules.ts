@@ -288,47 +288,47 @@ export const fontPair = (fonts: Partial<BrandFonts>) =>
 
 // ───────────────────────────────────────────── Brand in action
 
-export type SamplePost = {
-  kind: "cover" | "stat" | "list";
-  bgRole: PaletteRole;
-  headline: string;
-  small?: string;
-  items?: string[];
-};
+/** A tile in "Brand in action": one of the client's own posts ("You"), or an approved / posted Studio post. */
+export type InActionTile<P, V> = { kind: "own"; post: P } | { kind: "studio"; row: V };
 
 /**
- * The three sample posts (18c "Brand in action"; M26 shows two), made from the brand's own words: the
- * "sounds like" line, the first pillar and the pillar list. Placeholders where those are still empty.
- * Shuffle rotates which sample is the big one and which brand colour the second sits on. Studio's real
- * templates replace these in S1.
+ * Live review test (3 Dec 2026): Brand in action shows real posts, not samples. The client's own recent posts
+ * (pulled as "You" on Refresh), best first (likes + comments; hidden counts last), and approved / posted
+ * Studio posts when there are any (posted first, then the newest). Up to `max`; up to 2 places are kept for
+ * Studio posts so they always show. Empty = the calm empty state.
  */
-export function samplePosts(brand: Brand, turn: number): SamplePost[] {
-  const tints = (["primary", "accent", "extra"] as const).filter((r) => colorOf(brand.palette, r));
-  const tint: PaletteRole = tints.length ? tints[turn % tints.length] : "bg";
-  const pillar = brand.pillars[0];
-  const samples: SamplePost[] = [
-    {
-      kind: "cover",
-      bgRole: "bg",
-      headline: brand.voice.sample?.trim() || "Your headline goes right here",
-    },
-    {
-      kind: "cover",
-      bgRole: tint,
-      headline: pillar?.name ?? "Your headline goes right here",
-      small: pillar?.description || undefined,
-    },
-    {
-      kind: "list",
-      bgRole: "bg",
-      headline: brand.pillars.length ? "What we post about" : "Three things to know",
-      items: brand.pillars.length
-        ? brand.pillars.map((p) => p.name)
-        : ["Your first point", "Your second point", "Your third point"],
-    },
+export function inActionTiles<
+  P extends {
+    counts_hidden?: boolean | null;
+    likes: number | null;
+    comments: number | null;
+    posted_at: string | null;
+  },
+  V extends { status: string; updated_at: string },
+>(own: readonly P[], studio: readonly V[], max: number): InActionTile<P, V>[] {
+  const time = (iso: string | null) => (iso ? Date.parse(iso) : 0);
+  const best = [...own].sort(
+    (a, b) =>
+      Number(!!a.counts_hidden) - Number(!!b.counts_hidden) ||
+      (a.counts_hidden
+        ? 0
+        : (b.likes ?? 0) + (b.comments ?? 0) - (a.likes ?? 0) - (a.comments ?? 0)) ||
+      time(b.posted_at) - time(a.posted_at),
+  );
+  const made = studio
+    .filter((v) => v.status === "posted" || v.status === "approved")
+    .sort(
+      (a, b) =>
+        Number(b.status === "posted") - Number(a.status === "posted") ||
+        time(b.updated_at) - time(a.updated_at),
+    );
+  const keep = Math.min(made.length, 2, max);
+  const ownTiles = best.slice(0, max - keep);
+  const studioTiles = made.slice(0, max - ownTiles.length);
+  return [
+    ...ownTiles.map((post) => ({ kind: "own" as const, post })),
+    ...studioTiles.map((row) => ({ kind: "studio" as const, row })),
   ];
-  const n = turn % samples.length;
-  return [...samples.slice(n), ...samples.slice(0, n)];
 }
 
 // ───────────────────────────────────────────── Find the brand (B2: 18b, 18d, 18g)

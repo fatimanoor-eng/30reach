@@ -54,6 +54,35 @@ test("the right navigation shows at each size", async ({ page }, info) => {
   }
 });
 
+test("Platforms group (3 Dec): closed on Overview, open on a platform page; credits as a count", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === "mobile-390", "Phones use the bottom tabs (Social).");
+  await ready(page, "/overview");
+  const nav = page.getByRole("navigation", { name: "Main" }).filter({ visible: true });
+  const group = nav.getByRole("button", { name: "Platforms" });
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByRole("link", { name: "Instagram" })).toHaveCount(0);
+  await group.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await nav.getByRole("link", { name: "TikTok" }).click();
+  await expect(page).toHaveURL(/\/tiktok$/);
+  // On a platform page it's open by itself, with the page marked.
+  await ready(page, "/instagram");
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(nav.getByRole("link", { name: "Instagram" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  // The sidebar keeps a count only; the meter and reset date are on Usage.
+  const meter = page
+    .getByRole("meter", { name: "Firecrawl credits left" })
+    .filter({ visible: true });
+  await expect(meter).toBeVisible();
+  await expect(page.getByText(/resets/).filter({ visible: true })).toHaveCount(0);
+  await expect(nav).toHaveScreenshot(`nav-platforms-${info.project.name}.png`);
+});
+
 test("brand pills: 3 max, selection carries from Instagram to TikTok", async ({ page }, info) => {
   await ready(page, "/instagram");
   const pills = page.getByRole("group", { name: "Brands" });

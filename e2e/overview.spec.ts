@@ -583,6 +583,8 @@ test("carried platforms (18b): the Last pulled line, What's new and the platform
       .getByText("TikTok wasn’t pulled this time, so it isn’t compared."),
   ).toBeVisible();
 
+  // 3 Dec: the platform pages sit in the Platforms group, closed on Overview.
+  await page.getByRole("button", { name: "Platforms" }).filter({ visible: true }).click();
   await page.getByRole("link", { name: "TikTok", exact: true }).first().click();
   await expect(
     page.getByText("From the 6 Nov pull · 11 days ago").filter({ visible: true }),

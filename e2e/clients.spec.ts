@@ -296,6 +296,8 @@ test("only tracked platforms show in the sidebar and switch", async ({ page }, i
   );
   await ready(page, "/c/obu-health/overview");
   const nav = page.getByRole("complementary", { name: "Sidebar" }).getByRole("navigation");
+  // 3 Dec: the platform pages sit in the Platforms group, closed on Overview.
+  await nav.getByRole("button", { name: "Platforms" }).click();
   await expect(nav.getByRole("link", { name: "Instagram" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "LinkedIn" })).toHaveCount(0);
 });

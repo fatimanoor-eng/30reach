@@ -20,8 +20,10 @@ export function CreditsMeter({
   variant = "sidebar",
 }: {
   state: CreditsState;
-  variant?: "sidebar" | "card";
+  /** compact (sidebar, 3 Dec): just "Firecrawl · 588 left"; the bar and reset date are on Usage. */
+  variant?: "sidebar" | "card" | "compact";
 }) {
+  if (variant === "compact") return <CompactCredits state={state} />;
   const card = variant === "card";
   const ready = state.status === "ready" ? state.credits : null;
   // Bar caps at 100% — Firecrawl can report more credits than the plan (bonus credits).
@@ -81,6 +83,43 @@ export function CreditsMeter({
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Live review test (3 Dec): the sidebar keeps a count only; Usage has the meter, reset date and history. */
+function CompactCredits({ state }: { state: CreditsState }) {
+  const ready = state.status === "ready" ? state.credits : null;
+  if (state.status === "error")
+    return (
+      <p className="flex items-center gap-1 text-label text-sidebar-text">
+        <BlipError className="mr-0.5 h-auto w-5 shrink-0" />
+        <span role="alert">Couldn’t load credits</span>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={state.retry}
+          className="-my-1 min-h-6 px-1 text-white underline-offset-2 hover:underline"
+        >
+          Retry
+        </button>
+      </p>
+    );
+  return (
+    <div
+      role="meter"
+      aria-label="Firecrawl credits left"
+      aria-valuemin={0}
+      aria-valuemax={ready ? Math.max(ready.plan, ready.remaining) : 0}
+      aria-valuenow={ready?.remaining ?? 0}
+      aria-valuetext={creditsSummary(state)}
+      aria-busy={state.status === "loading" || undefined}
+      className="flex items-baseline justify-between gap-2 text-white"
+    >
+      <span className="mono-label whitespace-nowrap text-sidebar-text">Firecrawl</span>
+      <span className="mono-label whitespace-nowrap">
+        {ready ? `${ready.remaining.toLocaleString("en-US")} left` : "— left"}
+      </span>
     </div>
   );
 }
