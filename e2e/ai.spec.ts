@@ -154,10 +154,19 @@ async function setup(
   // Ideas: GET lists, POST is recorded (Add idea to board / Plan {month}).
   const added: Record<string, unknown>[] = [];
   await page.route("**/rest/v1/ideas**", (r) => {
-    if (r.request().method() === "POST") {
-      const body = r.request().postDataJSON();
+    const req = r.request();
+    if (req.method() === "POST") {
+      const body = req.postDataJSON();
       added.push(...(Array.isArray(body) ? body : [body]));
       return r.fulfill({ status: 201, body: "" });
+    }
+    // 3 Dec: "is this Blip idea on the board already?" (addAiIdeaOnce) looks it up by its words.
+    const note = new URL(req.url()).searchParams.get("note");
+    if (note) {
+      const hit = added.find((i) => `eq.${i.note}` === note);
+      const single = (req.headers()["accept"] ?? "").includes("vnd.pgrst.object");
+      const rows = hit ? [{ id: hit.id }] : [];
+      return r.fulfill(json(single ? (rows[0] ?? null) : rows));
     }
     return r.fulfill(json(opts.ideas ?? []));
   });
@@ -348,6 +357,48 @@ test("Ask Blip — answers from the pull, cites posts, adds the idea (12 / M11)"
   await expect(dialog).toBeHidden();
   await openAskBlip(page);
   await expect(dialog.getByText("Why is Hims doing better on TikTok?")).toBeVisible();
+});
+
+test("Ask Blip — several ideas: each its own Add, Add all, and never twice (3 Dec)", async ({
+  page,
+}) => {
+  const IDEAS = [
+    "A weekly clinician Q&A reel",
+    "Myth vs fact carousel: GLP-1 edition",
+    "Before you start: 3 questions to ask",
+  ];
+  const { added } = await setup(page, {
+    "ask-blip": (r) => r.fulfill(json({ ...ANSWER, ideas: IDEAS })),
+  });
+  await open(page, "/overview");
+  const dialog = await openAskBlip(page);
+  const ask = async () => {
+    await idle(dialog);
+    await dialog.getByRole("textbox", { name: /Ask Blip/ }).fill("Give me 3 post ideas for OBU");
+    await page.keyboard.press("Enter");
+  };
+  await ask();
+  const list = dialog.getByRole("list", { name: "Ideas" }).last();
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  // The one-idea "Add idea to board" gives way to the list.
+  await expect(dialog.getByRole("button", { name: "Add idea to board" })).toHaveCount(0);
+
+  // One on its own…
+  await list.getByRole("button", { name: `Add to board: ${IDEAS[0]}` }).click();
+  await expect(list.getByRole("listitem").first()).toContainText(/Added ·\s?Open/);
+  await expect.poll(() => added.length).toBe(1);
+  // …then the rest, with a short confirmation of how many.
+  await dialog.getByRole("button", { name: "Add the other 2" }).click();
+  await expect(page.getByText("Added 2 ideas to the board")).toBeVisible();
+  expect(added.map((i) => i.note)).toEqual(IDEAS);
+  expect(added.every((i) => i.kind === "ai")).toBe(true);
+  await expect(dialog.getByRole("button", { name: /Add the other|Add all/ })).toHaveCount(0);
+
+  // Asked again: Add all finds them on the board already, so nothing is added twice.
+  await ask();
+  await dialog.getByRole("button", { name: "Add all 3 to board" }).click();
+  await expect(page.getByText("3 were there already.")).toBeVisible();
+  expect(added).toHaveLength(3);
 });
 
 test("Ask Blip — chat replies: small talk from Groq, bare hi / thanks answered in code", async ({
@@ -676,6 +727,26 @@ test("Plan — suggestions go to the idea board; nothing reaches the calendar by
     source_snapshot: { saved_from: "plan", suggested_date: "2026-11-24" },
   });
   expect(cardWrites).toEqual([]); // nothing went onto the calendar
+});
+
+test("Plan — each idea its own Add; the bulk add never adds one twice (3 Dec)", async ({
+  page,
+}) => {
+  const { added } = await setup(page, { "plan-month": (r) => r.fulfill(json(PLAN)) });
+  await open(page, "/calendar?date=2026-12-24");
+  await page.getByRole("button", { name: "Plan the next 30 days" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan the next 30 days" });
+  await expect(dialog.getByRole("heading", { name: "6 ideas for the next 30 days" })).toBeVisible();
+  const first = PLAN.ideas[0].title;
+  await dialog.getByRole("button", { name: `Add to idea board: ${first}` }).click();
+  await expect(dialog.getByRole("button", { name: "Added · Open" })).toBeVisible();
+  await expect.poll(() => added.length).toBe(1);
+  // Pressing its Add again isn't possible; the bulk add skips it.
+  await dialog.getByRole("button", { name: "Add 6 to idea board" }).click();
+  await expect(page.getByText("Added 5 ideas to the board 💡")).toBeVisible();
+  await expect(page.getByText(/1 was there already/)).toBeVisible();
+  expect(added).toHaveLength(6);
+  expect(new Set(added.map((i) => i.note)).size).toBe(6);
 });
 
 test("Plan — Blip/Scanning with rotating lines while it plans", async ({ page }, info) => {

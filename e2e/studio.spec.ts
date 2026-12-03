@@ -3,6 +3,8 @@ import { unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "pdf-lib";
+import { textHash } from "../supabase/functions/_shared/ai-logic";
+import { visualDraft } from "../supabase/functions/_shared/visual-check-logic";
 import { appUrl, noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
@@ -279,9 +281,27 @@ async function setup(page: Page) {
     optionsCalls++;
     return r.fulfill(json({ text: TEXT }));
   });
-  await page.route("**/functions/v1/check-claims**", (r) =>
-    r.fulfill(json({ status: "clear", issues: [], hash: "x", checkedAt: NOW.toISOString() })),
-  );
+  // Cards: the claims check. Studio posts (S3, { visualId }): both checks clear, for the post's current words.
+  await page.route("**/functions/v1/check-claims**", (r) => {
+    const body = r.request().postDataJSON() as { visualId?: string };
+    const v = visuals.find((x) => x.id === body.visualId) as Record<string, unknown> | undefined;
+    if (!v)
+      return r.fulfill(
+        json({ status: "clear", issues: [], hash: "x", checkedAt: NOW.toISOString() }),
+      );
+    const card = cards.find((c) => c.id === (v.card_id ?? v.origin_card_id));
+    const result = {
+      v: 1,
+      hash: textHash(visualDraft(v.spec as never, card?.caption as string | null | undefined)),
+      voiceSet: true,
+      voice: { status: "ok", issues: [] },
+      health: true,
+      claims: { status: "clear", issues: [] },
+      checkedAt: NOW.toISOString(),
+    };
+    v.checks = result;
+    return r.fulfill(json(result));
+  });
   return { saves, visuals, optionsCalls: () => optionsCalls, chats, messages, turns, answers };
 }
 
@@ -573,7 +593,7 @@ test("live test (3 Dec): a carousel request makes 2 real carousels; strip, swipe
     },
   });
   await page.getByRole("textbox", { name: "Message Blip" }).fill("make slide 2 shorter");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Slide 2 is shorter now.")).toBeVisible();
   expect(s.turns.at(-1)?.body).toMatchObject({ open: { visualId: "v-1" } });
   expect((s.turns.at(-1)?.body.open as { spec: { slides: unknown[] } }).spec.slides).toHaveLength(
@@ -957,6 +977,205 @@ test("19g Download waits for the brand fonts: if they never load, nothing is exp
     page.getByText("The brand fonts didn’t load, so nothing was exported. Try again."),
   ).toBeVisible({ timeout: 10_000 });
   expect(downloads).toBe(0);
+});
+
+// ───────────────────────────────────────────── S3 + S4 (19b checks, 19j, 19k, M28c)
+
+const ME = "00000000-0000-4000-8000-000000000001";
+const RYAN = "00000000-0000-4000-8000-000000000002";
+
+/** Review stubs: send / approve / posted change the in-memory visual like the database functions do. */
+async function reviewStubs(page: Page, s: Awaited<ReturnType<typeof setup>>) {
+  const reviews: Record<string, unknown>[] = [];
+  const rpcs: { fn: string; body: Record<string, unknown> }[] = [];
+  const checks: unknown[] = [];
+  await page.route("**/rest/v1/rpc/team_members", (r) =>
+    r.fulfill(
+      json([
+        {
+          id: ME,
+          email: "fatima.noor@breakthirty.com",
+          full_name: "Fatima Noor",
+          role: "admin",
+          disabled_at: null,
+          last_sign_in_at: null,
+          created_at: "2026-11-01T00:00:00Z",
+        },
+        {
+          id: RYAN,
+          email: "ryan@breakthirty.com",
+          full_name: "Ryan Lee",
+          role: "member",
+          disabled_at: null,
+          last_sign_in_at: null,
+          created_at: "2026-11-01T00:00:00Z",
+        },
+      ]),
+    ),
+  );
+  await page.route("**/rest/v1/visual_reviews**", (r) => r.fulfill(json(reviews)));
+  for (const fn of ["send_visual", "approve_visual", "mark_visual_posted"]) {
+    await page.route(`**/rest/v1/rpc/${fn}`, (r) => {
+      const body = r.request().postDataJSON() as Record<string, unknown>;
+      rpcs.push({ fn, body });
+      const v = s.visuals.find((x) => x.id === body.p_visual) as Record<string, unknown>;
+      if (fn === "send_visual") {
+        for (const id of body.p_people as string[])
+          reviews.unshift({
+            id: `r-${id}`,
+            reviewer_id: id,
+            kind: body.p_kind,
+            note: body.p_note,
+            requested_at: NOW.toISOString(),
+            done_at: null,
+          });
+        v.status = "in_review";
+        return r.fulfill(json((body.p_people as string[]).length));
+      }
+      if (fn === "approve_visual") {
+        Object.assign(v, {
+          status: "approved",
+          approved_by: ME,
+          approved_at: NOW.toISOString(),
+          approval_note: body.p_note,
+        });
+        for (const x of reviews) x.done_at = NOW.toISOString();
+      }
+      if (fn === "mark_visual_posted") v.status = "posted";
+      return r.fulfill({ status: 204, body: "" });
+    });
+  }
+  // check-claims { visualId }: the result for the post's current words (same text and hash as the server).
+  await page.route("**/functions/v1/check-claims", (r) => {
+    const body = r.request().postDataJSON() as { visualId?: string };
+    const v = s.visuals.find((x) => x.id === body.visualId) as { spec: never } | undefined;
+    if (!v) return r.fallback();
+    const draft = visualDraft(v.spec, "Three myths about GLP-1, cleared up by our clinicians.");
+    const result = {
+      v: 1,
+      hash: textHash(draft),
+      voiceSet: true,
+      voice: { status: "ok", issues: [] },
+      health: true,
+      claims: {
+        status: "flagged",
+        issues: [{ quote: "GLP-1", why: "Name the treatment carefully: say it's prescribed." }],
+      },
+      checkedAt: NOW.toISOString(),
+    };
+    checks.push(body);
+    (v as Record<string, unknown>).checks = result; // saved on the post, as check-claims does
+    return r.fulfill(json(result));
+  });
+  return { reviews, rpcs, checks };
+}
+
+test("S3 + S4 (19b, 19j, 19k, M28c): checks, Send for review, Approve with a note, Mark as posted, locked + Make a copy", async ({
+  page,
+}, info) => {
+  const s = await setup(page);
+  const r = await reviewStubs(page, s);
+  const phone = isPhone(page);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  if (phone) {
+    await page.getByRole("button", { name: "Use this one" }).click();
+    await page.getByRole("button", { name: "Next: check" }).click();
+  }
+
+  // S3: the AI checks run once the words have settled (~2 s), then show with the code checks.
+  const checks = page.getByRole("list", { name: "Checks" }).filter({ visible: true });
+  await expect(checks.getByText("Sounds like OBU Health")).toBeVisible();
+  await expect(checks.getByText(/No health claims/)).toBeVisible();
+  await expect(checks.getByText("“GLP-1”")).toBeVisible({ timeout: 10_000 });
+  await expect(checks.getByText("Alt text on every slide")).toBeVisible();
+  expect(r.checks).toEqual([{ visualId: "v-1" }]);
+
+  // 19j: Send for review → the cards' popover, "They see the visual, the caption and the checks."
+  await page.getByRole("button", { name: "Send for review" }).filter({ visible: true }).click();
+  const send = page.getByRole("dialog", { name: "Send for review" });
+  await expect(send.getByText("They see the visual, the caption and the checks.")).toBeVisible();
+  await send.getByRole("checkbox", { name: "Ryan Lee" }).check();
+  await send.getByRole("textbox", { name: "Note (optional)" }).fill("Is the dark cover too heavy?");
+  await send.getByRole("button", { name: "Send to Ryan" }).click();
+  await expect
+    .poll(() => r.rpcs.at(-1))
+    .toMatchObject({
+      fn: "send_visual",
+      body: {
+        p_visual: "v-1",
+        p_people: [RYAN],
+        p_kind: "approve",
+        p_note: "Is the dark cover too heavy?",
+      },
+    });
+  await expect(
+    page
+      .getByText(/In review · Ryan/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+
+  // Ryan asks me instead (as if): Approve shows, with an optional note.
+  r.reviews.unshift({
+    id: "r-me",
+    reviewer_id: ME,
+    kind: "approve",
+    note: null,
+    requested_at: NOW.toISOString(),
+    done_at: null,
+  });
+  await page.reload();
+  if (phone) {
+    await page.getByRole("button", { name: "Use this one" }).click();
+    await page.getByRole("button", { name: "Next: check" }).click();
+  }
+  await page
+    .getByRole("button", { name: "Approve", exact: true })
+    .filter({ visible: true })
+    .click();
+  const approve = page.getByRole("dialog", { name: "Approve this post?" });
+  await approve.getByRole("textbox", { name: "Note (optional)" }).fill("Love the dark cover.");
+  await approve.getByRole("button", { name: "Approve" }).click();
+  await expect
+    .poll(() => r.rpcs.at(-1))
+    .toMatchObject({
+      fn: "approve_visual",
+      body: { p_visual: "v-1", p_note: "Love the dark cover." },
+    });
+  // 19k: dark pill, the approved line, Mark as posted + Download.
+  await expect(
+    page
+      .getByText(/Approved by Fatima/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Fatima approved it: “Love the dark cover.” Editing now makes a new version and asks again.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send for review" })).toHaveCount(0);
+  await settle(page);
+  await noSidewaysScroll(page);
+  if (phone) await tapTargetsOk(page);
+  await expect(checks.getByText("“GLP-1”")).toBeVisible();
+  await expect(page).toHaveScreenshot(`studio-approved-${info.project.name}.png`, {
+    fullPage: true,
+    mask: [page.getByRole("status")],
+  });
+
+  // Mark as posted → locked: the record of what went out. Make a copy to change it.
+  await page.getByRole("button", { name: "Mark as posted" }).filter({ visible: true }).click();
+  await expect.poll(() => r.rpcs.at(-1)?.fn).toBe("mark_visual_posted");
+  await expect(page.getByText(/Posted, so it’s locked/)).toBeVisible();
+  if (!phone) await expect(page.getByRole("textbox", { name: "Headline" })).toBeDisabled();
+  await page.getByRole("button", { name: "Make a copy" }).click();
+  await expect(page).toHaveURL(/\/studio\/v-2$/);
+  expect(s.visuals[1]).toMatchObject({
+    title: "Myth vs fact: GLP-1 is a shortcut (copy)",
+    card_id: null,
+  });
 });
 
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({
