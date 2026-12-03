@@ -217,6 +217,13 @@ async function setup(page: Page) {
       Object.assign(chats.find((c) => c.id === id) ?? {}, req.postDataJSON());
       return r.fulfill({ status: 204, body: "" });
     }
+    if (req.method() === "DELETE") {
+      chats.splice(
+        chats.findIndex((c) => c.id === id),
+        1,
+      );
+      return r.fulfill({ status: 204, body: "" });
+    }
     const list = id ? chats.filter((c) => c.id === id) : chats;
     return r.fulfill(json(single ? (list[0] ?? null) : list));
   });
@@ -402,7 +409,7 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   await page
     .getByRole("textbox", { name: "Message Blip" })
     .fill("Black Friday post, big 40% off, keep it calm");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   // Live test (2 Dec): straight into the chat: the message, Blip thinking, 4 skeleton cards; then the
   // chat's own address (no grey flash).
   await expect(page).toHaveURL(/\/studio\/chat\/new$/);
@@ -420,6 +427,8 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   await expect(options.getByRole("button")).toHaveCount(4);
   // Option 1 becomes the post (version 1); the chat remembers it.
   await expect.poll(() => s.visuals.length).toBe(1);
+  // Private chats (3 Dec): made in a chat, only its maker sees it until it's attached or sent.
+  expect(s.visuals[0]).toMatchObject({ shared: false });
   await expect.poll(() => s.chats[0].visual_id).toBe("v-1");
   if (isPhone(page)) {
     // M28d: full-screen chat, options swipe sideways.
@@ -464,7 +473,7 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   await page
     .getByRole("textbox", { name: "Message Blip" })
     .fill("bigger headline, purple background");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText(/Blip needs a moment \(Groq’s per-minute limit\)/)).toBeVisible();
   await expect(page.getByText("Bigger headline on a purple background.")).toBeVisible({
     timeout: 10_000,
@@ -527,7 +536,7 @@ test("live test (3 Dec): a carousel request makes 2 real carousels; strip, swipe
   await page
     .getByRole("textbox", { name: "Message Blip" })
     .fill("A carousel with 3 tips for learning Spanish");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Designing 2 carousels…")).toBeVisible();
   const options = page.getByRole("list", { name: "Options" });
   await expect(options.getByRole("button")).toHaveCount(2);
@@ -671,7 +680,7 @@ test("live-test fixes: every photo and scene, upload, readable picker, inspirati
   await expect(picker).toBeHidden();
 
   s.answers.push({ body: { body: "Here it is in OBU’s colours.", options: OPTIONS } });
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/studio/chat/${CHAT_ID(1)}$`));
   expect(String(s.turns[0].body.inspiration)).toMatch(/^data:image\/jpeg;base64,/);
   await expect.poll(() => s.visuals.length).toBe(1);
@@ -736,11 +745,60 @@ test("chat history: the history icon lists this client's chats, opens another, N
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(drawer).toHaveScreenshot(`studio-chat-history-${info.project.name}.png`);
 
+  // 3 Dec: Rename inline (Enter saves, Escape cancels) and Delete with a confirm; its posts stay.
+  await drawer.getByRole("button", { name: "Rename Heart Month carousel" }).click();
+  const name = drawer.getByRole("textbox", { name: "Chat name" });
+  await expect(name).toHaveValue("Heart Month carousel");
+  await name.fill("Heart Month, final");
+  await name.press("Enter");
+  await expect(list.getByRole("link", { name: /Heart Month, final/ })).toBeVisible();
+  expect(s.chats.find((c) => c.id === CHAT_ID(3))).toMatchObject({ title: "Heart Month, final" });
+  if (isPhone(page)) await tapTargetsOk(page);
+  await drawer.getByRole("button", { name: "Delete Heart Month, final" }).click();
+  const confirm = page.getByRole("dialog", { name: "Delete this chat?" });
+  await expect(confirm.getByText("The posts it made stay in Studio.")).toBeVisible();
+  await confirm.getByRole("button", { name: "Delete chat" }).click();
+  await expect(list.getByRole("link")).toHaveCount(2);
+  expect(s.chats.map((c) => c.id)).not.toContain(CHAT_ID(3));
+
   await list.getByRole("link", { name: /Myth or fact/ }).click();
   await expect(drawer).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/studio/chat/${CHAT_ID(2)}$`));
   await expect(page.getByText("Myth or fact: sleep and recovery").first()).toBeVisible();
   await expect(page.getByText("Black Friday post, big 40% off")).toHaveCount(0);
+});
+
+test("smart starts update themselves (3 Dec): a card or an idea with a post isn't offered again", async ({
+  page,
+}) => {
+  const s = await setup(page);
+  const idea = (id: string, note: string) => ({
+    id,
+    client_id: "client-1",
+    kind: "note",
+    note,
+    tags: [],
+    created_at: NOW.toISOString(),
+  });
+  await page.route("**/rest/v1/ideas**", (r) =>
+    r.fulfill(json([idea("i1", "Three GLP-1 myths"), idea("i2", "Winter walks, warm drinks")])),
+  );
+  await ready(page, "/studio");
+  const starts = page.getByRole("list", { name: "Smart starts" });
+  await expect(starts.getByRole("button", { name: /2 cards need visuals/ })).toBeVisible();
+  await expect(starts.getByText("“Three GLP-1 myths”")).toBeVisible();
+
+  // A post made from card k1 (not attached yet) and one from idea i1.
+  s.visuals.push(
+    { id: "v-a", origin_card_id: "k1", card_id: null, idea_id: null } as never,
+    { id: "v-b", origin_card_id: null, card_id: null, idea_id: "i1" } as never,
+  );
+  await page.reload();
+  await expect(starts.getByRole("button", { name: /1 card needs visuals/ })).toContainText(
+    "Fri 4 Dec · Holiday eating, no guilt",
+  );
+  await expect(starts.getByText("“Winter walks, warm drinks”")).toBeVisible();
+  await expect(starts.getByText("“Three GLP-1 myths”")).toHaveCount(0);
 });
 
 test("19b / M28 making a post: options, edit, versions, attach to card", async ({ page }, info) => {

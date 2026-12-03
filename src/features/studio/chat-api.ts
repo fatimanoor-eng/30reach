@@ -1,5 +1,5 @@
-// Design with Blip (2 Dec 2026): chats and messages (studio_chats / studio_messages, read by the team, written
-// by design-chat), sending a turn, and "Scenes today N left" (usage_events, kind scene, since 00:00 UTC).
+// Design with Blip (2 Dec 2026): chats and messages (studio_chats / studio_messages, written by design-chat;
+// private since 3 Dec: only the person who started a chat sees it), sending a turn, and "Scenes today N left" (usage_events, kind scene, since 00:00 UTC).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { callFunction } from "../../lib/pulls/api";
 import { supabase } from "../../lib/supabase";
@@ -10,7 +10,8 @@ export const chatsKey = (clientId: string | undefined) => ["studio_chats", clien
 export const messagesKey = (chatId: string | undefined) => ["studio_messages", chatId] as const;
 export const scenesKey = ["scenes_today"] as const;
 
-const CHAT_COLUMNS = "id, client_id, title, platform, size, visual_id, created_at, updated_at";
+// Every column: works before and after idea_id / moment_key arrive (private chats, 3 Dec).
+const CHAT_COLUMNS = "*";
 // Every column ("*"): works before and after the inspiration column arrives (migration 20261216).
 const MESSAGE_COLUMNS = "*";
 
@@ -107,6 +108,9 @@ export type TurnInput = {
   open?: { visualId: string; spec: VisualSpec } | null;
   /** Live test: an inspiration image (JPEG data URL, ≤ 768 px). */
   inspiration?: string | null;
+  /** Smart starts (3 Dec): what it's made from, saved on the new chat (not sent to design-chat). */
+  ideaId?: string | null;
+  momentKey?: string | null;
 };
 export type TurnResult = {
   chatId: string;
@@ -151,6 +155,45 @@ export function useSendTurn() {
 }
 
 /** The post open in a chat's canvas (kept so the chat reopens on it). */
+/** A new chat from a smart start: remember the idea / moment, so the post made in it is linked to them. */
+export async function setChatStart(
+  chatId: string,
+  link: { ideaId?: string | null; momentKey?: string | null },
+) {
+  if (!link.ideaId && !link.momentKey) return;
+  await supabase
+    .from("studio_chats")
+    .update({ idea_id: link.ideaId ?? null, moment_key: link.momentKey ?? null })
+    .eq("id", chatId);
+}
+
+/** Chats drawer (3 Dec): rename (≤ 120 characters) and delete. Only your own chats (RLS). */
+export function useChatActions(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  const done = (id: string) => {
+    void queryClient.invalidateQueries({ queryKey: chatsKey(clientId) });
+    void queryClient.invalidateQueries({ queryKey: ["studio_chat", id] });
+  };
+  const rename = useMutation({
+    mutationFn: async ({ id, title }: { id: string; title: string }) => {
+      const { error } = await supabase
+        .from("studio_chats")
+        .update({ title: title.trim().slice(0, 120) })
+        .eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: (_, v) => done(v.id),
+  });
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from("studio_chats").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: (_, id) => done(id),
+  });
+  return { rename, remove };
+}
+
 export async function setChatVisual(chatId: string, visualId: string | null) {
   await supabase.from("studio_chats").update({ visual_id: visualId }).eq("id", chatId);
 }

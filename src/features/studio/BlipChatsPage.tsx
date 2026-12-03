@@ -18,7 +18,7 @@ export function BlipChatsPage() {
       <PageHeader
         title="Chats with Blip"
         crumbs={["Studio", "Chats"]}
-        description={short ? `Everything made for ${short} in Studio.` : undefined}
+        description={short ? `Your chats with Blip for ${short}. Only you see them.` : undefined}
       />
       {chats.isError ? (
         <LoadError title="Couldn’t load the chats" onRetry={() => void chats.refetch()} />

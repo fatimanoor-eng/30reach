@@ -141,6 +141,10 @@ export type NewVisual = {
   client_id: string;
   origin_card_id?: string | null;
   idea_id?: string | null;
+  /** Private chats (3 Dec): false = made in a chat, only its maker sees it until attached or sent. */
+  shared?: boolean;
+  /** The dated moment it's for (a smart start): "2026-12-25:Christmas Day". */
+  moment_key?: string | null;
   title: string;
   platform: string | null;
   format: VisualFormat;
@@ -149,11 +153,20 @@ export type NewVisual = {
 };
 
 export async function createVisual(v: NewVisual): Promise<VisualRow> {
-  const { data, error } = await supabase
-    .from("visuals")
-    .insert({ ...v, change_reason: "create", change_note: "Blip made 4 options" })
-    .select(COLUMNS)
-    .single();
+  const insert = (row: Partial<NewVisual>) =>
+    supabase
+      .from("visuals")
+      .insert({ ...row, change_reason: "create", change_note: "Blip made 4 options" })
+      .select(COLUMNS)
+      .single();
+  let { data, error } = await insert(v);
+  // Before the private-chats migration there's no shared / moment_key column: save it without them.
+  if (error && /shared|moment_key/.test(error.message ?? "")) {
+    const rest: Partial<NewVisual> = { ...v };
+    delete rest.shared;
+    delete rest.moment_key;
+    ({ data, error } = await insert(rest));
+  }
   if (error) throw error;
   return data as VisualRow;
 }

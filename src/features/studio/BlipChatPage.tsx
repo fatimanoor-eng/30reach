@@ -25,7 +25,7 @@ import {
   slidesTag,
   wantsCarousel,
 } from "./blip-logic";
-import { setChatVisual, type TurnInput, useChat, useMessages } from "./chat-api";
+import { setChatStart, setChatVisual, type TurnInput, useChat, useMessages } from "./chat-api";
 import { canvasMeasure } from "./render/measure";
 import type { SizeId } from "./render/spec";
 import { brandSnapshot, createVisual, useSaveVisual, useVisual, visualKey } from "./studio-api";
@@ -133,6 +133,10 @@ function BlipChatPage() {
           spec,
           why: null,
           origin_card_id: settings.card?.id ?? null,
+          // Private chats (3 Dec): only you see it until it's attached to a card or sent for review.
+          shared: false,
+          idea_id: chat.data.idea_id ?? null,
+          moment_key: chat.data.moment_key ?? null,
         });
         queryClient.setQueryData(visualKey(row.id), row);
         await setChatVisual(chat.data.id, row.id);
@@ -153,10 +157,14 @@ function BlipChatPage() {
         platform: input.platform,
         size: input.size as SizeId,
         visual_id: null,
+        idea_id: input.ideaId ?? null,
+        moment_key: input.momentKey ?? null,
         created_at: now,
         updated_at: now,
       };
       queryClient.setQueryData(["studio_chat", r.chatId], row);
+      // A smart start: the post made here is linked to its idea / moment (that start then hides).
+      void setChatStart(r.chatId, { ideaId: input.ideaId, momentKey: input.momentKey });
       navigate(path(`/studio/chat/${r.chatId}`), { replace: true, state: { handover: true } });
       return;
     }

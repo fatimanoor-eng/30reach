@@ -10,6 +10,8 @@ import { useIdeas } from "../ideas/ideas-api";
 import { BlipComposer } from "./BlipComposer";
 import { type ComposerSettings, DEFAULT_SETTINGS } from "./composer-settings";
 import { type TurnInput, useChats, useScenesLeft } from "./chat-api";
+import { useTakenStarts } from "./starts-api";
+import { momentKey, nextIdea, nextMoment } from "./starts-logic";
 import { useCardVisuals } from "./studio-api";
 import { formatFor } from "./visual-spec";
 import type { Platform } from "../../lib/platforms";
@@ -40,20 +42,30 @@ export function BlipStart() {
     clientId,
     live.map((c) => c.id),
   );
+  // 3 Dec: a card, idea or dated moment that already has a post isn't offered again.
+  const taken = useTakenStarts(clientId);
+  const t = taken.data;
   const needVisuals =
-    visuals.isFetched || !live.length ? live.filter((c) => !visuals.data?.has(c.id)) : [];
+    (visuals.isFetched || !live.length) && t
+      ? live.filter((c) => !visuals.data?.has(c.id) && !t.cards.has(c.id))
+      : [];
   const rules = useEventRules();
-  const moment = eventsInRange(
-    today,
-    format(addDays(new Date(), 30), "yyyy-MM-dd"),
-    new Map(),
-    rules,
-  ).find((e) => e.kind === "marketing" && e.start >= today);
+  const moment = t
+    ? nextMoment(
+        eventsInRange(today, format(addDays(new Date(), 30), "yyyy-MM-dd"), new Map(), rules),
+        today,
+        t,
+      )
+    : undefined;
   const ideas = useIdeas();
-  const idea = (ideas.data ?? []).find((i) => i.note?.trim());
+  const idea = t ? nextIdea(ideas.data ?? [], t) : undefined;
 
   /** Live test (2 Dec): straight into the conversation; it shows the message and Blip thinking at once. */
-  function send(message: string, extra: Partial<ComposerSettings> = {}) {
+  function send(
+    message: string,
+    extra: Partial<ComposerSettings> = {},
+    link: { ideaId?: string; momentKey?: string } = {},
+  ) {
     if (!clientId) return;
     const s = { ...settings, ...extra };
     const turn: TurnInput = {
@@ -64,6 +76,8 @@ export function BlipStart() {
       photo: s.photo,
       cardId: s.card?.id ?? null,
       inspiration: s.inspiration,
+      ideaId: link.ideaId ?? null,
+      momentKey: link.momentKey ?? null,
     };
     navigate(path("/studio/chat/new"), { state: { turn } });
   }
@@ -88,7 +102,7 @@ export function BlipStart() {
     starts.push({
       title: `${moment.name} post`,
       detail: `Coming up ${format(day(moment.start), "EEE d MMM")}`,
-      go: () => send(`A ${moment.name} post`),
+      go: () => send(`A ${moment.name} post`, {}, { momentKey: momentKey(moment) }),
     });
   if (idea?.note)
     starts.push({
@@ -96,7 +110,11 @@ export function BlipStart() {
       detail: `“${idea.note.trim().slice(0, 60)}”`,
       go: () => {
         setSettings({ ...settings, size: "4:5" });
-        send(`A carousel from this idea: “${idea.note!.trim().slice(0, 200)}”`);
+        send(
+          `A carousel from this idea: “${idea.note!.trim().slice(0, 200)}”`,
+          {},
+          { ideaId: idea.id },
+        );
       },
     });
 

@@ -49,6 +49,9 @@ export type ChatRow = {
   platform: string | null;
   size: SizeId | null;
   visual_id: string | null;
+  /** Private chats (3 Dec): the idea / dated moment a smart start made it from. Missing before the migration. */
+  idea_id?: string | null;
+  moment_key?: string | null;
   created_at: string;
   updated_at: string;
 };
