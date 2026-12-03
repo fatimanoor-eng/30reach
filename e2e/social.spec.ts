@@ -392,7 +392,8 @@ test("platforms nobody has an account on are hidden; a direct link keeps its emp
   if (mobile) {
     await page.getByRole("button", { name: /^Platform: / }).click();
     const sheet = page.getByRole("dialog", { name: "Platform" });
-    await expect(sheet.getByRole("button")).toHaveText([
+    // The platforms (the sheet's close X aside).
+    await expect(sheet.getByRole("button").filter({ hasNotText: /^$/ })).toHaveText([
       "Instagram",
       "TikTok",
       "LinkedIn",

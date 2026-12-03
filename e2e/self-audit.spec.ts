@@ -145,7 +145,7 @@ test("06e–06f Overview: You in your real place, summary line, first chip, What
 
   // What's new: your news first, then the competitors'.
   await expect(page.getByRole("region", { name: "What's new since the last pull" })).toContainText(
-    /You: \d+ new posts?.*new competitor posts?/,
+    /You: \d+ new posts?.*Competitors: \d+ new posts?/,
   );
   // No accounts note: OBU has accounts, so none.
   await expect(page.getByText("Add your accounts in Client settings")).toHaveCount(0);
@@ -169,6 +169,12 @@ test("your first pull says 'First pull', never a move; Hide ours takes your post
   await expect(page.getByRole("region", { name: "What's new since the last pull" })).toContainText(
     "You: first pull",
   );
+  // 3 Dec: the competitors on their own line, so their news never reads as yours.
+  await expect(
+    page
+      .getByRole("region", { name: "What's new since the last pull" })
+      .getByText(/^Competitors: \d+ new posts?/),
+  ).toBeVisible();
 
   // Top posts (every post, expanded): yours are in by default; "Hide ours" takes them out.
   await ready(page, "/instagram?posts=all");

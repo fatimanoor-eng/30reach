@@ -313,6 +313,9 @@ test("calendar — 09 card detail", async ({ page }, info) => {
     visible: isDesktop(page),
   });
   await expect(page).toHaveScreenshot(`card-detail-${info.project.name}.png`);
+  // 3 Dec: the card drawer has the close X too (phones as well), top right.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test("calendar — edit status and save", async ({ page }) => {

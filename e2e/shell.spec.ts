@@ -99,6 +99,48 @@ test("dialog / sheet and toast", async ({ page }, info) => {
   }
 });
 
+test("close X (3 Dec): sheets, Ask Blip and notifications close on X, Esc and outside", async ({
+  page,
+}, info) => {
+  await ready(page, "/dev/components");
+  // A sheet: the X top right…
+  const openSheet = () => page.getByRole("button", { name: "Open bottom sheet" }).click();
+  const sheet = page.getByRole("dialog", { name: "Pull the latest posts?" });
+  await openSheet();
+  await expect(sheet.getByRole("button", { name: "Close" })).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  // …Esc, and a click outside still close it.
+  await openSheet();
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await openSheet();
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(sheet).toBeHidden();
+
+  // Ask Blip: the X at every size.
+  await ready(page, "/overview");
+  await page.keyboard.press("/");
+  const blip = page.getByRole("dialog", { name: "Ask Blip" });
+  await expect(blip).toBeVisible();
+  await blip.getByRole("button", { name: "Close" }).click();
+  await expect(blip).toBeHidden();
+
+  // Notifications (the popover from tablet up; phones open a page).
+  if (info.project.name !== "mobile-390") {
+    await page
+      .getByRole("button", { name: /^Notifications/ })
+      .first()
+      .click();
+    const panel = page.getByRole("dialog", { name: "Notifications" });
+    await expect(panel).toBeVisible();
+    await panel.getByRole("button", { name: "Close" }).click();
+    await expect(panel).toBeHidden();
+  }
+});
+
 test('"/" opens Ask Blip', async ({ page }) => {
   await ready(page, "/overview");
   await page.keyboard.press("/");
