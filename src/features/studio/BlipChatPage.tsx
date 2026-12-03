@@ -17,7 +17,14 @@ import { BlipCanvas } from "./BlipCanvas";
 import { BlipComposer } from "./BlipComposer";
 import { ChatsDrawer } from "./ChatsDrawer";
 import { type ComposerSettings, DEFAULT_SETTINGS } from "./composer-settings";
-import { type ChatMessage, type ChatRow, draftToSpec, formatOf } from "./blip-logic";
+import {
+  type ChatMessage,
+  type ChatRow,
+  draftToSpec,
+  formatOf,
+  slidesTag,
+  wantsCarousel,
+} from "./blip-logic";
 import { setChatVisual, type TurnInput, useChat, useMessages } from "./chat-api";
 import { canvasMeasure } from "./render/measure";
 import type { SizeId } from "./render/spec";
@@ -250,6 +257,7 @@ function BlipChatPage() {
     );
 
   const lastOptions = [...list].reverse().find((m) => m.options?.length);
+  const carouselAsked = wantsCarousel(blip.pending?.message ?? "");
   const canvas =
     visual.data && snapshot ? (
       <BlipCanvas
@@ -281,16 +289,26 @@ function BlipChatPage() {
                   {m.options.map((_, k) => {
                     const spec = optionSpec(m, k)!;
                     const on = picked?.message === m.id && picked.index === k;
+                    const tag = slidesTag(spec.slides.length);
                     return (
                       <li key={k} className="w-[62%] shrink-0 snap-start md:w-auto">
                         <button
                           type="button"
                           aria-pressed={on}
-                          aria-label={`Option ${k + 1}: ${spec.slides[0].headline}`}
+                          aria-label={`Option ${k + 1}: ${spec.slides[0].headline}${tag ? `, ${tag}` : ""}`}
                           onClick={() => void openOption(m, k)}
-                          className={`block w-full rounded-tile p-1 ${on ? "ring-2 ring-ink" : "ring-1 ring-line hover:ring-ink/40"}`}
+                          className={`relative block w-full rounded-tile p-1 ${on ? "ring-2 ring-ink" : "ring-1 ring-line hover:ring-ink/40"}`}
                         >
                           <VisualThumb spec={spec} className="overflow-hidden rounded-md" />
+                          {/* Live test (3 Dec): a carousel's option shows its cover and how many slides. */}
+                          {tag && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-3 right-3 rounded-sm bg-surface/90 px-1.5 py-0.5 mono-label text-ink"
+                            >
+                              {tag}
+                            </span>
+                          )}
                         </button>
                       </li>
                     );
@@ -367,6 +385,8 @@ function BlipChatPage() {
                 `Making a scene in ${short}’s palette…`
               ) : visual.data ? (
                 "Updating the post…"
+              ) : carouselAsked ? (
+                "Designing 2 carousels…"
               ) : (
                 "Designing 4 options…"
               )}
@@ -377,7 +397,7 @@ function BlipChatPage() {
                 aria-hidden="true"
                 className="-mx-4 flex gap-3 overflow-hidden px-4 md:mx-0 md:grid md:grid-cols-4 md:px-0"
               >
-                {[0, 1, 2, 3].map((k) => (
+                {(carouselAsked ? [0, 1] : [0, 1, 2, 3]).map((k) => (
                   <li key={k} className="w-[62%] shrink-0 md:w-auto">
                     <div
                       className="w-full animate-pulse rounded-tile bg-soft motion-reduce:animate-none"

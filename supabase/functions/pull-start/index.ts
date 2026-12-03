@@ -1,7 +1,10 @@
 // pull-start — estimate + live credits check; creates the pull and its tasks (Slice 5, screens 05 / 05f).
 //
-// POST { clientId, platforms?: Platform[] (instagram … youtube), preview?: boolean,
+// POST { clientId, platforms?: Platform[] (instagram … youtube), preview?: boolean, days?: 30 | 90,
 //        test?: { competitorId, platform } }   ← test mode: one brand × one platform, 2-page cap
+//
+// days (3 Dec): 30 by default; 90 only when picked in the Refresh picker (more pages, see pull-logic). A real
+// pull's preview also answers `longer` = the 90-day estimate, so the picker shows the extra credits first.
 //
 // → { status: "preview" | "insufficient" | "started", estimate, credits, lastPullAt, brands,
 //     youtubeLimitToday (18b: a YouTube task hit Google's daily limit today, Pacific), pullId? }
@@ -21,6 +24,8 @@
 import { lastRealCredits, pacificDayStart } from "../_shared/carry-logic.ts";
 import {
   estimate,
+  LONG_PAGE_CAP,
+  LONG_WINDOW_DAYS,
   needsFacebookFollowers,
   type RunningPull,
   runningConflict,
@@ -32,6 +37,7 @@ import {
   TEST_PAGE_CAP,
   trackedPlatforms,
   WINDOW_DAYS,
+  windowOf,
 } from "../_shared/pull-logic.ts";
 import { selfCredits } from "../_shared/self-logic.ts";
 import { syncSelf } from "./self.ts";
@@ -63,6 +69,8 @@ export default {
       return json({ error: "bad_test_target" }, 400);
     }
     const admin = ctx.supabaseAdmin;
+    // Test pulls (dev page) stay at 30 days.
+    const days = isTest ? WINDOW_DAYS : windowOf(body.days);
 
     // Archived clients aren't pulled (Slice 17c, 16b): restore first.
     const { data: clientRow } = await admin
@@ -152,7 +160,7 @@ export default {
     // pulled it: the newest of the last two real pulls without a "carried" task for it.
     const { data: lastPulls } = await admin
       .from("pulls")
-      .select("id, started_at")
+      .select("id, started_at, window_days")
       .eq("client_id", clientId)
       .eq("is_test", false)
       .in("status", ["done", "partial"])
@@ -166,9 +174,8 @@ export default {
         .select("competitor_id, platform, credits_used, error_code")
         .eq("pull_id", p.id)
         .eq("status", "done");
-      recent.push({ tasks: lastTasks ?? [] });
+      recent.push({ windowDays: p.window_days ?? WINDOW_DAYS, tasks: lastTasks ?? [] });
     }
-    const lastCredits = lastRealCredits(recent);
 
     // A YouTube task hit the daily limit today (any client: the quota is the whole project's), Pacific day.
     const { data: quotaHit } = await admin
@@ -179,21 +186,35 @@ export default {
       .gte("finished_at", new Date(pacificDayStart(Date.now())).toISOString())
       .limit(1);
     const youtubeLimitToday = (quotaHit ?? []).length > 0;
-    const pageCap = isTest ? TEST_PAGE_CAP : PAGE_CAP;
-    const est = estimate(tasks, lastCredits, pageCap);
-    // 06e: "incl. ~6 for your accounts" under each platform in the Refresh picker.
+    const capFor = (d: number) =>
+      isTest ? TEST_PAGE_CAP : d > WINDOW_DAYS ? LONG_PAGE_CAP : PAGE_CAP;
+    // Each range's estimate: last time's costs scaled to it, and (06e) what "You" adds per platform.
+    const costs = (d: number) => {
+      const last = lastRealCredits(recent, d);
+      const all = estimate(tasks, last, capFor(d), d);
+      const rivals = estimate(
+        tasks.filter((t) => !t.self),
+        last,
+        capFor(d),
+        d,
+      );
+      return { estimate: all, selfCredits: selfCredits(all.perPlatform, rivals.perPlatform) };
+    };
+    const chosen = costs(days);
+    const est = chosen.estimate;
+    const pageCap = capFor(days);
     const selfTasks = tasks.filter((t) => t.self);
     const self = {
       platforms: [...new Set(selfTasks.map((t) => t.platform))],
-      credits: selfCredits(
-        est.perPlatform,
-        estimate(
-          tasks.filter((t) => !t.self),
-          lastCredits,
-          pageCap,
-        ).perPlatform,
-      ),
+      credits: chosen.selfCredits,
     };
+    // The picker's "90 days adds about 140 credits": the 90-day estimate next to the 30-day one.
+    const longer = isTest
+      ? undefined
+      : (() => {
+          const l = days === LONG_WINDOW_DAYS ? chosen : costs(LONG_WINDOW_DAYS);
+          return { windowDays: LONG_WINDOW_DAYS, estimate: l.estimate, selfCredits: l.selfCredits };
+        })();
 
     // Live balance — never start blind.
     const credits = await fetchCreditUsage();
@@ -208,7 +229,8 @@ export default {
       brands: new Set(tasks.filter((t) => !t.self).map((t) => t.competitorId)).size,
       self,
       pageCap,
-      windowDays: WINDOW_DAYS,
+      windowDays: days,
+      ...(longer ? { longer } : {}),
       isTest,
     };
     if (est.max > credits.remaining) return json({ status: "insufficient", ...summary });
@@ -224,7 +246,7 @@ export default {
         credits_estimated: est.expected,
         credits_before: credits.remaining,
         credits_budget: est.max,
-        window_days: WINDOW_DAYS,
+        window_days: days,
         is_test: isTest,
         page_cap: pageCap,
       })

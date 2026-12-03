@@ -37,6 +37,72 @@ export type Turn = {
 
 export const MAX_SLIDES = 10;
 export const MAX_OPTIONS = 4;
+/** Carousels (live test, 3 Dec): 2 options (each a whole carousel); "another option" makes 1 more. */
+export const CAROUSEL_OPTIONS = 2;
+/** A carousel's end slide when Blip gives none. */
+export const DEFAULT_CTA = "Save this for later";
+
+// ───────────────────────────────────────────── carousels (live test, 3 Dec)
+//
+// "A carousel with 3 tips for learning Spanish" came back as 4 single posts with every tip on one slide.
+// Whether a request is a carousel is decided here, in code (not left to the model): then each option is a
+// cover, one slide per point and an end slide.
+
+const COUNT = String.raw`(?:\d+|two|three|four|five|six|seven|eight|nine|ten|a few|several|some|top \d+)`;
+const POINT_WORDS = String.raw`tips|steps|points|ways|reasons|myths|habits|mistakes|facts|rules|signs|lessons|tricks|hacks|ideas|things|questions`;
+// Plural points that read as a list even without a number ("tips for learning Spanish").
+const LIST_WORDS =
+  /\b(tips|steps|ways|reasons|myths|habits|mistakes|facts|rules|signs|lessons|tricks|hacks)\b/i;
+
+/** One post on purpose: "a single post", "one slide", "just one image". */
+export const wantsSingle = (message: string) =>
+  /\b(single|one|1)[- ](post|slide|image|picture|graphic)\b/i.test(message);
+
+/** A carousel was asked for: the word, slides / swiping, or several tips / steps / points. */
+export function wantsCarousel(message: string, cardFormat?: string | null): boolean {
+  if (wantsSingle(message)) return false;
+  if (/\b(carousel|slides|slideshow|swipe)\b/i.test(message)) return true;
+  if (new RegExp(String.raw`\b${COUNT}\s+(?:[a-z-]+\s+)?(?:${POINT_WORDS})\b`, "i").test(message))
+    return true;
+  if (LIST_WORDS.test(message)) return true;
+  return /^(carousel|document)$/i.test(cardFormat ?? "");
+}
+
+/** "Another option": one more carousel, not two. */
+export const wantsOneMore = (message: string) => /\b(another|one more)\b/i.test(message);
+
+const ORDINALS = [
+  "first",
+  "second",
+  "third",
+  "fourth",
+  "fifth",
+  "sixth",
+  "seventh",
+  "eighth",
+  "ninth",
+  "tenth",
+];
+
+/**
+ * Which slide a change is about: "slide 2", "the second slide", "the cover", "the last / end slide".
+ * 0-based; null = the whole post. `count` = the open post's slides.
+ */
+export function slideRef(message: string, count: number): number | null {
+  const m = message.match(/\bslide\s*(\d{1,2})\b/i);
+  if (m) {
+    const i = Number(m[1]) - 1;
+    return i >= 0 && i < count ? i : null;
+  }
+  const ord = message.match(new RegExp(String.raw`\b(${ORDINALS.join("|")})\s+slide\b`, "i"));
+  if (ord) {
+    const i = ORDINALS.indexOf(ord[1].toLowerCase());
+    return i < count ? i : null;
+  }
+  if (/\b(last|end|final)\s+slide\b/i.test(message) && count > 1) return count - 1;
+  if (/\bcover\b/i.test(message) && count > 1) return 0;
+  return null;
+}
 
 // ───────────────────────────────────────────── scenes (Workers AI allowance)
 
@@ -157,6 +223,7 @@ export const TURN_SCHEMA = {
       items: LIST,
       fact: S,
       slides: LIST,
+      cta: S,
       photo: { type: "string", enum: [...PHOTO_PICKS] },
       bg: S,
     }),
@@ -184,11 +251,20 @@ export const TURN_SCHEMA = {
   }),
 };
 
-export function turnSystem(o: { client: string; rules: string; scenes: boolean }): string {
+export function turnSystem(o: {
+  client: string;
+  rules: string;
+  scenes: boolean;
+  /** Live test (3 Dec): code decided this is a carousel. */
+  carousel?: boolean;
+}): string {
   return [
     `You are Blip, art director at Breakthirty, making social posts for ${o.client}. You choose words and how the templates are used; the app draws them. JSON only.`,
     "mode: options = a NEW post: fill `words` (the app makes 4 options from them), posts []. edit = a change to the open post: ONE post in `posts`, the whole post after the change, the rest as it was; words: lead '' and the rest empty. answer = a question: reply only.",
-    "words: lead = the template you'd pick; headlines = 3–4 different headlines (≤ 60 chars); small = a short line (≤ 30); label = 'Myth' for myth vs fact (then the headlines state the myth as people say it, e.g. 'GLP-1 is a shortcut'), else a 1–2 word label; number = a big number if the idea has one ('40%'), else ''; items = 3–5 short points (≤ 50) when useful; fact = the answer to a myth (≤ 140), else ''; slides = carousel slide lines (≤ 60) only when they want a carousel, else []; photo / bg as below.",
+    "words: lead = the template you'd pick; headlines = 3–4 different headlines (≤ 60 chars); small = a short line (≤ 30); label = 'Myth' for myth vs fact (then the headlines state the myth as people say it, e.g. 'GLP-1 is a shortcut'), else a 1–2 word label; number = a big number if the idea has one ('40%'), else ''; items = 3–5 short points (≤ 50) when useful; fact = the answer to a myth (≤ 140), else ''; slides = carousel slide lines (≤ 60) only when they want a carousel, else []; cta = a carousel's end slide (≤ 40), else ''; photo / bg as below.",
+    o.carousel
+      ? "This is a CAROUSEL: slides = one point per slide (3–8 lines, ≤ 60 chars each; never all the points on one slide), headlines = cover headlines, cta = the end slide ('Save this for later', 'Follow for more tips'). In an edit, change only the slide they name and keep the others word for word."
+      : "",
     "Templates: cover (statement) · quote (myth or quote + fact) · number (big number + line) · list (headline + items) · photo (photo on top) · point (carousel slide).",
     "posts (edit): style light | dark | brand; bg '#RRGGBB' only when they name a colour, else ''; slides with layout, headline, small, number, items, fact, big (true only if they ask for a bigger headline), photo.",
     "photo: none · attached (theirs) · scene (new background picture) · brand · keep. On photo layout it's on top; elsewhere a soft background.",
@@ -310,6 +386,12 @@ export function validateTurn(
     palette?: readonly { role: string; hex: string }[];
     /** Live test: an inspiration image's design steers the options (its template, its kind of picture). */
     inspiration?: Inspiration | null;
+    /** Live test (3 Dec): a carousel was asked for (decided in code); `one` = "another option". */
+    carousel?: boolean;
+    one?: boolean;
+    /** The open post as drafts (photos "keep"), and the slide a change names: only that slide changes. */
+    open?: Draft | null;
+    target?: number | null;
   },
 ): Turn | null {
   if (!raw || typeof raw !== "object") return null;
@@ -329,18 +411,25 @@ export function validateTurn(
   // New posts: the words from Blip, the 4 options from code (different templates and styles, always).
   // A model that sent posts instead of words: their words are used.
   let posts: Draft[] = [];
-  if (mode === "edit") posts = edits.slice(0, 1);
+  if (mode === "edit") posts = edits.slice(0, 1).map((d) => oneSlideEdit(d, o.open, o.target));
   else if (mode === "options") {
     const found = cleanWords(r.words, edits, photos);
     const words = found && o.inspiration ? steerWords(found, o.inspiration, photos.scene) : found;
-    posts = words ? optionsFromWords(words, photos, o.palette ?? []) : [];
+    const carousels =
+      words && o.carousel
+        ? carouselOptions(words, photos, o.palette ?? [], o.one ? 1 : CAROUSEL_OPTIONS)
+        : null;
+    posts = carousels ?? (words ? optionsFromWords(words, photos, o.palette ?? []) : []);
   }
   if (mode !== "answer" && !posts.length) return null;
   if (!reply && mode === "answer") return null;
-  const chips = (Array.isArray(r.chips) ? r.chips : [])
+  let chips = (Array.isArray(r.chips) ? r.chips : [])
     .map((c) => str(c, 28))
     .filter(Boolean)
     .slice(0, 3);
+  // Carousels: "Another option" is always offered (only 2 come at a time).
+  if (mode === "options" && o.carousel && posts.length && posts[0].slides.length > 1)
+    chips = ["Another option", ...chips.filter((c) => !/another|more option/i.test(c))].slice(0, 3);
   const usesScene = posts.some((p) => p.slides.some((sl) => sl.photo === "scene"));
   return {
     reply: reply || (mode === "edit" ? "Done." : "Here are some directions."),
@@ -372,6 +461,8 @@ export type Words = {
   items: string[];
   fact: string;
   slides: string[];
+  /** A carousel's end slide (call to action). */
+  cta: string;
   photo: PhotoPick;
   bg: string | null;
 };
@@ -415,6 +506,7 @@ export function cleanWords(
     items: list(r.items, 5, 60).length ? list(r.items, 5, 60) : (first?.items ?? []),
     fact: str(r.fact, 160) || first?.fact || "",
     slides: list(r.slides, MAX_SLIDES - 1, 90),
+    cta: str(r.cta, 40),
     photo,
     bg: hex(r.bg),
   };
@@ -488,6 +580,114 @@ export function optionsFromWords(
     return paletteBg(draft, palette);
   });
   return withPictures(drafts, w, photos);
+}
+
+const CAROUSEL_STYLES: Style[] = ["dark", "light", "brand"];
+
+/**
+ * Carousel options (live test, 3 Dec): each a cover (Blip's headline, "Swipe"), one point slide per point
+ * (Blip's slide lines, else its items) and an end slide (the call to action). Null when there aren't 2 points
+ * (then the usual single-post options). Option 1 is Blip's pick (its picture, its colour); option 2 another
+ * headline and style.
+ */
+export function carouselOptions(
+  w: Words,
+  photos: { attached: boolean; brand: boolean; scene: boolean },
+  palette: readonly { role: string; hex: string }[] = [],
+  count = CAROUSEL_OPTIONS,
+): Draft[] | null {
+  const points = (w.slides.length >= 2 ? w.slides : w.items).slice(0, MAX_SLIDES - 2);
+  if (points.length < 2) return null;
+  const picture = w.photo !== "none";
+  const blank = {
+    small: "",
+    number: "",
+    items: [],
+    fact: "",
+    big: false,
+    photo: "none" as PhotoPick,
+  };
+  const drafts = Array.from({ length: count }, (_, i): Draft => {
+    const photoCover = i === 0 && picture && w.lead === "photo";
+    const cover: DraftSlide = {
+      ...blank,
+      layout: photoCover ? "photo" : "cover",
+      headline: w.headlines[i % w.headlines.length],
+      small: w.small || "Swipe",
+      photo: i === 0 && picture ? w.photo : "none",
+    };
+    const middle = points.map((h): DraftSlide => ({ ...blank, layout: "point", headline: h }));
+    const end: DraftSlide = { ...blank, layout: "cover", headline: w.cta || DEFAULT_CTA };
+    return paletteBg(
+      {
+        style: CAROUSEL_STYLES[i % CAROUSEL_STYLES.length],
+        bg: i === 0 ? w.bg : null,
+        slides: [cover, ...middle, end],
+      },
+      palette,
+    );
+  });
+  return withPictures(drafts, w, photos);
+}
+
+/** The open post as drafts: every slide as it is (its picture kept). */
+export function openDraft(spec: {
+  style?: string;
+  bg?: string | null;
+  slides?: readonly {
+    layout: string;
+    headline: string;
+    small?: string;
+    number?: string;
+    items?: string[];
+    fact?: string;
+    big?: boolean;
+    photo?: unknown;
+  }[];
+}): Draft | null {
+  const slides = (spec.slides ?? []).slice(0, MAX_SLIDES).map((sl): DraftSlide => ({
+    layout: (LAYOUTS as readonly string[]).includes(sl.layout) ? (sl.layout as Layout) : "cover",
+    headline: sl.headline ?? "",
+    small: sl.small ?? "",
+    number: sl.number ?? "",
+    items: sl.items ?? [],
+    fact: sl.fact ?? "",
+    big: sl.big === true,
+    photo: sl.photo ? "keep" : "none",
+  }));
+  if (!slides.length) return null;
+  return {
+    style: (STYLES as readonly string[]).includes(String(spec.style))
+      ? (spec.style as Style)
+      : "light",
+    bg: spec.bg ?? null,
+    slides,
+  };
+}
+
+/**
+ * "Make slide 2 shorter" (live test, 3 Dec): only the named slide changes, whatever else the model sent.
+ * Its new version is the model's slide at that place (or its only slide); everything else stays as it was.
+ */
+export function oneSlideEdit(edit: Draft, open?: Draft | null, target?: number | null): Draft {
+  if (!open || target === null || target === undefined || target >= open.slides.length) return edit;
+  const changed =
+    edit.slides.length === open.slides.length
+      ? edit.slides[target]
+      : edit.slides.length === 1
+        ? edit.slides[0]
+        : edit.slides[target];
+  if (!changed) return edit;
+  const slides = [...open.slides];
+  // Only the whole post back says where a slide's template changed; a lone slide keeps its place's template
+  // (a point stays a point). The cover is never a numbered point.
+  const whole = edit.slides.length === open.slides.length;
+  const layout = whole ? changed.layout : open.slides[target].layout;
+  slides[target] = {
+    ...changed,
+    layout: target === 0 && layout === "point" ? open.slides[0].layout : layout,
+  };
+  return { style: open.style, bg: open.bg, slides };
 }
 
 /** How many of the 4 options show a picture when there is one to show (live test, 2 Dec). */

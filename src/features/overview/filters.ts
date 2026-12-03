@@ -2,21 +2,26 @@ import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import type { Platform } from "../../lib/platforms";
 import type { Filters } from "./metrics";
+import { type SavedPull, useSavedPulls } from "./useOverviewData";
 import { useClientPath } from "../../lib/useClient";
 
 /**
  * Date range lives in the URL (?days=7) so a view can be shared and survives a reload. Brand pills stay
- * in the shared selection context (Overview ↔ Instagram ↔ TikTok ↔ LinkedIn). Only 7 and 30 days: pulls
- * cover 30 days (90 is shown disabled). Platform is not a filter: it's the page (/overview = All,
- * /instagram, /tiktok, /linkedin).
+ * in the shared selection context (Overview ↔ Instagram ↔ TikTok ↔ LinkedIn). 7 and 30 days, plus 90 days
+ * only when the latest pull covers 90 (3 Dec: picked in the Refresh picker, pulls.window_days). ?days=90
+ * without one falls back to 30. Platform is not a filter: it's the page (/overview = All, /instagram, …).
  */
 export function useOverviewFilters() {
   const [params, setParams] = useSearchParams();
+  const saved = useSavedPulls();
   const raw = params.get("days");
-  const days: Filters["days"] = raw === "7" ? 7 : 30;
-  // Polish #19: "?days=90" (or anything but 7) isn't kept in the URL while 30 days are shown.
+  const loaded = !!saved.data;
+  const can90 = coversLong(saved.data?.latest);
+  const days: Filters["days"] = raw === "7" ? 7 : raw === "90" && can90 ? 90 : 30;
+  // Polish #19: anything but 7 (or 90 with a 90-day pull) isn't kept in the URL while 30 days are shown.
+  // ?days=90 waits for the saved pull to load before it's dropped.
   useEffect(() => {
-    if (raw === null || raw === "7") return;
+    if (raw === null || raw === "7" || (raw === "90" && (can90 || !loaded))) return;
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -25,11 +30,13 @@ export function useOverviewFilters() {
       },
       { replace: true },
     );
-  }, [raw, setParams]);
+  }, [raw, can90, loaded, setParams]);
 
   return {
     days,
-    setDays: (d: 7 | 30) =>
+    /** The latest pull covers 90 days: the "90 days" option shows. */
+    can90,
+    setDays: (d: Filters["days"]) =>
       setParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -41,6 +48,20 @@ export function useOverviewFilters() {
       ),
   };
 }
+
+/**
+ * Ask Blip's range (3 Dec): 90 when the page shows 90 days (which needs a 90-day pull), else 30 as before.
+ * Read-only: Blip never changes the page's URL.
+ */
+export function useBlipDays(): 30 | 90 {
+  const [params] = useSearchParams();
+  const saved = useSavedPulls();
+  return params.get("days") === "90" && coversLong(saved.data?.latest) ? 90 : 30;
+}
+
+/** Did this pull read 90 days back? (Pulls made before 3 Dec have window_days 30.) */
+export const coversLong = (pull: Pick<SavedPull, "window_days"> | null | undefined) =>
+  (pull?.window_days ?? 30) >= 90;
 
 export type PlatformPage = "all" | Platform;
 const PATH: Record<PlatformPage, string> = {
@@ -81,8 +102,6 @@ export function platformHref(
   const qs = params.toString();
   return `${PATH[to]}${qs ? `?${qs}` : ""}`;
 }
-
-export const NINETY_DAYS_TOOLTIP = "Needs a 90-day pull, coming later";
 
 /**
  * Polish #19: the sidebar, rail and tabs keep a 7-day view when they go to another Research page

@@ -107,9 +107,24 @@ export type BlipChat = {
 };
 export type BlipAnswer = BlipInsight | BlipChat;
 
-/** `light`: small talk, sent without the data summary (see isLightQuestion in blip-rules.ts). */
-export const askBlip = (clientId: string, question: string, history: AskTurn[], light = false) =>
-  call<BlipAnswer>("ask-blip", { clientId, question, history, ...(light && { light: true }) });
+/**
+ * `light`: small talk, sent without the data summary (see isLightQuestion in blip-rules.ts). `days`: 90 when
+ * the page shows 90 days (3 Dec); Blip reads 90 only if the pull covers them, else 30 as before.
+ */
+export const askBlip = (
+  clientId: string,
+  question: string,
+  history: AskTurn[],
+  light = false,
+  days: 30 | 90 = 30,
+) =>
+  call<BlipAnswer>("ask-blip", {
+    clientId,
+    question,
+    history,
+    ...(light && { light: true }),
+    ...(days === 90 && { days }),
+  });
 
 /** An answer as one short text: the history Blip gets for follow-ups, and what "Copy" copies. */
 export function answerText(a: BlipAnswer): string {

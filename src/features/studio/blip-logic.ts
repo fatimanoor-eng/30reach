@@ -86,6 +86,27 @@ export function draftToSpec(
 }
 
 /** carousel when there's more than one slide; else the size's own kind. */
+/**
+ * Live test (3 Dec): the request is a carousel (2 options come back, not 4). Mirrors wantsCarousel in
+ * supabase/functions/_shared/design-chat-logic.ts (kept in sync by hand): only for the waiting state.
+ */
+export function wantsCarousel(message: string): boolean {
+  if (/\b(single|one|1)[- ](post|slide|image|picture|graphic)\b/i.test(message)) return false;
+  if (/\b(carousel|slides|slideshow|swipe)\b/i.test(message)) return true;
+  if (
+    /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|a few|several|some)\s+(?:[a-z-]+\s+)?(?:tips|steps|points|ways|reasons|myths|habits|mistakes|facts|rules|signs|lessons|tricks|hacks|ideas|things|questions)\b/i.test(
+      message,
+    )
+  )
+    return true;
+  return /\b(tips|steps|ways|reasons|myths|habits|mistakes|facts|rules|signs|lessons|tricks|hacks)\b/i.test(
+    message,
+  );
+}
+
+/** "5 slides" on an option card (carousels only). */
+export const slidesTag = (n: number) => (n > 1 ? `${n} slides` : null);
+
 export function formatOf(spec: VisualSpec): VisualFormat {
   if (spec.slides.length > 1) return spec.size === "doc" ? "document" : "carousel";
   return spec.size === "9:16" ? "story" : "post";

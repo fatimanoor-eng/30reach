@@ -194,7 +194,7 @@ export function PullProvider({ children }: { children: ReactNode }) {
           }));
           toast.show({
             title: "Firecrawl asked us to slow down",
-            detail: `Resuming in ${AUTO_RESUME_MS / 1000} s — nothing to do.`,
+            detail: `Resuming in ${AUTO_RESUME_MS / 1000} s. Nothing to do.`,
             pose: "idle",
           });
           window.setTimeout(() => driveRef.current(pullId, who), AUTO_RESUME_MS);
@@ -210,10 +210,10 @@ export function PullProvider({ children }: { children: ReactNode }) {
           title: "Pull paused",
           detail:
             err instanceof PullInterrupted && err.reason === "rate_limited"
-              ? "Firecrawl is still limiting requests. Nothing is lost — resume in a few minutes."
+              ? "Firecrawl is still limiting requests. Nothing is lost. Resume in a few minutes."
               : err instanceof PullInterrupted && err.reason === "firecrawl_unavailable"
-                ? "Firecrawl didn’t respond. Nothing is lost — resume when you’re ready."
-                : "Something went wrong. Nothing is lost — resume when you’re ready.",
+                ? "Firecrawl didn’t respond. Nothing is lost. Resume when you’re ready."
+                : "Something went wrong. Nothing is lost. Resume when you’re ready.",
           pose: "error",
           action: { label: "Resume", onClick: () => driveRef.current(pullId, who) },
         });
@@ -262,11 +262,15 @@ export function PullProvider({ children }: { children: ReactNode }) {
   }, [clientId, toast]);
 
   const start = useCallback(
-    async (platforms: Platform[]) => {
+    async (platforms: Platform[], days: 30 | 90 = 30) => {
       if (!owner) return;
       setRefreshOpen(false);
       setState({ kind: "starting" });
-      const res = await pullStart({ clientId: owner.id, platforms });
+      const res = await pullStart({
+        clientId: owner.id,
+        platforms,
+        ...(days === 90 ? { days } : {}),
+      });
       if (res.ok && res.data.status === "started" && res.data.pullId)
         return drive(res.data.pullId, owner);
       if (res.status === 409 && typeof res.data?.pullId === "string")
@@ -281,7 +285,7 @@ export function PullProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (res.ok && res.data.status === "insufficient") {
-        setRefreshOpen(true); // balance changed since 05 — the dialog re-checks and shows 05f
+        setRefreshOpen(true); // balance changed since 05: the dialog re-checks and shows 05f
         return;
       }
       toast.show({

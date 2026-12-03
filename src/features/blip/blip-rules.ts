@@ -100,12 +100,14 @@ export function greeting(o: {
   pullStartedAt: string;
   posts: number;
   brands: number;
+  /** How far back Blip reads (30, or 90 on a 90-day view). */
+  days?: number;
 }): string {
   const hi = o.firstName ? `Hey ${o.firstName}! 👋` : "Hey! 👋";
   const date = formatShortDate(o.pullStartedAt);
   // Audit 1 Dec (#14): not "0 posts from 0 brands. What should we dig into?"
   if (o.posts === 0)
-    return `${hi} The ${date} pull has no posts from the last 30 days, so there’s nothing for me to read yet. Check the accounts on Competitors, then press Refresh.`;
+    return `${hi} The ${date} pull has no posts from the last ${o.days ?? 30} days, so there’s nothing for me to read yet. Check the accounts on Competitors, then press Refresh.`;
   const brands = o.brands === 1 ? "1 brand" : `${o.brands} brands`;
   const posts = o.posts === 1 ? "1 post" : `${o.posts} posts`;
   return `${hi} I’ve read the ${date} pull, ${posts} from ${brands}. What should we dig into?`;

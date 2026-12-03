@@ -19,6 +19,12 @@ import {
   refreshIntro,
   selectionCost,
   tookLabel,
+  costLine,
+  forPeriod,
+  longerExtra,
+  longerLine,
+  longerRowLine,
+  selfLine,
 } from "./pull-text";
 
 const task = (
@@ -263,5 +269,55 @@ describe("self-audit: the Refresh picker's own-accounts line (06e)", () => {
     // Before pull-start is redeployed: no self field, nothing said.
     expect(selfLine({} as typeof p, "instagram")).toBeNull();
     expect(noOwnAccounts({} as typeof p)).toBe(false);
+  });
+});
+
+describe("90-day range in the Refresh picker (3 Dec)", () => {
+  const withLonger = (): PullStartResponse => ({
+    ...preview(588),
+    self: { platforms: ["instagram"], credits: { instagram: 6 } },
+    longer: {
+      windowDays: 90,
+      estimate: {
+        perPlatform: {
+          instagram: { tasks: 6, expected: 108, max: 120 },
+          tiktok: { tasks: 6, expected: 72, max: 96 },
+        },
+        expected: 180,
+        max: 216,
+      },
+      selfCredits: { instagram: 18 },
+    },
+  });
+  it("30 days is the preview as it came; 90 swaps in the 90-day estimate", () => {
+    const p = withLonger();
+    expect(forPeriod(p, 30)).toBe(p);
+    const ninety = forPeriod(p, 90);
+    expect(ninety.windowDays).toBe(90);
+    expect(selectionCost(ninety, ["instagram", "tiktok"])).toEqual({ expected: 180, max: 216 });
+    expect(selfLine(ninety, "instagram")).toBe("incl. ~18 for your accounts");
+    // An older pull-start without `longer`: nothing changes.
+    expect(forPeriod(preview(588), 90).windowDays).toBe(30);
+  });
+  it("what 90 days adds, per platform and in total, for the ticked platforms", () => {
+    expect(longerExtra(withLonger(), ["instagram", "tiktok"])).toEqual({
+      perPlatform: { instagram: 72, tiktok: 48 },
+      total: 120,
+    });
+    expect(longerExtra(withLonger(), ["tiktok"])?.total).toBe(48);
+    expect(longerExtra(preview(588), ["instagram"])).toBeNull();
+  });
+  it("says it plainly, with Facebook's limit when Facebook is pulled", () => {
+    expect(longerLine(140, false)).toBe("90 days adds about 140 credits.");
+    expect(longerLine(140, true)).toBe(
+      "90 days adds about 140 credits. Facebook: newest 12 posts.",
+    );
+    expect(longerLine(0, false)).toBe("90 days adds no credits.");
+    expect(longerRowLine(84)).toBe("+84 for 90 days");
+    expect(longerRowLine(0)).toBeNull();
+  });
+  it("cost line: the expected cost first, then the cap", () => {
+    expect(costLine({ expected: 36, max: 118 })).toBe("About 36 credits (never more than 118)");
+    expect(costLine({ expected: 1, max: 1200 })).toBe("About 1 credit (never more than 1,200)");
   });
 });

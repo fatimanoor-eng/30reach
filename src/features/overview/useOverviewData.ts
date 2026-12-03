@@ -11,6 +11,8 @@ export type SavedPull = {
   status: "done" | "partial";
   /** 18b: platforms copied from an older pull (not pulled this time) → the date their data is from. */
   carried?: Partial<Record<Platform, string>> | null;
+  /** How far back it read: 30, or 90 when picked in the Refresh picker (3 Dec). */
+  window_days?: number;
 };
 
 const POST_COLUMNS =
@@ -41,7 +43,7 @@ export function useSavedPulls() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("pulls")
-        .select("id, started_at, status, carried")
+        .select("id, started_at, status, carried, window_days")
         .eq("client_id", clientId!)
         .eq("is_test", false)
         .in("status", ["done", "partial"])

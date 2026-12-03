@@ -97,7 +97,7 @@ export function LeaderboardCard({
       {row.smallSample &&
         tag(
           "small sample",
-          `Fewer than ${SMALL_SAMPLE} posts in this range — numbers can swing a lot`,
+          `Fewer than ${SMALL_SAMPLE} posts in this range, so numbers can swing a lot`,
         )}
       {row.viral &&
         tag(

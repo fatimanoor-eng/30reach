@@ -32,7 +32,8 @@ export type PullApi = {
   /** Refresh button: opens 05 (idle), the 05b card (running) or resumes (interrupted). */
   onRefreshClick: () => void;
   closeRefresh: () => void;
-  start: (platforms: Platform[]) => Promise<void>;
+  /** `days`: 30 (default) or 90, the Refresh picker's Period (3 Dec). */
+  start: (platforms: Platform[], days?: 30 | 90) => Promise<void>;
   resume: () => void;
   hideCard: () => void;
 };

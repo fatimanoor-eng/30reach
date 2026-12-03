@@ -58,6 +58,26 @@ export const LINKEDIN_PAGE_CAP = 2;
 export const FACEBOOK_PAGE_SIZE = 3;
 export const WINDOW_DAYS = 30;
 /**
+ * The optional longer range (3 Dec): chosen in the Refresh picker, never the default. It needs more pages:
+ * Instagram ~3 pages a month → 10, TikTok 1–2 → 8, X's shared search 3 → 5. LinkedIn's 2 pages (~100 posts)
+ * already cover 90 days for most brands; Facebook keeps its cap (the newest 12 posts, said in the picker);
+ * YouTube reads 50 videos a page (free).
+ */
+export const LONG_WINDOW_DAYS = 90;
+export type WindowDays = typeof WINDOW_DAYS | typeof LONG_WINDOW_DAYS;
+export const LONG_PAGE_CAP = 10;
+export const LONG_TASK_PAGE_CAP: Record<Platform, number> = {
+  instagram: 10,
+  tiktok: 8,
+  linkedin: 2,
+  facebook: 4,
+  x: 5,
+  youtube: 4,
+};
+/** Body `days` → 30 or 90 (anything else is the default 30). */
+export const windowOf = (v: unknown): WindowDays =>
+  v === LONG_WINDOW_DAYS ? LONG_WINDOW_DAYS : WINDOW_DAYS;
+/**
  * First-pull estimate per task (spikes: IG ~3 pages, TikTok ~1–2 pages, LinkedIn 1 page for 30 days,
  * Facebook 4 pages × 1 credit for a brand that posts daily).
  */
@@ -69,16 +89,47 @@ export const DEFAULT_TASK_CREDITS: Record<Platform, number> = {
   x: 5,
   youtube: 0,
 };
+/** First 90-day pull per task: ~3× the pages where the cap allows it; Facebook stays at its 12 posts. */
+export const LONG_DEFAULT_TASK_CREDITS: Record<Platform, number> = {
+  instagram: 18,
+  tiktok: 12,
+  linkedin: 3,
+  facebook: 4,
+  x: 15,
+  youtube: 0,
+};
+/** A 30-day cost → a 90-day guess (and back): more pages where the cap grows; Facebook is capped anyway. */
+export const LONG_SCALE: Record<Platform, number> = {
+  instagram: 3,
+  tiktok: 3,
+  linkedin: 2,
+  facebook: 1,
+  x: 3,
+  youtube: 1,
+};
+/** Last time's credits, read for a pull of another length. */
+export function scaleCredits(
+  credits: number,
+  platform: Platform,
+  fromDays: number,
+  toDays: number,
+): number {
+  if (fromDays === toDays) return credits;
+  const f = LONG_SCALE[platform] ?? 1;
+  return Math.round(toDays > fromDays ? credits * f : credits / f);
+}
 /** Instagram allows up to 3 pinned posts; they sit at the top of page 1 and carry no flag. */
 export const IG_MAX_PINNED = 3;
 
-/** Page cap for one task: the pull's cap, lowered for LinkedIn. */
-export const taskPageCap = (platform: Platform, pullPageCap: number) =>
-  platform === "linkedin"
-    ? Math.min(pullPageCap, LINKEDIN_PAGE_CAP)
-    : platform === "x"
-      ? Math.min(pullPageCap, X_PAGE_CAP)
-      : pullPageCap;
+/** Page cap for one task: the pull's cap, lowered for LinkedIn and X; per platform on a 90-day pull. */
+export const taskPageCap = (platform: Platform, pullPageCap: number, windowDays = WINDOW_DAYS) =>
+  windowDays > WINDOW_DAYS
+    ? Math.min(pullPageCap, LONG_TASK_PAGE_CAP[platform])
+    : platform === "linkedin"
+      ? Math.min(pullPageCap, LINKEDIN_PAGE_CAP)
+      : platform === "x"
+        ? Math.min(pullPageCap, X_PAGE_CAP)
+        : pullPageCap;
 
 export type PostFormat =
   "reel" | "carousel" | "image" | "video" | "text" | "document" | "article" | "poll" | "short"; // YouTube Shorts (18)
@@ -821,18 +872,19 @@ export function estimate(
   tasks: TaskKey[],
   lastCredits: Map<string, number>,
   pageCap: number,
+  windowDays: number = WINDOW_DAYS,
 ): Estimate {
+  const defaults = windowDays > WINDOW_DAYS ? LONG_DEFAULT_TASK_CREDITS : DEFAULT_TASK_CREDITS;
   const perPlatform = Object.fromEntries(
     PLATFORMS.map((p) => [p, { tasks: 0, expected: 0, max: 0 }]),
   ) as Estimate["perPlatform"];
   for (const t of tasks) {
     if (t.platform === "x") continue; // one combined search for all X brands: below
-    const ceiling = taskPageCap(t.platform, pageCap) * pageCredits(t.platform); // YouTube: 0
+    const ceiling = taskPageCap(t.platform, pageCap, windowDays) * pageCredits(t.platform); // YouTube: 0
     const profile = t.profile ? FACEBOOK_PROFILE_CREDITS : 0;
     const p = perPlatform[t.platform];
     p.tasks += 1;
-    p.expected +=
-      Math.min(lastCredits.get(taskKey(t)) ?? DEFAULT_TASK_CREDITS[t.platform], ceiling) + profile;
+    p.expected += Math.min(lastCredits.get(taskKey(t)) ?? defaults[t.platform], ceiling) + profile;
     p.max += ceiling + profile;
   }
   // X (17g): one combined search (≤ 3 pages × 5) or, if it times out, one page per brand (5 each):
@@ -841,10 +893,11 @@ export function estimate(
   if (xTasks.length) {
     const last = xTasks.reduce((n, t) => n + (lastCredits.get(taskKey(t)) ?? 0), 0);
     const max =
-      Math.max(taskPageCap("x", pageCap), xTasks.length * X_SOLO_PAGE_CAP) * X_CREDITS_PER_PAGE;
+      Math.max(taskPageCap("x", pageCap, windowDays), xTasks.length * X_SOLO_PAGE_CAP) *
+      X_CREDITS_PER_PAGE;
     perPlatform.x = {
       tasks: xTasks.length,
-      expected: Math.min(last || DEFAULT_TASK_CREDITS.x, max),
+      expected: Math.min(last || defaults.x, max),
       max,
     };
   }

@@ -20,6 +20,11 @@ import { aiFailure, groqJson, loadClientContext } from "../_shared/ai-server.ts"
 import {
   type AssetRef,
   canMakeScene,
+  openDraft,
+  slideRef,
+  wantsCarousel,
+  wantsOneMore,
+  wantsSingle,
   INSPIRATION_SCHEMA,
   INSPIRATION_TOKENS,
   type Inspiration,
@@ -185,7 +190,13 @@ export default {
       path: p.path,
     }));
     const scenesOn = sceneConfigured() && canMakeScene(used);
-    const c = card as { title?: string; hook?: string | null } | null;
+    const c = card as { title?: string; hook?: string | null; format?: string | null } | null;
+    // Live test (3 Dec): a carousel is decided in code. Asked for in words (or the card is one), or the open
+    // post is a carousel and they want more of it ("another option"), unless they ask for a single post.
+    const openCount = openSpec?.slides?.length ?? 0;
+    const carousel = wantsCarousel(message, c?.format) || (openCount > 1 && !wantsSingle(message));
+    const one = carousel && openCount > 1 && wantsOneMore(message);
+    const target = openSpec ? slideRef(message, openCount) : null;
 
     // An inspiration image: its design, read first (vision model; ~700 tokens in, ≤ 350 out).
     const image =
@@ -219,7 +230,12 @@ export default {
       fn: "design-chat",
       clientId,
       actor,
-      system: turnSystem({ client: client.name, rules: clientRules(client), scenes: scenesOn }),
+      system: turnSystem({
+        client: client.name,
+        rules: clientRules(client),
+        scenes: scenesOn,
+        carousel,
+      }),
       user: turnUser({
         message,
         brief,
@@ -256,6 +272,10 @@ export default {
           scenes: scenesOn,
           palette: (brand?.palette ?? []) as { role: string; hex: string }[],
           inspiration,
+          carousel,
+          one,
+          open: openSpec ? openDraft(openSpec) : null,
+          target,
         }),
     });
     if (!ai.ok) return aiFailure(ai);

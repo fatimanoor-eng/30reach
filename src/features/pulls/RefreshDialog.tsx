@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { ResponsiveDialog } from "../../components/ResponsiveDialog";
+import { SegmentedControl } from "../../components/SegmentedControl";
 import { formatNumber, formatShortDate, plural, creditsOf } from "../../lib/format";
 import { PLATFORM_ICON, PLATFORMS } from "../../lib/platforms";
 import { type Platform, pullStart, type PullStartResponse } from "../../lib/pulls/api";
@@ -13,7 +14,13 @@ import { usePull } from "./pull-context";
 import { useSavedPulls } from "../overview/useOverviewData";
 import {
   availablePlatforms,
+  costLine,
   durationText,
+  forPeriod,
+  longerExtra,
+  longerLine,
+  longerRowLine,
+  type PeriodDays,
   initialSelection,
   keepsLine,
   noAccountsText,
@@ -28,7 +35,8 @@ import {
   YOUTUBE_LIMIT_ALONE,
 } from "./pull-text";
 
-const TITLE = "Refresh competitor data?";
+// 3 Dec: it pulls the client's own accounts too, so not "Refresh competitor data?".
+const TITLE = "Pull the latest posts?";
 
 /** pull-start found nothing to pull for this client (Slice 17c fix): say why instead of "Couldn't estimate". */
 class NothingToPull extends Error {
@@ -112,16 +120,21 @@ export function RefreshDialog() {
  * aren't pulled: the pull copies their data from the last one ("Keeps the 16 Nov data"), so nothing goes
  * blank. Not enough credits for a full pull: a warning, and as many platforms ticked as fit, in the usual
  * order; Pull now waits until the selection fits.
+ * Period (3 Dec): 30 days, always the default, or 90 days, with what 90 adds (total and per platform) shown
+ * before pulling. Only when pull-start sends the 90-day estimate (`longer`).
  */
-function ConfirmCost({ preview }: { preview: PullStartResponse }) {
+function ConfirmCost({ preview: base }: { preview: PullStartResponse }) {
   const { closeRefresh, start } = usePull();
   const latest = useSavedPulls().data?.latest ?? null;
-  const platforms = availablePlatforms(preview);
-  const [selected, setSelected] = useState<Platform[]>(() => initialSelection(preview));
+  const [days, setDays] = useState<PeriodDays>(30);
+  const preview = forPeriod(base, days);
+  const platforms = availablePlatforms(base);
+  const [selected, setSelected] = useState<Platform[]>(() => initialSelection(base));
   const cost = selectionCost(preview, selected);
+  const extra = longerExtra(base, selected);
   const left = preview.credits.remaining;
   const fits = cost.max <= left;
-  const short = preview.status === "insufficient";
+  const short = base.status === "insufficient";
   const reset = formatShortDate(preview.credits.resetsAt);
   const after = Math.max(0, left - cost.expected);
   const dataFrom = (p: Platform) => (latest ? (latest.carried?.[p] ?? latest.started_at) : null);
@@ -141,18 +154,38 @@ function ConfirmCost({ preview }: { preview: PullStartResponse }) {
         label: "Pull now",
         icon: <RefreshCw size={16} />,
         disabled: selected.length === 0 || !fits,
-        onClick: () => void start(selected),
+        onClick: () => void start(selected, days),
       }}
     >
       <div className="flex flex-col gap-4">
-        {short && (
+        {(short || !fits) && (
           <p
             role={fits ? undefined : "alert"}
             className="rounded-tile bg-spark-tint px-4 py-3 text-small text-spark-text"
           >
-            You have {plural(left, "credit")} left{reset ? ` until ${reset}` : ""}. Untick platforms
-            until it fits; they keep their last data.
+            You have {plural(left, "credit")} left{reset ? ` until ${reset}` : ""}.{" "}
+            {days === 90 ? "Pick 30 days or untick platforms" : "Untick platforms"} until it fits;
+            unticked platforms keep their last data.
           </p>
+        )}
+        {extra && (
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="mono-label text-muted">Period</span>
+              <SegmentedControl<"30" | "90">
+                label="Period"
+                value={String(days) as "30" | "90"}
+                onChange={(v) => setDays(v === "90" ? 90 : 30)}
+                options={[
+                  { value: "30", label: "30 days" },
+                  { value: "90", label: "90 days" },
+                ]}
+              />
+            </div>
+            <p className="text-small text-muted">
+              {longerLine(extra.total, selected.includes("facebook"))}
+            </p>
+          </div>
         )}
         <fieldset className="divide-y divide-line overflow-hidden rounded-tile border border-line">
           <legend className="sr-only">Platforms to pull</legend>
@@ -163,7 +196,9 @@ function ConfirmCost({ preview }: { preview: PullStartResponse }) {
             const note = limit
               ? YOUTUBE_LIMIT_ALONE
               : on
-                ? selfLine(preview, p)
+                ? [days === 90 ? longerRowLine(extra?.perPlatform[p]) : null, selfLine(preview, p)]
+                    .filter(Boolean)
+                    .join(" · ") || null
                 : keepsLine(dataFrom(p));
             return (
               <label key={p} className="flex min-h-12 cursor-pointer items-start gap-3 px-4 py-3">
@@ -195,20 +230,23 @@ function ConfirmCost({ preview }: { preview: PullStartResponse }) {
 
         {noOwnAccounts(preview) && <OwnAccountsNote />}
 
-        <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 rounded-tile bg-soft px-4 py-3 text-small">
-          <dt className="text-muted">Estimated cost</dt>
-          <dd className={`text-right font-mono ${fits ? "" : "text-spark-text"}`}>
-            up to {plural(cost.max, "credit")}
+        {/* Phones: the cost line under its label (it's long); tablet up: label left, value right. */}
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-tile bg-soft px-4 py-3 text-small">
+          <dt className="col-span-2 text-muted md:col-span-1">Estimated cost</dt>
+          <dd
+            className={`col-span-2 -mt-1.5 font-mono md:col-span-1 md:mt-0 md:text-right ${fits ? "" : "text-spark-text"}`}
+          >
+            {costLine(cost)}
           </dd>
-          <dt className="text-muted">Credits left this month</dt>
+          <dt className="whitespace-nowrap text-muted">Credits left this month</dt>
           <dd className="text-right font-mono">{creditsOf(left, preview.credits.plan)}</dd>
-          <dt className="text-muted">After this pull</dt>
+          <dt className="whitespace-nowrap text-muted">After this pull</dt>
           <dd className="text-right font-mono">about {formatNumber(after)}</dd>
         </dl>
 
         <p className="text-small text-muted">
-          Takes {durationText(cost.expected)} — you can keep working while it runs. Estimates are
-          based on your last pull; a pull never spends more than the “up to” amount.
+          Takes {durationText(cost.expected)}. You can keep working while it runs. Estimates are
+          based on your last pull; a pull never spends more than the amount in brackets.
         </p>
       </div>
     </ResponsiveDialog>

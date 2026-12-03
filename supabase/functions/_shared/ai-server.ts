@@ -205,13 +205,13 @@ export async function loadPull(
    * `self` (self-audit, 2 Dec): keep the client's own accounts ("You") for Ask Blip's "how are we doing
    * vs Hims?". Off everywhere else: hooks, captions and Plan learn from what works for COMPETITORS.
    */
-  opts: { previous: boolean; self?: boolean },
+  opts: { previous: boolean; self?: boolean; days?: number },
 ): Promise<LoadedPull> {
   const [{ data: client }, { data: pulls, error: pullsError }] = await Promise.all([
     db.from("clients").select("name").eq("id", clientId).maybeSingle(),
     db
       .from("pulls")
-      .select("id, started_at, carried")
+      .select("id, started_at, carried, window_days")
       .eq("client_id", clientId)
       .eq("is_test", false)
       .in("status", ["done", "partial"])
@@ -226,7 +226,11 @@ export async function loadPull(
     id: string;
     started_at: string;
     carried?: Partial<Record<Platform, string>> | null;
+    window_days?: number | null;
   }[];
+  // 90-day range (3 Dec): 90 only when asked for AND the pull read that far; everything else stays at 30.
+  const days = Math.min(opts.days ?? 30, latest.window_days ?? 30) >= 90 ? 90 : 30;
+  const prevDays = Math.min(days, prev?.window_days ?? 30);
   const [brands, posts, prevPosts, tasks] = await Promise.all([
     db
       .from("competitors")
@@ -250,7 +254,7 @@ export async function loadPull(
   const keep = <T extends { competitor_id: string }>(list: readonly T[]) =>
     selfId ? list.filter((r) => r.competitor_id !== selfId) : [...list];
   // Polish #20: the same window as the pages (and YouTube's 30-day limit), so the counts agree.
-  const rows = keep(postsInView((posts.data ?? []) as SummaryPost[], latest));
+  const rows = keep(postsInView((posts.data ?? []) as SummaryPost[], latest, Date.now(), days));
   const readings = keep((tasks.data ?? []) as (Followers & { pull_id: string })[]);
   return {
     ok: true,
@@ -258,12 +262,20 @@ export async function loadPull(
       clientName: (client as { name: string }).name,
       brands: selfId ? allBrands.filter((b) => b.id !== selfId) : allBrands,
       ...(opts.self ? { selfAudit: true } : {}),
-      pull: latest,
+      pull: { id: latest.id, started_at: latest.started_at, carried: latest.carried },
+      windowDays: days,
       posts: rows,
       followers: readings.filter((t) => t.pull_id === latest.id),
       previousFollowers: readings.filter((t) => prev && t.pull_id === prev.id),
       previous: prev
-        ? { ...prev, posts: keep(postsInView((prevPosts.data ?? []) as SummaryPost[], prev)) }
+        ? {
+            id: prev.id,
+            started_at: prev.started_at,
+            windowDays: prevDays,
+            posts: keep(
+              postsInView((prevPosts.data ?? []) as SummaryPost[], prev, Date.now(), prevDays),
+            ),
+          }
         : null,
     },
     posts: new Map(rows.map((p) => [p.id, p])),

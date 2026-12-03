@@ -51,7 +51,7 @@ export type BrandRef = {
   isSelf?: boolean;
 };
 export type PlatformFilter = "all" | Platform;
-export type Filters = { platform: PlatformFilter; days: 7 | 30; brandIds: readonly string[] };
+export type Filters = { platform: PlatformFilter; days: 7 | 30 | 90; brandIds: readonly string[] };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const STALE_AFTER_DAYS = 7;
@@ -613,6 +613,8 @@ export function whatsNew(
   carried: { latest?: Carried; previous?: Carried } = {},
   /** Followers for the rate sort (the latest table for both pulls: a rate change = engagement moved). */
   followers: FollowerTable = new Map(),
+  /** How far back the previous pull read (90-day range, 3 Dec). */
+  previousWindowDays = 30,
 ): WhatsNew {
   // 18b: platforms carried into the latest pull weren't pulled: compare them with themselves (the same
   // copy), so they add no new posts, no new tags and move no ranks. Only pulled platforms change.
@@ -625,7 +627,15 @@ export function whatsNew(
   const before = new Set(comparable.map((p) => `${p.platform}:${p.external_id}`));
   const now = filterPosts(latest, f, latestStartedAt, carried.latest);
   const then = filterPosts(comparable, f, previousStartedAt, thenCarried);
-  const fresh = now.filter((p) => !before.has(`${p.platform}:${p.external_id}`));
+  // A shorter previous pull (30 days, now 90 on screen) never saw the older posts: only posts newer than
+  // its start count as new, and ranks aren't compared (they'd be from a shorter range).
+  const shorter = previousWindowDays < f.days;
+  const prevCutoff = Date.parse(previousStartedAt) - previousWindowDays * DAY_MS;
+  const fresh = now.filter(
+    (p) =>
+      !before.has(`${p.platform}:${p.external_id}`) &&
+      !(shorter && (!p.posted_at || Date.parse(p.posted_at) < prevCutoff)),
+  );
 
   const inScope = f.brandIds.length ? brands.filter((b) => f.brandIds.includes(b.id)) : brands;
   // The same board the page shows: every brand in view sets "typical" on All.
@@ -646,7 +656,7 @@ export function whatsNew(
     const b = ranks(then, thenAll, sortBy);
     const out = new Map<string, number>();
     for (const [id, r] of a) {
-      if (firstPull.has(id)) continue;
+      if (shorter || firstPull.has(id)) continue;
       const delta = (b.get(id) ?? r) - r;
       if (delta !== 0) out.set(id, delta);
     }

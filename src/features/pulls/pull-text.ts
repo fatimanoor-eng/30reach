@@ -1,4 +1,4 @@
-import { formatShortDate, plural } from "../../lib/format";
+import { formatNumber, formatShortDate, plural } from "../../lib/format";
 import { PLATFORM_NAME, PLATFORMS, targetNoun } from "../../lib/platforms";
 import type { Platform, PullProblem, PullStartResponse } from "../../lib/pulls/api";
 import type { TaskProgress } from "../../lib/pulls/run-pull";
@@ -161,6 +161,52 @@ export function refreshIntro(preview: PullStartResponse): string {
     ? `This pulls the latest public posts for ${brands} and replaces the saved pull from ${last}. Platforms you untick keep their last data.`
     : `This pulls the latest public posts for ${brands} from the last ${preview.windowDays} days.`;
 }
+
+// ───────────────────────────────────────────── 90-day range (3 Dec)
+export type PeriodDays = 30 | 90;
+
+/** The preview as the chosen period would cost: pull-start's 90-day estimate when 90 is picked. */
+export function forPeriod(preview: PullStartResponse, days: PeriodDays): PullStartResponse {
+  if (days !== 90 || !preview.longer) return preview;
+  return {
+    ...preview,
+    windowDays: preview.longer.windowDays,
+    estimate: preview.longer.estimate,
+    self: preview.self && { ...preview.self, credits: preview.longer.selfCredits },
+  };
+}
+
+/** What 90 days adds over 30, per platform (expected credits), for the platforms picked. */
+export function longerExtra(preview: PullStartResponse, selected: Platform[]) {
+  if (!preview.longer) return null;
+  const longer = forPeriod(preview, 90);
+  const perPlatform: Partial<Record<Platform, number>> = {};
+  let total = 0;
+  for (const p of selected) {
+    const n = Math.max(
+      0,
+      platformEstimate(longer, p).expected - platformEstimate(preview, p).expected,
+    );
+    perPlatform[p] = n;
+    total += n;
+  }
+  return { perPlatform, total };
+}
+
+/** "90 days adds about 140 credits." (+ "Facebook: newest 12 posts." when Facebook is in the pull). */
+export function longerLine(total: number, withFacebook: boolean): string {
+  const adds =
+    total > 0 ? `90 days adds about ${plural(total, "credit")}.` : "90 days adds no credits.";
+  return withFacebook ? `${adds} Facebook: newest 12 posts.` : adds;
+}
+
+/** Under a ticked platform when 90 days is picked: "+84 for 90 days"; free platforms say nothing. */
+export const longerRowLine = (extra: number | undefined) =>
+  extra && extra > 0 ? `+${formatNumber(extra)} for 90 days` : null;
+
+/** 05 cost line (3 Dec): the expected cost first, then the cap: "About 36 credits (never more than 118)". */
+export const costLine = (cost: { expected: number; max: number }) =>
+  `About ${plural(cost.expected, "credit")} (never more than ${formatNumber(cost.max)})`;
 
 /** Seconds per page call: Firecrawl ~10 s + the 3 s gap (free-plan pacing, one task at a time). */
 export const SECONDS_PER_PAGE = 13;

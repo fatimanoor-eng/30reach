@@ -38,6 +38,15 @@ export type PullStartResponse = {
    * expected cost. Missing before pull-start is redeployed.
    */
   self?: { platforms: Platform[]; credits: Partial<Record<Platform, number>> };
+  /**
+   * 90-day range (3 Dec): the same pull over 90 days, so the picker can show its extra credits before
+   * pulling. Missing on test pulls and before pull-start is redeployed (then there's no Period choice).
+   */
+  longer?: {
+    windowDays: number;
+    estimate: Estimate;
+    selfCredits: Partial<Record<Platform, number>>;
+  };
 };
 
 export type PullTaskResponse = {
@@ -93,6 +102,8 @@ export type StartArgs = {
   clientId: string;
   platforms?: Platform[];
   preview?: boolean;
+  /** 30 (the default) or 90 (3 Dec): how far back the pull reads. */
+  days?: 30 | 90;
   test?: { competitorId: string; platform: Platform };
 };
 

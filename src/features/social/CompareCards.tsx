@@ -40,7 +40,7 @@ export function HeadToHeadCard({ cols, days }: { cols: HeadToHeadColumn[]; days:
           {ahead(c.aheadPosts)}
           {c.smallSample && (
             <span
-              title={`Fewer than ${SMALL_SAMPLE} posts in this range — averages can swing a lot`}
+              title={`Fewer than ${SMALL_SAMPLE} posts in this range, so averages can swing a lot`}
               className="ml-2 hidden rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted md:inline"
             >
               small sample

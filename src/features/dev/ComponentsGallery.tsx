@@ -216,7 +216,7 @@ export function ComponentsGallery() {
       <BottomSheet
         open={open === "sheet"}
         onClose={close}
-        title="Refresh competitor data?"
+        title="Pull the latest posts?"
         description="Pulls the latest public posts for 6 brands and replaces the pull from 6 Nov."
         primary={{ label: "Pull now", onClick: close }}
       />

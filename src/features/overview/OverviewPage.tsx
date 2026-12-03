@@ -167,6 +167,7 @@ function Dashboard({
           brands,
           { latest: latest.carried, previous: previous.carried },
           followers.data,
+          previous.window_days ?? 30,
         )
       : null;
 

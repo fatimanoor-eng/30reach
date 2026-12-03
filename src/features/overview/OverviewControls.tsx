@@ -7,12 +7,7 @@ import { PLATFORM_ICON, PLATFORM_NAME } from "../../lib/platforms";
 import { useVisiblePlatforms } from "../../lib/useVisiblePlatforms";
 import type { Platform } from "../../lib/platforms";
 import { lastPulledLine } from "./metrics";
-import {
-  NINETY_DAYS_TOOLTIP,
-  type PlatformPage,
-  useOverviewFilters,
-  usePlatformNav,
-} from "./filters";
+import { type PlatformPage, useOverviewFilters, usePlatformNav } from "./filters";
 
 /**
  * "● Last pulled 16 Nov, 16:20" (green) / "● Last pulled 6 Nov · 10 days ago" (amber, > 7 days). 18b: data
@@ -47,41 +42,38 @@ export function LastPulled({
   );
 }
 
-/** Tablet/desktop date range: 7 / 30 days, 90 shown disabled with a tooltip. */
+/** Tablet/desktop date range: 7 / 30 days, and 90 days only after a 90-day pull (3 Dec). */
 export function DateRangeControl({ className = "" }: { className?: string }) {
-  const { days, setDays } = useOverviewFilters();
+  const { days, setDays, can90 } = useOverviewFilters();
   return (
     <SegmentedControl
       label="Date range"
       className={className}
       value={String(days) as "7" | "30" | "90"}
-      onChange={(v) => setDays(v === "7" ? 7 : 30)}
+      onChange={(v) => setDays(v === "7" ? 7 : v === "90" ? 90 : 30)}
       options={[
         { value: "7", label: "7 days" },
         { value: "30", label: "30 days" },
-        { value: "90", label: "90 days", disabled: true, tooltip: NINETY_DAYS_TOOLTIP },
+        ...(can90 ? [{ value: "90" as const, label: "90 days" }] : []),
       ]}
     />
   );
 }
 
-/** Mobile date range (M02): a compact "30 days ⌄" select; 90 days listed but disabled. */
+/** Mobile date range (M02): a compact "30 days ⌄" select; 90 days only after a 90-day pull. */
 export function DateRangeSelect({ className = "" }: { className?: string }) {
-  const { days, setDays } = useOverviewFilters();
+  const { days, setDays, can90 } = useOverviewFilters();
   return (
     <label className={`relative inline-flex ${className}`}>
       <span className="sr-only">Date range</span>
       <select
         value={days}
-        onChange={(e) => setDays(e.target.value === "7" ? 7 : 30)}
-        title="90 days needs a 90-day pull, coming later"
+        onChange={(e) => setDays(e.target.value === "7" ? 7 : e.target.value === "90" ? 90 : 30)}
         className="min-h-11 appearance-none rounded-control border border-line bg-surface pr-8 pl-3 text-body-sm"
       >
         <option value="7">7 days</option>
         <option value="30">30 days</option>
-        <option value="90" disabled>
-          90 days
-        </option>
+        {can90 && <option value="90">90 days</option>}
       </select>
       <ChevronDown
         size={16}

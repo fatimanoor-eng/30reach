@@ -285,7 +285,9 @@ export type PullData = {
   followers: Followers[];
   /** The previous pull's readings (Smart Blip round 1: followers_change). */
   previousFollowers?: Followers[];
-  previous: { id: string; started_at: string; posts: SummaryPost[] } | null;
+  previous: { id: string; started_at: string; posts: SummaryPost[]; windowDays?: number } | null;
+  /** How far back the posts go: 30, or 90 (3 Dec). */
+  windowDays?: number;
 };
 
 const engagement = (p: SummaryPost) => (p.likes ?? 0) + (p.comments ?? 0);
@@ -384,7 +386,8 @@ export type Summary = {
   pull_date: string;
   /** 18b: platforms not pulled this time, with the date their data is from ("TikTok": "16 Nov 2026"). */
   older_data?: Record<string, string>;
-  window_days: 30;
+  /** 30, or 90 when the page shows 90 days and the pull covers them (3 Dec). */
+  window_days: number;
   time_zone: "US Eastern";
   engagement_means: typeof ENGAGEMENT_MEANS;
   total_posts: number;
@@ -441,6 +444,8 @@ export type Summary = {
   top_hashtags: { tag: string; posts: number }[];
   previous: null | {
     pull_date: string;
+    /** Only when the previous pull read a shorter range than this one (a 30-day pull before a 90-day one). */
+    window_days?: number;
     brands: { brand: string; platform: Platform; posts: number; typical_engagement: number }[];
   };
   /** 27 Nov: other names per brand label ("ABCU": ["Acme Business & Commerce University"]). */
@@ -462,7 +467,6 @@ const NOT_IN_DATA = [
   "LinkedIn views and impressions",
   "Facebook views on photo, link and text posts",
   "Facebook posts beyond each brand's latest 12",
-  "anything older than the 30-day window",
   "follower history before the previous pull",
   "the client's own posts",
   "ad spend, reach or impressions",
@@ -546,7 +550,7 @@ export function missingFromPull(data: PullData, max: number = LIMITS.missingRows
       out.push(
         `${who}: the pull failed${t.error_code === "not_found" ? " (account not found)" : t.error_code === "no_handle" ? " (no account saved)" : ""}, so no posts`,
       );
-    else out.push(`${who}: no posts in the 30 days`);
+    else out.push(`${who}: no posts in the ${data.windowDays ?? 30} days`);
   }
   for (const b of data.brands) {
     if (anyPosts.has(b.id) || tried.has(b.id)) continue;
@@ -626,6 +630,16 @@ export function buildSummary(
   const brandName = (id: string) => name.get(id) ?? "Unknown";
   const self = data.brands.find((b) => b.is_self) ?? null;
   const prevIds = data.previous ? new Set(data.previous.posts.map((p) => p.external_id)) : null;
+  // A shorter previous pull never saw the older posts: only posts newer than its start count as new.
+  const win = data.windowDays ?? 30;
+  const prevWin = data.previous?.windowDays ?? 30;
+  const prevCutoff = data.previous
+    ? Date.parse(data.previous.started_at) - prevWin * DAY
+    : Number.NEGATIVE_INFINITY;
+  const isNew = (p: SummaryPost) =>
+    !!prevIds &&
+    !prevIds.has(p.external_id) &&
+    (prevWin >= win || (!!p.posted_at && Date.parse(p.posted_at) >= prevCutoff));
 
   const groups = new Map<string, SummaryPost[]>();
   for (const p of data.posts) {
@@ -676,7 +690,7 @@ export function buildSummary(
       followers_change: followersChange(data, competitorId, platform),
       formats,
       best_slot: bestSlot(posts),
-      new_since_previous: prevIds ? posts.filter((p) => !prevIds.has(p.external_id)).length : null,
+      new_since_previous: prevIds ? posts.filter(isNew).length : null,
     };
   });
   brands.sort((a, b) => a.brand.localeCompare(b.brand) || a.platform.localeCompare(b.platform));
@@ -698,6 +712,7 @@ export function buildSummary(
     }
     previous = {
       pull_date: dayMonthYear(data.previous.started_at),
+      ...(prevWin < win ? { window_days: prevWin } : {}),
       brands: [...pg]
         .map(([key, posts]) => {
           const [competitorId, platform] = key.split("|") as [string, Platform];
@@ -729,7 +744,7 @@ export function buildSummary(
           ),
         }
       : {}),
-    window_days: 30,
+    window_days: win,
     time_zone: "US Eastern",
     engagement_means: ENGAGEMENT_MEANS,
     total_posts: data.posts.length,
@@ -755,6 +770,7 @@ export function buildSummary(
     ...(self ? { you: brandName(self.id) } : {}),
     not_in_data: [
       ...NOT_IN_DATA,
+      `anything older than the ${win}-day window`,
       ...(data.selfAudit && !self
         ? [
             "the client's own posts (we/us): not pulled; suggest adding its accounts in Client settings",
@@ -1068,7 +1084,7 @@ export function groqLimit(
 export function emptyPullMessage(data: PullData): string {
   const gaps = missingFromPull(data, 3);
   const why = gaps.length ? ` What I can see: ${gaps.join("; ")}.` : "";
-  return `The ${dayMonth(data.pull.started_at)} pull has no posts from the last 30 days, so I’ve nothing to compare yet.${why} Check the accounts on Competitors, then press Refresh.`;
+  return `The ${dayMonth(data.pull.started_at)} pull has no posts from the last ${data.windowDays ?? 30} days, so I’ve nothing to compare yet.${why} Check the accounts on Competitors, then press Refresh.`;
 }
 
 /**
@@ -1177,6 +1193,8 @@ export type AskInput = {
   history: { q: string; a: string }[];
   /** Small talk: persona + rules + last turns only, no data summary (~400 tokens instead of ~3K). */
   light: boolean;
+  /** The page shows 90 days (3 Dec): read 90 if the pull covers them. Otherwise 30, as before. */
+  days?: 90;
 };
 /**
  * Conversation memory (Smart Blip round 1): the last 6 turns. The 2 newest keep their answers (≤ 600
@@ -1209,7 +1227,13 @@ export function parseAskInput(body: Record<string, unknown>): AskInput | InputEr
     ),
   );
   const light = body.light === true && question.length <= LIMITS.lightChars;
-  return { clientId: body.clientId, question, history, light };
+  return {
+    clientId: body.clientId,
+    question,
+    history,
+    light,
+    ...(body.days === 90 ? { days: 90 as const } : {}),
+  };
 }
 
 export type PlanEvent = { date: string; name: string; kind: "holiday" | "marketing" | "health" };

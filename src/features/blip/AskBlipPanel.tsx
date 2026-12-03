@@ -17,6 +17,8 @@ import { useClient, useClientPath } from "../../lib/useClient";
 import { formatShortDate } from "../../lib/format";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import { createIdea } from "../ideas/ideas-api";
+import { useBlipDays } from "../overview/filters";
+import { filterPosts } from "../overview/metrics";
 import { usePullPosts, useSavedPulls } from "../overview/useOverviewData";
 import {
   composerPlaceholder,
@@ -65,7 +67,18 @@ export function AskBlipPanel({
   const profile = useProfile();
   const pulls = useSavedPulls();
   const latest = pulls.data?.latest ?? null;
-  const blipPosts = usePullPosts(open ? latest?.id : null).data;
+  const blipDays = useBlipDays();
+  // What Blip reads: the same date rule as the pages (30 days, or 90 on a 90-day view).
+  const pulled = usePullPosts(open ? latest?.id : null).data;
+  const blipPosts =
+    pulled && latest
+      ? filterPosts(
+          pulled,
+          { platform: "all", days: blipDays, brandIds: [] },
+          latest.started_at,
+          latest.carried,
+        )
+      : undefined;
   const competitors = useCompetitors();
   const withSelf = useBrandsWithSelf();
   const navigate = useNavigate();
@@ -240,6 +253,7 @@ export function AskBlipPanel({
                       pullStartedAt: latest.started_at,
                       posts: blipPosts.length,
                       brands: new Set(blipPosts.map((p) => p.competitor_id)).size,
+                      days: blipDays,
                     })}
                   </p>
                 </BlipSays>

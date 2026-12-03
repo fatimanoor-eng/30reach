@@ -5,6 +5,7 @@ import { AiError, askBlip } from "../../lib/ai/ai-api";
 import { useProfile } from "../../lib/auth/useProfile";
 import { useClient } from "../../lib/useClient";
 import { useBrandsWithSelf, useCompetitors } from "../../lib/useCompetitors";
+import { useBlipDays } from "../overview/filters";
 import { useSavedPulls } from "../overview/useOverviewData";
 import {
   asksWhatChanged,
@@ -42,6 +43,7 @@ import {
 const NO_MESSAGES: Message[] = [];
 
 export function useBlipThread(clientId: string | undefined) {
+  const blipDays = useBlipDays();
   const profile = useProfile();
   const firstName = firstNameOf(profile.data?.full_name);
   const client = useClient();
@@ -194,7 +196,7 @@ export function useBlipThread(clientId: string | undefined) {
         const answer = await withBreather(
           () => {
             setBreather(false);
-            return askBlip(clientId, q, history, light);
+            return askBlip(clientId, q, history, light, blipDays);
           },
           { onWait: () => setBreather(true) },
         );
@@ -217,7 +219,17 @@ export function useBlipThread(clientId: string | undefined) {
         inFlight.current = false;
       }
     },
-    [clientId, firstName, names, queryClient, clientName, competitors.data, hasSelf, setMessages],
+    [
+      clientId,
+      firstName,
+      names,
+      queryClient,
+      clientName,
+      competitors.data,
+      hasSelf,
+      setMessages,
+      blipDays,
+    ],
   );
 
   /** The reveal ended or was skipped: show the message in full from now on (no replay on reopen). */

@@ -4,7 +4,7 @@
 // data really comes from: { "tiktok": "<the original pull's started_at>" } (a chain of carries keeps the
 // first date). Pure logic, tested in carry-logic.test.ts; pull-finish does the copying.
 
-import type { Platform } from "./pull-logic.ts";
+import { type Platform, scaleCredits, WINDOW_DAYS } from "./pull-logic.ts";
 import { YOUTUBE_KEEP_DAYS } from "./youtube-logic.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -88,10 +88,12 @@ export function carriedThumbPath(
 
 /**
  * Where to read each brand × platform's last real cost for the estimate: the newest pull that actually
- * pulled it (a carried task costs 0 and says nothing about the next pull's cost).
+ * pulled it (a carried task costs 0 and says nothing about the next pull's cost). 90-day range (3 Dec): a
+ * cost from a pull of another length is scaled to `toDays` (scaleCredits).
  */
 export function lastRealCredits(
   pulls: readonly {
+    windowDays?: number;
     tasks: readonly {
       competitor_id: string;
       platform: string;
@@ -99,13 +101,22 @@ export function lastRealCredits(
       error_code: string | null;
     }[];
   }[],
+  toDays: number = WINDOW_DAYS,
 ): Map<string, number> {
   const out = new Map<string, number>();
   for (const p of pulls) {
     for (const t of p.tasks) {
       const key = `${t.competitor_id}:${t.platform}`;
       if (t.error_code === "carried" || out.has(key)) continue;
-      out.set(key, t.credits_used ?? 0);
+      out.set(
+        key,
+        scaleCredits(
+          t.credits_used ?? 0,
+          t.platform as Platform,
+          p.windowDays ?? WINDOW_DAYS,
+          toDays,
+        ),
+      );
     }
   }
   return out;

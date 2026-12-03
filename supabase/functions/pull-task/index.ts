@@ -132,7 +132,9 @@ export default {
 
     const platform = task.platform as Platform;
     const xSolo = platform === "x" && task.cursor === X_SOLO;
-    const pageCap = xSolo ? X_SOLO_PAGE_CAP : taskPageCap(platform, pull.page_cap);
+    const pageCap = xSolo
+      ? X_SOLO_PAGE_CAP
+      : taskPageCap(platform, pull.page_cap, pull.window_days);
     const perPage = pageCredits(platform);
     const { data: competitor } = await admin
       .from("competitors")

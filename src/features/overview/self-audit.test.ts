@@ -200,3 +200,42 @@ describe("What's new with You (06e)", () => {
     expect(out.firstPull.has("hims")).toBe(false);
   });
 });
+
+describe("What's new after a longer pull (90-day range, 3 Dec)", () => {
+  it("a 30-day previous pull: only posts newer than its start are new, and no rank arrows", async () => {
+    const { whatsNew } = await import("./metrics");
+    const at = (id: string, comp: string, likes: number, postedAt: string) => ({
+      ...post(comp, likes),
+      id,
+      external_id: id,
+      posted_at: postedAt,
+      hashtags: [],
+    });
+    // Previous: 30 days from 16 Nov (17 Oct on). Latest: 90 days from 17 Nov, with older posts.
+    const previous = [
+      at("h1", "hims", 90, "2026-11-01T12:00:00Z"),
+      at("m1", "me", 50, "2026-11-02T12:00:00Z"),
+    ];
+    const latest = [
+      ...previous,
+      at("h-old", "hims", 900, "2026-09-10T12:00:00Z"), // 70 days back: older than the previous pull read
+      at("r-old", "ro", 10, "2026-10-01T12:00:00Z"),
+      at("r-new", "ro", 2000, "2026-11-17T08:00:00Z"), // really new
+    ];
+    const f = { platform: "instagram" as const, days: 90 as const, brandIds: [] };
+    const out = whatsNew(
+      latest,
+      previous,
+      f,
+      "2026-11-17T20:00:00Z",
+      "2026-11-16T20:00:00Z",
+      brands,
+      {},
+      new Map(),
+      30,
+    );
+    expect([...out.newPostIds]).toEqual(["r-new"]);
+    expect(out.rankDelta.size).toBe(0);
+    expect(out.summary).toContain("1 new competitor post");
+  });
+});

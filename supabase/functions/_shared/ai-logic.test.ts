@@ -2148,3 +2148,36 @@ describe("pacing Groq (discovery fix, 2 Dec)", () => {
     expect(estimateTokens("a".repeat(400), "b".repeat(400), 1000)).toBe(1200);
   });
 });
+
+describe("Blip on a 90-day view (3 Dec)", () => {
+  it("says the window, counts only really new posts, and labels a shorter previous pull", () => {
+    const old = post({ external_id: "old", posted_at: "2026-09-20T12:00:00Z" });
+    const fresh = post({ external_id: "fresh", posted_at: "2026-11-16T12:00:00Z" });
+    const seen = post({ external_id: "seen" });
+    const data = {
+      ...pullData([old, fresh, seen], [seen]),
+      windowDays: 90,
+    };
+    data.previous = { ...data.previous!, windowDays: 30 };
+    const { summary } = buildSummary(data);
+    expect(summary.window_days).toBe(90);
+    expect(summary.previous?.window_days).toBe(30);
+    expect(summary.brands.find((b) => b.brand === "Hims")?.new_since_previous).toBe(1);
+    expect(summary.not_in_data).toContain("anything older than the 90-day window");
+  });
+  it("30 days stays as it was", () => {
+    const { summary } = buildSummary(pullData([post()], [post()]));
+    expect(summary.window_days).toBe(30);
+    expect(summary.previous && "window_days" in summary.previous).toBe(false);
+    expect(summary.not_in_data).toContain("anything older than the 30-day window");
+  });
+  it("ask input: days 90 only when it's exactly 90", () => {
+    const base = {
+      clientId: "6f1d1f0e-4c4b-4d7b-9a51-1b2b3c4d5e6f",
+      question: "How are we doing?",
+    };
+    expect(parseAskInput({ ...base, days: 90 })).toMatchObject({ days: 90 });
+    expect(parseAskInput({ ...base, days: "90" })).not.toHaveProperty("days");
+    expect(parseAskInput(base)).not.toHaveProperty("days");
+  });
+});

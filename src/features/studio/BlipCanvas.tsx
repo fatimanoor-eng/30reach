@@ -9,7 +9,7 @@ import {
   History,
   Pencil,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button } from "../../components/Button";
 import { ModalPresence } from "../../components/ModalPresence";
@@ -31,6 +31,7 @@ import {
 } from "./studio-api";
 import { toVisual } from "./visual-spec";
 import { VersionsDrawer } from "./VersionsDrawer";
+import { VisualThumb } from "./VisualThumb";
 
 const day = (iso: string) => new Date(`${iso}T12:00:00`);
 
@@ -62,6 +63,19 @@ export function BlipCanvas({
   const [pickCard, setPickCard] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const at = Math.min(slide, spec.slides.length - 1);
+  const last = spec.slides.length - 1;
+  // Live test (3 Dec): swipe between a carousel's slides on phones (the arrows and strip still work).
+  const touchX = useRef<number | null>(null);
+  const swipe = {
+    onTouchStart: (e: React.TouchEvent) => (touchX.current = e.touches[0]?.clientX ?? null),
+    onTouchEnd: (e: React.TouchEvent) => {
+      const start = touchX.current;
+      touchX.current = null;
+      const end = e.changedTouches[0]?.clientX;
+      if (start === null || end === undefined || Math.abs(end - start) < 40) return;
+      setSlide(Math.max(0, Math.min(last, at + (end < start ? 1 : -1))));
+    },
+  };
 
   const checks = useMemo(
     () =>
@@ -112,10 +126,12 @@ export function BlipCanvas({
         </button>
       </div>
 
-      <VisualSvg
-        visual={toVisual(spec, at, urls.data)}
-        className="w-full overflow-hidden rounded-tile"
-      />
+      <div {...(last > 0 ? swipe : {})} className="touch-pan-y">
+        <VisualSvg
+          visual={toVisual(spec, at, urls.data)}
+          className="w-full overflow-hidden rounded-tile"
+        />
+      </div>
       {spec.slides.length > 1 && (
         <div className="flex items-center justify-center gap-3">
           <button
@@ -140,6 +156,27 @@ export function BlipCanvas({
             <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
+      )}
+      {spec.slides.length > 1 && (
+        // The slide strip: every slide, the one shown ringed (19n carousel).
+        <ol
+          aria-label="Slides"
+          className="relative -mx-1 flex [scrollbar-width:none] gap-2 overflow-x-auto px-1 py-1"
+        >
+          {spec.slides.map((s, i) => (
+            <li key={i} className="shrink-0">
+              <button
+                type="button"
+                aria-label={`Slide ${i + 1}: ${s.headline}`}
+                aria-current={i === at || undefined}
+                onClick={() => setSlide(i)}
+                className={`block w-12 rounded-md p-0.5 ${i === at ? "ring-2 ring-ink" : "ring-1 ring-line hover:ring-ink/40"}`}
+              >
+                <VisualThumb spec={spec} slide={i} className="overflow-hidden rounded-sm" />
+              </button>
+            </li>
+          ))}
+        </ol>
       )}
 
       <ul aria-label="Checks" className="flex flex-col gap-1.5">
