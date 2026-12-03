@@ -1,5 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { unzipSync } from "fflate";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { PDFDocument } from "pdf-lib";
 import { appUrl, noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
@@ -418,6 +421,12 @@ test("19n / M28d a conversation: options, a change with a flag, Undo, a per-minu
   await noSidewaysScroll(page);
   if (phone && isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`studio-blip-chat-${info.project.name}.png`);
+  // 19g: Download from the canvas: one post → one PNG.
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const dl = page.getByRole("dialog", { name: "Download" });
+  await expect(dl.getByRole("radio", { name: /^PNG/ })).toBeChecked();
+  await dl.getByRole("button", { name: "Cancel" }).click();
+  await expect(dl).toHaveCount(0);
   if (phone) await closeCanvas();
 
   // A change: first Groq's per-minute limit (waits, then sends again by itself), then the new version.
@@ -702,6 +711,133 @@ test("19b / M28 making a post: options, edit, versions, attach to card", async (
     "href",
     /\/studio\/v-1$/,
   );
+});
+
+/** Google Fonts stand-in: the brand fonts drawn with our own woff2 files, so exports can wait for real fonts. */
+async function serveBrandFonts(page: Page) {
+  const face = (origin: string, family: string, weight: number, file: string) =>
+    `/* latin */ @font-face { font-family: '${family}'; font-style: normal; font-weight: ${weight}; src: url(${origin}/fonts/${file}) format('woff2'); }`;
+  await page.route("https://fonts.googleapis.com/**", (r) => {
+    const origin = new URL(page.url()).origin;
+    return r.fulfill({
+      status: 200,
+      contentType: "text/css",
+      body: [
+        face(origin, "Fraunces", 500, "BDOGrotesk-Medium.woff2"),
+        face(origin, "Inter Tight", 400, "BDOGrotesk-Regular.woff2"),
+      ].join("\n"),
+    });
+  });
+}
+
+const pngSize = (b: Buffer) => ({ w: b.readUInt32BE(16), h: b.readUInt32BE(20) });
+
+test("19g Download: ZIP with alt text and caption, PDF, Copy for Figma; card drawer too", async ({
+  page,
+  context,
+}, info) => {
+  const s = await setup(page);
+  await serveBrandFonts(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const phone = isPhone(page);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  if (phone) {
+    await page.getByRole("button", { name: "Use this one" }).click();
+    await page.getByRole("button", { name: "Next: check" }).click();
+  }
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const dl = page.getByRole("dialog", { name: "Download" });
+  await expect(dl.getByRole("radio", { name: /ZIP of PNGs/ })).toBeChecked();
+  await expect(dl.getByText("4 slides, 1080 × 1350, for Instagram")).toBeVisible();
+  await expect(dl.getByText("Coming soon")).toBeVisible();
+  await expect(
+    dl.getByRole("checkbox", { name: "Alt text for each slide (text file)" }),
+  ).toBeChecked();
+  await expect(
+    dl.getByRole("checkbox", { name: "Caption and hashtags (text file)" }),
+  ).toBeChecked();
+  await settle(page);
+  await noSidewaysScroll(page);
+  if (phone) await tapTargetsOk(page);
+  await expect(dl).toHaveScreenshot(`studio-download-${info.project.name}.png`);
+
+  // ZIP: 4 PNGs at full size, the alt text and the card's caption.
+  const [zip] = await Promise.all([
+    page.waitForEvent("download"),
+    dl.getByRole("button", { name: "Download ZIP" }).click(),
+  ]);
+  expect(zip.suggestedFilename()).toBe("myth-vs-fact-glp-1-is-a-shortcut.zip");
+  const files = unzipSync(new Uint8Array(readFileSync((await zip.path())!)));
+  const base = "myth-vs-fact-glp-1-is-a-shortcut";
+  expect(Object.keys(files).sort()).toEqual(
+    [1, 2, 3, 4]
+      .map((n) => `${base}-${n}.png`)
+      .concat([`${base}-alt-text.txt`, `${base}-caption.txt`])
+      .sort(),
+  );
+  expect(pngSize(Buffer.from(files[`${base}-1.png`]))).toEqual({ w: 1080, h: 1350 });
+  expect(new TextDecoder().decode(files[`${base}-alt-text.txt`])).toMatch(/^Slide 1 of 4: /);
+  expect(new TextDecoder().decode(files[`${base}-caption.txt`])).toBe(
+    "Three myths about GLP-1, cleared up by our clinicians.\n",
+  );
+  await expect(page.getByText("Downloaded")).toBeVisible();
+  await expect(dl).toHaveCount(0);
+
+  // PDF: one page per slide (the text files follow it as their own downloads).
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await dl.getByText("PDF", { exact: true }).click();
+  await dl.getByRole("checkbox", { name: "Alt text for each slide (text file)" }).uncheck();
+  await dl.getByRole("checkbox", { name: "Caption and hashtags (text file)" }).uncheck();
+  const [pdf] = await Promise.all([
+    page.waitForEvent("download"),
+    dl.getByRole("button", { name: "Download PDF" }).click(),
+  ]);
+  expect(pdf.suggestedFilename()).toBe(`${base}.pdf`);
+  const doc = await PDFDocument.load(readFileSync((await pdf.path())!));
+  expect(doc.getPageCount()).toBe(4);
+
+  // Copy for Figma: every slide, as named groups with real text, on the clipboard.
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await dl.getByText("Copy for Figma", { exact: true }).click();
+  await expect(dl.getByText("Also include")).toHaveCount(0);
+  await dl.getByRole("button", { name: "Copy for Figma" }).click();
+  await expect(page.getByText("Copied. Paste it into Figma (⌘V or Ctrl+V).")).toBeVisible();
+  const svg = await page.evaluate(() => navigator.clipboard.readText());
+  expect(svg).toMatch(/^<svg /);
+  expect(svg).toContain('<g id="Slide 4"');
+  expect(svg).toContain("</tspan></text>");
+  expect(svg).not.toContain("@font-face");
+
+  // 09: the card drawer has Download beside Edit in Studio.
+  s.visuals[0].card_id = "k1";
+  await page.goto(appUrl("/calendar?date=2026-12-03&card=k1"));
+  const panel = page.getByRole("dialog", { name: /Myth vs fact/ });
+  await panel.getByRole("button", { name: "Download" }).click();
+  await expect(page.getByRole("dialog", { name: "Download" })).toBeVisible();
+});
+
+test("19g Download waits for the brand fonts: if they never load, nothing is exported", async ({
+  page,
+}) => {
+  await setup(page); // Google Fonts answers with an empty stylesheet
+  await ready(page, "/studio/new?card=k2");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  if (isPhone(page)) {
+    await page.getByRole("button", { name: "Use this one" }).click();
+    await page.getByRole("button", { name: "Next: check" }).click();
+  }
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const dl = page.getByRole("dialog", { name: "Download" });
+  // A TikTok cover: one picture.
+  await expect(dl.getByText("One picture, 1080 × 1920, for TikTok")).toBeVisible();
+  await dl.getByRole("button", { name: "Download PNG" }).click();
+  await expect(
+    page.getByText("The brand fonts didn’t load, so nothing was exported. Try again."),
+  ).toBeVisible({ timeout: 10_000 });
+  expect(downloads).toBe(0);
 });
 
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({
