@@ -591,8 +591,9 @@ export type WhatsNew = {
    */
   firstPull: Set<string>;
   /**
-   * "21 new posts · Hims moved up to #1 · new tag #dryjanuary". With the client's own accounts (2 Dec):
-   * "You: 2 new posts, up to #3 · 19 new competitor posts · …".
+   * One line per subject. No accounts of your own: ["21 new posts · Hims moved up to #1 · new tag
+   * #dryjanuary"]. With them (3 Dec, split so a competitor's tag never reads as yours): ["You: first pull",
+   * "Competitors: 13 new posts · Hims moved up to #1 · started using #polyglotlife"].
    */
   summary: string[];
   /** 18b: platforms not pulled this time (carried over): left out of the comparison. */
@@ -670,27 +671,25 @@ export function whatsNew(
   // Self-audit (2 Dec): "You" first (your new posts and your move), then the competitors only.
   const me = brands.find((b) => b.isSelf);
   const mine = (p: OverviewPost) => !!me && p.competitor_id === me.id;
-  const summary: string[] = [];
+  let you: string | null = null;
   if (me && firstPull.has(me.id)) {
     // Everything is "new" on a first pull: say so instead of counting it.
-    if (now.some(mine)) summary.push("You: first pull");
+    if (now.some(mine)) you = "You: first pull";
   } else if (me) {
     const n = fresh.filter(mine).length;
     const d = rankDelta.get(me.id);
     const moved = d ? `${d > 0 ? "up" : "down"} to #${rankNow.get(me.id)}` : "";
     const parts = [n ? plural(n, "new post") : "", moved].filter(Boolean);
-    if (parts.length) summary.push(`You: ${parts.join(", ")}`);
+    if (parts.length) you = `You: ${parts.join(", ")}`;
   }
-  summary.push(
-    plural(fresh.filter((p) => !mine(p)).length, me ? "new competitor post" : "new post"),
-  );
+  const theirs: string[] = [plural(fresh.filter((p) => !mine(p)).length, "new post")];
   const rivals = [...rankDelta].filter(([id]) => id !== me?.id);
   const newLeader = rivals.find(([id, d]) => d > 0 && rankNow.get(id) === 1);
   const biggestRise = rivals.filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1])[0];
   const mover = newLeader ?? biggestRise;
   if (mover) {
     const name = brands.find((b) => b.id === mover[0])?.name ?? "A brand";
-    summary.push(`${name} moved up to #${rankNow.get(mover[0])}`);
+    theirs.push(`${name} moved up to #${rankNow.get(mover[0])}`);
   }
 
   const oldTags = new Set(comparable.flatMap((p) => p.hashtags ?? []));
@@ -698,7 +697,10 @@ export function whatsNew(
   for (const p of now.filter((q) => !mine(q)))
     for (const t of p.hashtags ?? []) if (!oldTags.has(t)) counts.set(t, (counts.get(t) ?? 0) + 1);
   const tag = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-  if (tag) summary.push(`new tag #${tag[0]}`);
+  if (tag) theirs.push(me ? `started using #${tag[0]}` : `new tag #${tag[0]}`);
+  const summary = me
+    ? [...(you ? [you] : []), `Competitors: ${theirs.join(" · ")}`]
+    : [theirs.join(" · ")];
 
   return {
     newPostIds: new Set(fresh.map((p) => p.id)),

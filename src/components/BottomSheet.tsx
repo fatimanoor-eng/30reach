@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type PointerEvent } from "react";
 import { Button } from "./Button";
+import { CloseButton } from "./CloseButton";
 import type { ModalProps } from "./modal-types";
 import { useNativeModal } from "./useNativeModal";
 
@@ -7,7 +8,8 @@ const CLOSE_DISTANCE = 96; // px dragged down before letting go closes the sheet
 
 /**
  * Mobile bottom sheet (Figma M03): floating card, 12 px side/bottom margin, radius 24, drag handle,
- * full-width primary, Cancel as text. Closes on swipe down, tap on the dim area, or Esc.
+ * full-width primary, Cancel as text. Closes on the X (top right, 3 Dec), swipe down, tap on the dim area,
+ * or Esc.
  */
 export function BottomSheet({
   open,
@@ -63,7 +65,7 @@ export function BottomSheet({
       <div className="max-h-[85dvh] overflow-y-auto px-5 pb-5">
         {/* Drag area: handle + title. touch-none so the browser doesn't scroll instead. */}
         <div
-          className="-mx-5 cursor-grab touch-none px-5 pt-3"
+          className="relative -mx-5 cursor-grab touch-none px-5 pt-3"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -75,7 +77,7 @@ export function BottomSheet({
               {illustration}
             </div>
           )}
-          <h2 id={titleId} className={`text-heading ${center ? "text-center" : ""}`}>
+          <h2 id={titleId} className={`text-heading ${center ? "px-10 text-center" : "pr-10"}`}>
             {title}
           </h2>
         </div>
@@ -105,6 +107,9 @@ export function BottomSheet({
           )}
         </div>
       </div>
+      {/* The close X, top right (3 Dec). Last in the tab order, so opening a sheet still focuses its
+          first field or action, not the X. Outside the drag area, so pressing it never starts a drag. */}
+      <CloseButton onClick={onClose} className="absolute top-2 right-2" />
     </dialog>
   );
 }

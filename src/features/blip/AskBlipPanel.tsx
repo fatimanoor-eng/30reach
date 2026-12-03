@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronLeft, Info, Send, Square, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Info, Send, Square } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { BlipError, BlipIdle, BlipThinking } from "../../components/blip/BlipPoses";
+import { CloseButton } from "../../components/CloseButton";
 import { useNativeModal } from "../../components/useNativeModal";
 import {
   AI_COPY,
@@ -188,18 +189,19 @@ export function AskBlipPanel({
       className="m-0 h-screen w-full max-w-none bg-surface text-ink supports-[height:100dvh]:h-dvh md:ml-auto md:w-115 md:border-l md:border-line md:shadow-xl"
     >
       <div className="flex h-full flex-col">
-        {/* Header: desktop = Blip + title + ✕, then the "Reading" line; phone = ‹ Blip title / line. */}
+        {/* Header: Blip + title + the close X (every size, 3 Dec), then the "Reading" line; phones also keep
+            the ‹ back button of M25. */}
         <header className="border-b border-line pt-[env(safe-area-inset-top)] md:border-b-0 md:pt-0">
           <div className="flex items-center gap-2.5 py-2 pr-4 pl-1 md:justify-between md:px-6 md:pt-5 md:pb-4">
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Ask Blip"
+              aria-label="Back"
               className="inline-flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-soft md:hidden"
             >
               <ChevronLeft size={20} aria-hidden="true" />
             </button>
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <BlipIdle className="h-9.5 w-auto shrink-0 md:h-10" />
               <div className="min-w-0">
                 <h2 id={titleId} className="text-card">
@@ -212,14 +214,7 @@ export function AskBlipPanel({
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="-mr-2 hidden size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-soft hover:text-ink md:inline-flex"
-            >
-              <X size={20} aria-hidden="true" />
-            </button>
+            <CloseButton onClick={onClose} className="md:-mr-2" />
           </div>
           {pullDate && (
             <p className="hidden px-6 pb-4 mono-label whitespace-pre text-muted md:block">

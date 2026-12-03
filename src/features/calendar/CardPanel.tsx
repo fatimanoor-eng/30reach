@@ -557,7 +557,6 @@ export function CardPanel({
         onClose={requestClose}
         title={card ? `Post card: ${card.title}` : "New post"}
         backLabel="Calendar"
-        hideClose
         header={header}
         footer={footer}
       >

@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "../../components/Button";
+import { CloseButton } from "../../components/CloseButton";
 import { Drawer } from "../../components/Drawer";
 import { useNativeModal } from "../../components/useNativeModal";
 import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
@@ -200,13 +201,7 @@ function WideDialog({
               {description}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-11 text-body-sm text-muted hover:text-ink md:min-h-8"
-          >
-            Close
-          </button>
+          <CloseButton onClick={onClose} className="-mt-2 -mr-2" />
         </div>
         {children}
       </div>

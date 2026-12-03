@@ -29,6 +29,7 @@ export function WhatsNewBar({
 }: {
   latestPullId: string;
   previousStartedAt: string;
+  /** One line per subject ("You: …", "Competitors: …"). */
   summary: string[];
   /** 18b: platforms not pulled this time (carried over), left out of the comparison. */
   notPulled?: Platform[];
@@ -66,8 +67,13 @@ export function WhatsNewBar({
       <span className="rounded-sm bg-flash px-1.5 py-0.5 font-mono text-label text-ink uppercase">
         New since {formatShortDate(previousStartedAt)}
       </span>
+      {/* One line per subject (3 Dec): "You: …" apart from "Competitors: …". */}
       <p className="min-w-0 flex-1 text-body-sm">
-        {summary.join(" · ")}
+        {summary.map((line) => (
+          <span key={line} className="block">
+            {line}
+          </span>
+        ))}
         {notPulled.length > 0 && (
           <span className="block text-small text-sidebar-text">{notPulledNote(notPulled)}</span>
         )}

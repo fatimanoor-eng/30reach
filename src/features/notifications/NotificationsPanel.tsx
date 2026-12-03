@@ -5,6 +5,7 @@ import { PageHeader } from "../../app/PageHeader";
 import { Avatar } from "../../components/Avatar";
 import { BlipIdle } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
+import { CloseButton } from "../../components/CloseButton";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { SkeletonRows } from "../../components/Skeleton";
 import { initialsFor } from "../../lib/auth/domain";
@@ -32,9 +33,12 @@ type Tab = "all" | "mentions";
 export function NotificationsPanel({
   variant = "popover",
   onNavigate,
+  onClose,
 }: {
   variant?: "popover" | "page";
   onNavigate?: () => void;
+  /** The popover's close X (3 Dec). */
+  onClose?: () => void;
 }) {
   const list = useNotifications();
   const markRead = useMarkRead();
@@ -195,11 +199,18 @@ export function NotificationsPanel({
             </span>
           )}
         </div>
-        {unread > 0 && (
-          <button type="button" onClick={markAll} className="text-small text-muted hover:text-ink">
-            Mark all as read
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {unread > 0 && (
+            <button
+              type="button"
+              onClick={markAll}
+              className="text-small text-muted hover:text-ink"
+            >
+              Mark all as read
+            </button>
+          )}
+          {onClose && <CloseButton onClick={onClose} className="-my-2 -mr-3" />}
+        </div>
       </div>
       <div className="border-b border-line">{tabs}</div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{body}</div>

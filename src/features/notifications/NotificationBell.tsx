@@ -107,7 +107,7 @@ export function NotificationBell({ className = "" }: { className?: string }) {
             style={{ left, width: WIDTH, maxWidth: `calc(100vw - ${left + 16}px)` }}
             className="fixed top-4 z-50 flex max-h-[min(720px,calc(100dvh-2rem))] flex-col overflow-hidden rounded-dialog border border-line bg-surface text-ink shadow-xl outline-none"
           >
-            <NotificationsPanel onNavigate={() => setOpen(false)} />
+            <NotificationsPanel onNavigate={() => setOpen(false)} onClose={() => setOpen(false)} />
           </div>,
           document.body,
         )}

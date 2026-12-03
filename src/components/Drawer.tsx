@@ -1,5 +1,6 @@
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useEffect, useId, type ReactNode } from "react";
+import { CloseButton } from "./CloseButton";
 import { useNativeModal } from "./useNativeModal";
 
 /**
@@ -10,8 +11,8 @@ import { useNativeModal } from "./useNativeModal";
  * On mobile it's a full-screen page. Header (title + close) and footer (actions) stay put; the body scrolls.
  * Native <dialog>: focus trap, Esc and inert page for free.
  * `header` replaces the plain title (09 card detail: meta line + editable title); `title` then names
- * the dialog for screen readers. `backLabel` shows "‹ {backLabel}" instead of ✕ on mobile (M08).
- * `hideClose` drops the ✕ (09 has none in Figma: Esc, the dimmed page or "‹ back" on mobile close it).
+ * the dialog for screen readers. `backLabel` adds "‹ {backLabel}" above the header on mobile (M08).
+ * Every drawer has the close X top right, phones too (3 Dec); Esc and the dimmed page still close it.
  * `wide` = 600 px instead of 480 (10 Plan {month}).
  */
 export function Drawer({
@@ -23,7 +24,6 @@ export function Drawer({
   footer,
   header,
   backLabel,
-  hideClose = false,
   wide = false,
 }: {
   open: boolean;
@@ -34,7 +34,6 @@ export function Drawer({
   footer?: ReactNode;
   header?: ReactNode;
   backLabel?: string;
-  hideClose?: boolean;
   wide?: boolean;
 }) {
   const titleId = useId();
@@ -90,16 +89,7 @@ export function Drawer({
               </>
             )}
           </div>
-          {!hideClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className={`-mt-2 -mr-2 size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-soft hover:text-ink ${backLabel ? "hidden md:inline-flex" : "inline-flex"}`}
-            >
-              <X size={20} aria-hidden="true" />
-            </button>
-          )}
+          <CloseButton onClick={onClose} className="-mt-2 -mr-2" />
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-7">{children}</div>
         {footer && (

@@ -304,7 +304,7 @@ describe("whatsNew (05e)", () => {
     expect([...w.newPostIds].sort()).toEqual(["n1", "n2"]);
     expect(w.rankDelta.get("hims")).toBe(1);
     expect(w.rankDelta.get("hers")).toBe(-1);
-    expect(w.summary).toEqual(["2 new posts", "Hims moved up to #1", "new tag #dryjanuary"]);
+    expect(w.summary).toEqual(["2 new posts · Hims moved up to #1 · new tag #dryjanuary"]);
   });
 });
 

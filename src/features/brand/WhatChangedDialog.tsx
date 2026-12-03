@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { BlipIdle } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
+import { CloseButton } from "../../components/CloseButton";
 import { Drawer } from "../../components/Drawer";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { useNativeModal } from "../../components/useNativeModal";
@@ -253,6 +254,7 @@ function ChangesModal({
               {description}
             </p>
           </div>
+          <CloseButton onClick={onClose} className="-mt-2 -mr-2" />
         </div>
         {children}
       </div>

@@ -167,10 +167,10 @@ describe("What's new with You (06e)", () => {
       "2026-11-16T20:00:00Z",
       brands,
     );
+    // 3 Dec: one line for you, one for the competitors (their new tag never reads as yours).
     expect(out.summary).toEqual([
       "You: 2 new posts, up to #1",
-      "1 new competitor post",
-      "new tag #new",
+      "Competitors: 1 new post · started using #new",
     ]);
   });
   it("on your first pull: 'First pull', never a move up from last place (Duolingo, 3 Dec)", async () => {
@@ -197,6 +197,7 @@ describe("What's new with You (06e)", () => {
     expect(out.rankDelta.has("me")).toBe(false);
     expect(out.rankDeltaBy.rate.has("me")).toBe(false);
     expect(out.summary[0]).toBe("You: first pull");
+    expect(out.summary[1]).toMatch(/^Competitors: /);
     expect(out.firstPull.has("hims")).toBe(false);
   });
 });
@@ -236,6 +237,6 @@ describe("What's new after a longer pull (90-day range, 3 Dec)", () => {
     );
     expect([...out.newPostIds]).toEqual(["r-new"]);
     expect(out.rankDelta.size).toBe(0);
-    expect(out.summary).toContain("1 new competitor post");
+    expect(out.summary).toContain("Competitors: 1 new post");
   });
 });
