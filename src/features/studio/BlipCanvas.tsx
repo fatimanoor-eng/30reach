@@ -12,6 +12,7 @@ import {
   ApproveButton,
   ChecksList,
   MarkPostedButton,
+  RequestChangesButton,
   ReviewNote,
   SendForReviewButton,
   StatusPill,
@@ -197,36 +198,56 @@ export function BlipCanvas({
       <ReviewNote row={row} />
       <ChecksList rows={checkRows.rows} onRetry={checkRows.retry} />
 
-      <div className="flex flex-col gap-2">
-        {review.askedMe && <ApproveButton row={row} fullWidth />}
-        {review.approved && <MarkPostedButton row={row} fullWidth />}
-        {review.approved || review.locked ? null : row.card_id ? (
-          <Link to={path(`/calendar?card=${row.card_id}`)} className={ghost}>
-            <CalendarPlus size={16} aria-hidden="true" />
-            Open card
-          </Link>
-        ) : (
-          <Button
-            fullWidth
-            icon={<CalendarPlus size={16} aria-hidden="true" />}
-            onClick={() => setPickCard(true)}
-            disabled={attach.isPending}
+      {review.reviewer ? (
+        // Review flow (3 Dec): the person asked answers; never two primary buttons, no Attach / Send.
+        <div className="flex flex-col gap-2">
+          <ApproveButton row={row} fullWidth />
+          <RequestChangesButton row={row} fullWidth />
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 text-body-sm text-muted hover:text-ink md:min-h-10"
+            onClick={() => setDownloadOpen(true)}
           >
-            {attach.isPending ? "Attaching…" : "Attach to a card"}
-          </Button>
-        )}
-        {!review.approved && !review.locked && <SendForReviewButton row={row} fullWidth />}
-        {!review.locked && (
-          <Link to={path(`/studio/${row.id}${chatId ? `?chat=${chatId}` : ""}`)} className={ghost}>
-            <Pencil size={16} aria-hidden="true" />
-            Edit by hand
-          </Link>
-        )}
-        <button type="button" className={ghost} onClick={() => setDownloadOpen(true)}>
-          <Download size={16} aria-hidden="true" />
-          Download
-        </button>
-      </div>
+            <Download size={16} aria-hidden="true" />
+            Download
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {review.approved && <MarkPostedButton row={row} fullWidth />}
+          {review.approved || review.locked ? null : row.card_id ? (
+            <Link to={path(`/calendar?card=${row.card_id}`)} className={ghost}>
+              <CalendarPlus size={16} aria-hidden="true" />
+              Open card
+            </Link>
+          ) : (
+            <Button
+              fullWidth
+              icon={<CalendarPlus size={16} aria-hidden="true" />}
+              onClick={() => setPickCard(true)}
+              disabled={attach.isPending}
+            >
+              {attach.isPending ? "Attaching…" : "Attach to a card"}
+            </Button>
+          )}
+          {!review.approved && !review.locked && review.canSend && (
+            <SendForReviewButton row={row} fullWidth />
+          )}
+          {!review.locked && (
+            <Link
+              to={path(`/studio/${row.id}${chatId ? `?chat=${chatId}` : ""}`)}
+              className={ghost}
+            >
+              <Pencil size={16} aria-hidden="true" />
+              Edit by hand
+            </Link>
+          )}
+          <button type="button" className={ghost} onClick={() => setDownloadOpen(true)}>
+            <Download size={16} aria-hidden="true" />
+            Download
+          </button>
+        </div>
+      )}
 
       <ModalPresence open={versionsOpen}>
         <VersionsDrawer

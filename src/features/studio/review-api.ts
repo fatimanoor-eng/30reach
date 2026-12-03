@@ -6,6 +6,7 @@ import { callFunction } from "../../lib/pulls/api";
 import { supabase } from "../../lib/supabase";
 import { cardReviewsKey, type ReviewKind } from "../comments/card-comments-api";
 import { type NewVisual, visualKey, type VisualRow } from "./studio-api";
+import type { ClientReview } from "./posts-logic";
 import type { VisualSpec } from "./visual-spec";
 
 export type VisualStatus = VisualRow["status"];
@@ -27,6 +28,8 @@ export type VisualReview = {
   reviewer_id: string;
   kind: ReviewKind;
   note: string | null;
+  /** Who asked (review flow: "Fatima asked: '…'"). */
+  requested_by?: string | null;
   requested_at: string;
   done_at: string | null;
 };
@@ -41,12 +44,51 @@ export function useVisualReviews(visualId: string | undefined) {
     queryFn: async (): Promise<VisualReview[]> => {
       const { data, error } = await supabase
         .from("visual_reviews")
-        .select("id, reviewer_id, kind, note, requested_at, done_at")
+        .select("id, reviewer_id, kind, note, requested_by, requested_at, done_at")
         .eq("visual_id", visualId!)
         .order("requested_at", { ascending: false });
       // Before the migration the table isn't there: nobody was asked.
       if (error) return [];
       return (data ?? []) as VisualReview[];
+    },
+  });
+}
+
+/**
+ * The Posts view (review flow): this client's posts, newest change first (every column: safe before the
+ * migration), and their review rows in one go (who was asked, who asked).
+ */
+export function useClientPosts(clientId: string | undefined) {
+  return useQuery({
+    queryKey: ["visuals", "posts", clientId],
+    enabled: !!clientId,
+    queryFn: async (): Promise<VisualRow[]> => {
+      const { data, error } = await supabase
+        .from("visuals")
+        .select("*")
+        .eq("client_id", clientId!)
+        .order("updated_at", { ascending: false })
+        .limit(200);
+      if (error) throw error;
+      return (data ?? []) as VisualRow[];
+    },
+  });
+}
+
+export function useClientReviews(clientId: string | undefined) {
+  return useQuery({
+    queryKey: ["visual_reviews", "client", clientId],
+    enabled: !!clientId,
+    queryFn: async (): Promise<ClientReview[]> => {
+      const { data, error } = await supabase
+        .from("visual_reviews")
+        .select(
+          "id, visual_id, reviewer_id, kind, note, requested_by, requested_at, done_at, visual:visuals!inner(client_id)",
+        )
+        .eq("visual.client_id", clientId!);
+      // Before the migration the table isn't there: nobody was asked.
+      if (error) return [];
+      return (data ?? []) as unknown as ClientReview[];
     },
   });
 }
@@ -64,7 +106,14 @@ export async function sendVisual(
     p_kind: kind,
     p_note: note.trim() || null,
   });
-  if (error) throw new Error(error.message?.includes("visual_posted") ? "visual_posted" : "failed");
+  if (error)
+    throw new Error(
+      error.message?.includes("visual_posted")
+        ? "visual_posted"
+        : error.message?.includes("reviewer_cannot_send")
+          ? "reviewer_cannot_send"
+          : "failed",
+    );
   return Number(data ?? 0);
 }
 
@@ -102,7 +151,18 @@ export function useReviewActions(row: Pick<VisualRow, "id" | "card_id"> | undefi
       await after(row!.id);
     },
   });
-  return { approve, posted };
+  // Review flow (3 Dec): back to the author with a note (required).
+  const changes = useMutation({
+    mutationFn: async (note: string) => {
+      const { error } = await supabase.rpc("request_visual_changes", {
+        p_visual: row!.id,
+        p_note: note.trim(),
+      });
+      if (error) throw error;
+      await after(row!.id);
+    },
+  });
+  return { approve, posted, changes };
 }
 
 /** "Make a copy" of a posted (locked) post: a new draft with the same design, not on any card. */

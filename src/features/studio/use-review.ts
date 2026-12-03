@@ -14,7 +14,15 @@ import {
   type VisualChecks,
   visualDraft,
 } from "./review-api";
-import { altOnEverySlide, askedMe, checksList, type Names, statusLine } from "./review-logic";
+import {
+  altOnEverySlide,
+  askedLine,
+  askedMe,
+  checksList,
+  myRequest,
+  type Names,
+  statusLine,
+} from "./review-logic";
 import { visualKey, type VisualRow } from "./studio-api";
 import type { VisualSpec } from "./visual-spec";
 
@@ -33,6 +41,9 @@ export function useReview(row: VisualRow) {
   const names = useNames();
   const { user } = useAuth();
   const list = reviews.data ?? [];
+  const me = user?.id ?? null;
+  // Review flow (3 Dec): the person asked gets the review screen (Approve · Request changes · comments).
+  const request = row.status === "in_review" ? myRequest(list, me) : null;
   return {
     status: row.status,
     locked: row.status === "posted",
@@ -42,8 +53,16 @@ export function useReview(row: VisualRow) {
       names,
       approvedBy: row.approved_by,
       approvedAt: row.approved_at,
+      changesBy: row.changes_by,
     }),
-    askedMe: row.status === "in_review" && askedMe(list, user?.id),
+    askedMe: row.status === "in_review" && askedMe(list, me),
+    /** This person was asked (approve or have a look) and hasn't answered: the review screen. */
+    reviewer: !!request,
+    request,
+    /** "Fatima asked: '…'" while it's in review. */
+    asked: row.status === "in_review" ? askedLine(list, names, me) : null,
+    /** Reviewers answer; they never send it back (the database refuses too). */
+    canSend: !request && !(row.status === "changes_requested" && row.changes_by === me),
     names,
   };
 }

@@ -43,6 +43,7 @@ const TABLES = [
   "visuals", // Studio S2
   "visual_versions",
   "visual_reviews", // Studio S4
+  "visual_comments", // review flow (3 Dec)
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 
@@ -146,6 +147,7 @@ const RPCS = {
   send_visual: { p_visual: NO_SUCH_ID, p_people: [NO_SUCH_ID], p_kind: "look" }, // Studio S4
   approve_visual: { p_visual: NO_SUCH_ID },
   mark_visual_posted: { p_visual: NO_SUCH_ID },
+  request_visual_changes: { p_visual: NO_SUCH_ID, p_note: "x" }, // review flow (3 Dec)
 };
 for (const [fn, args] of Object.entries(RPCS)) {
   const { status, body } = await call("POST", `/rest/v1/rpc/${fn}`, {

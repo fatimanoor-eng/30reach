@@ -17,6 +17,7 @@ import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
 import { useAssetUrls, useBrandAssets, type BrandAsset } from "../brand/brand-api";
 import { type CalendarCard } from "../calendar/calendar-ui";
 import { useCalendarCard } from "../calendar/cards-api";
+import { CardComments } from "../comments/CardComments";
 import { AttachDialog } from "./AttachDialog";
 import { canvasChecks } from "./blip-logic";
 import { layoutVisual } from "./render/layout";
@@ -30,6 +31,7 @@ import {
 } from "./StudioReview";
 import { useChecksRows, useReview } from "./use-review";
 import { DownloadDialog } from "./DownloadDialog";
+import { ReviewScreen } from "./ReviewScreen";
 import {
   addSlide,
   applyOption,
@@ -115,6 +117,8 @@ function Maker({ row }: { row: VisualRow }) {
   // from the hand-edited version: the chat reloads the post).
   const [params] = useSearchParams();
   const fromChat = params.get("chat");
+  // A comment notification (?comment=): the comment is marked; on phones it opens on the Check step.
+  const highlight = params.get("comment");
   const chatPath =
     fromChat && /^[0-9a-f-]{36}$/i.test(fromChat) ? path(`/studio/chat/${fromChat}`) : null;
 
@@ -136,7 +140,10 @@ function Maker({ row }: { row: VisualRow }) {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [pickCard, setPickCard] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  // Phones: an approved or posted post (or a comment link) opens on the Check step, where its actions are.
+  const [pickedStep, setStep] = useState<1 | 2 | 3 | null>(null);
+  const step: 1 | 2 | 3 =
+    pickedStep ?? (highlight || row.status === "approved" || row.status === "posted" ? 3 : 1);
 
   const assets = useBrandAssets(clientId);
   const photos = (assets.data ?? []).filter((a) => a.kind === "photo").slice(0, 8);
@@ -264,17 +271,18 @@ function Maker({ row }: { row: VisualRow }) {
     ) : (
       <>
         {review.askedMe && <ApproveButton row={row} fullWidth={!tabletUp} />}
-        {/* 19j: Download · Send for review · Attach to card; M28c: Attach, Send for review, Download. */}
+        {/* 19j: Download · Send for review · Attach to card; M28c: Attach, Send for review, Download.
+            Review flow: whoever asked for changes never sends it back (canSend). */}
         {tabletUp ? (
           <>
             {downloadButton}
-            <SendForReviewButton row={row} placement="below" />
+            {review.canSend && <SendForReviewButton row={row} placement="below" />}
             {attachButton}
           </>
         ) : (
           <>
             {attachButton}
-            <SendForReviewButton row={row} fullWidth />
+            {review.canSend && <SendForReviewButton row={row} fullWidth />}
             {downloadButton}
           </>
         )}
@@ -311,6 +319,38 @@ function Maker({ row }: { row: VisualRow }) {
         />
       </ModalPresence>
     </>
+  );
+
+  // Review flow (3 Dec): the person asked gets the review screen instead of the editor.
+  if (review.reviewer)
+    return (
+      <ReviewScreen
+        row={row}
+        spec={spec}
+        meta={meta}
+        caption={card.data?.caption}
+        checks={checksBlock}
+        highlight={highlight}
+        onDownload={() => setDownloadOpen(true)}
+        modals={modals}
+      />
+    );
+
+  // Comments on the post (review flow): the same thread the reviewer sees.
+  const commentsCard = (
+    <section
+      aria-labelledby="maker-comments"
+      className="rounded-card border border-line bg-surface p-5"
+    >
+      <h2 id="maker-comments" className="mb-4 mono-label">
+        Comments
+      </h2>
+      <CardComments
+        visualId={row.id}
+        highlight={highlight}
+        variant={tabletUp ? "panel" : "sheet"}
+      />
+    </section>
   );
 
   const why = <WhyCard why={row.why} />;
@@ -369,7 +409,7 @@ function Maker({ row }: { row: VisualRow }) {
             onClick={(e) => {
               if (step > 1) {
                 e.preventDefault();
-                setStep((s) => (s - 1) as 1 | 2);
+                setStep((step - 1) as 1 | 2);
               }
             }}
             className="inline-flex min-h-11 items-center gap-1 text-body-sm text-muted"
@@ -405,6 +445,8 @@ function Maker({ row }: { row: VisualRow }) {
           ))}
           <span className="ml-auto mono-label">Step {step} of 3</span>
         </div>
+        {/* Review flow: what the reviewer said stays in view while the author edits. */}
+        {row.status === "changes_requested" && <ReviewNote row={row} className="mb-4" />}
 
         {step === 1 && (
           <div className="flex flex-col gap-4">
@@ -468,9 +510,10 @@ function Maker({ row }: { row: VisualRow }) {
                 </span>
               </span>
             </div>
-            <ReviewNote row={row} />
+            {row.status !== "changes_requested" && <ReviewNote row={row} />}
             <div className="rounded-card border border-line bg-surface p-4">{checksBlock}</div>
             {reviewActions}
+            {commentsCard}
           </div>
         )}
         {modals}
@@ -594,6 +637,7 @@ function Maker({ row }: { row: VisualRow }) {
           <div className="border-t border-line pt-5">{checksBlock}</div>
         </section>
       </div>
+      <div className="mt-4">{commentsCard}</div>
       {modals}
     </>
   );

@@ -33,7 +33,12 @@ export type VisualRow = {
     } | null;
     pillar: string | null;
   } | null;
-  status: "draft" | "in_review" | "approved" | "posted";
+  status: "draft" | "in_review" | "changes_requested" | "approved" | "posted";
+  /** Review flow (3 Dec): "Changes requested by Hamza: '…'". Missing before the migration. */
+  changes_by?: string | null;
+  changes_at?: string | null;
+  changes_note?: string | null;
+  created_by?: string | null;
   /** S4 (3 Dec): who approved it, when, and their note (19k). Missing before the migration. */
   approved_by?: string | null;
   approved_at?: string | null;

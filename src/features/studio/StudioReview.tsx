@@ -13,13 +13,26 @@ import { initialsFor } from "../../lib/auth/domain";
 import { useClientPath } from "../../lib/useClient";
 import { SendCard } from "../comments/SendCard";
 import { copyVisual, useReviewActions } from "./review-api";
-import { approvedLine, type CheckRow, POSTED_LINE } from "./review-logic";
+import { approvedLine, changesLine, type CheckRow, POSTED_LINE } from "./review-logic";
 import { visualKey, type VisualRow } from "./studio-api";
 import { useReview } from "./use-review";
 
-/** 19j / 19k pill: grey dot for Draft / In review, dark with a Flash dot once approved. */
+/** 19j / 19k pill: grey dot for Draft, amber In review, red Changes requested, dark with a Flash dot once approved. */
 export function StatusPill({ row, extra }: { row: VisualRow; extra?: ReactNode }) {
   const { line, status } = useReview(row);
+  return <StatusPillView status={status} line={line} extra={extra} />;
+}
+
+/** The pill itself (the Posts view works out the lines for every post at once). */
+export function StatusPillView({
+  status,
+  line,
+  extra,
+}: {
+  status: VisualRow["status"];
+  line: string;
+  extra?: ReactNode;
+}) {
   const dark = status === "approved" || status === "posted";
   return (
     <span
@@ -27,7 +40,7 @@ export function StatusPill({ row, extra }: { row: VisualRow; extra?: ReactNode }
     >
       <span
         aria-hidden="true"
-        className={`size-1.5 rounded-full ${dark ? "bg-flash" : status === "in_review" ? "bg-amber" : "bg-muted"}`}
+        className={`size-1.5 shrink-0 rounded-full ${dark ? "bg-flash" : status === "in_review" ? "bg-amber" : status === "changes_requested" ? "bg-spark" : "bg-muted"}`}
       />
       <span>
         {line}
@@ -37,16 +50,35 @@ export function StatusPill({ row, extra }: { row: VisualRow; extra?: ReactNode }
   );
 }
 
-/** 19k: "Ryan approved it: “…”. Editing now makes a new version and asks again." · posted: locked. */
+/**
+ * The line on the post (19k + review flow, 3 Dec): "Fatima asked: '…'" (in review) · "Changes requested by
+ * Hamza: '…'" · "Hamza approved: '…'. Editing now…" · posted: locked, with Make a copy.
+ */
 export function ReviewNote({ row, className = "" }: { row: VisualRow; className?: string }) {
-  const { names } = useReview(row);
+  const { names, asked } = useReview(row);
   const navigate = useNavigate();
   const path = useClientPath();
   const queryClient = useQueryClient();
   const toast = useToast();
   const [copying, setCopying] = useState(false);
-  if (row.status !== "approved" && row.status !== "posted") return null;
-  const who = row.approved_by ? names.get(row.approved_by) : null;
+  const by =
+    row.status === "approved"
+      ? row.approved_by
+      : row.status === "changes_requested"
+        ? row.changes_by
+        : null;
+  const text =
+    row.status === "posted"
+      ? POSTED_LINE
+      : row.status === "approved"
+        ? approvedLine({ approvedBy: row.approved_by, note: row.approval_note, names })
+        : row.status === "changes_requested"
+          ? `${changesLine({ by: row.changes_by, note: row.changes_note, names })} Edit it, then send it for review again.`
+          : row.status === "in_review"
+            ? asked
+            : null;
+  if (!text) return null;
+  const who = by ? names.get(by) : null;
   async function copy() {
     setCopying(true);
     try {
@@ -61,16 +93,10 @@ export function ReviewNote({ row, className = "" }: { row: VisualRow; className?
   }
   return (
     <div
-      className={`flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 ${className}`}
+      className={`flex flex-wrap items-center gap-3 rounded-card border px-4 py-3 ${row.status === "changes_requested" ? "border-spark/40 bg-spark-tint" : "border-line bg-surface"} ${className}`}
     >
-      {row.status === "approved" && who && (
-        <Avatar initials={initialsFor(who, "")} tone="user" size="md" />
-      )}
-      <p className="min-w-0 flex-1 text-body-sm">
-        {row.status === "posted"
-          ? POSTED_LINE
-          : approvedLine({ approvedBy: row.approved_by, note: row.approval_note, names })}
-      </p>
+      {who && <Avatar initials={initialsFor(who, "")} tone="user" size="md" />}
+      <p className="min-w-0 flex-1 text-body-sm">{text}</p>
       {row.status === "posted" && (
         <Button variant="secondary" onClick={() => void copy()} disabled={copying}>
           {copying ? "Copying…" : "Make a copy"}
@@ -130,7 +156,7 @@ export function ApproveButton({ row, fullWidth = false }: { row: VisualRow; full
         open={open}
         onClose={() => !approve.isPending && setOpen(false)}
         title="Approve this post?"
-        description="Add a note if you like. Editing it later sends it back for review."
+        description="Add a note if you like: the person who sent it sees it. Editing it later sends it back for review."
         primary={{
           label: approve.isPending ? "Approving…" : "Approve",
           disabled: approve.isPending,
@@ -152,6 +178,58 @@ export function ApproveButton({ row, fullWidth = false }: { row: VisualRow; full
           onChange={(e) => setNote(e.target.value)}
           placeholder="A note (optional), e.g. Love the dark cover."
           aria-label="Note (optional)"
+          className="w-full rounded-control border border-line bg-surface px-3.5 py-2.5 text-body-sm outline-none placeholder:text-muted focus:border-ink"
+        />
+      </ResponsiveDialog>
+    </>
+  );
+}
+
+/** Review flow (3 Dec): back to the author with a note (required): "Changes requested by Hamza: '…'". */
+export function RequestChangesButton({
+  row,
+  fullWidth = false,
+}: {
+  row: VisualRow;
+  fullWidth?: boolean;
+}) {
+  const { changes } = useReviewActions(row);
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const ready = note.trim().length > 0;
+  return (
+    <>
+      <Button variant="secondary" fullWidth={fullWidth} onClick={() => setOpen(true)}>
+        Request changes
+      </Button>
+      <ResponsiveDialog
+        open={open}
+        onClose={() => !changes.isPending && setOpen(false)}
+        title="Request changes?"
+        description="It goes back to the person who sent it, with your note. They edit it and send it again."
+        primary={{
+          label: changes.isPending ? "Sending…" : "Request changes",
+          disabled: changes.isPending || !ready,
+          onClick: () =>
+            changes.mutate(note, {
+              onSuccess: () => {
+                setOpen(false);
+                setNote("");
+                toast.show({ title: "Sent back with your note", pose: "success" });
+              },
+              onError: () =>
+                toast.show({ title: "Couldn’t send it back. Try again.", pose: "error" }),
+            }),
+        }}
+      >
+        <textarea
+          value={note}
+          maxLength={300}
+          rows={3}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="What should change? e.g. A darker cover, and a shorter headline."
+          aria-label="What should change"
           className="w-full rounded-control border border-line bg-surface px-3.5 py-2.5 text-body-sm outline-none placeholder:text-muted focus:border-ink"
         />
       </ResponsiveDialog>

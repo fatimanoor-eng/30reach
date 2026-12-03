@@ -22,10 +22,15 @@ export function statusLine(
     names: Names;
     approvedBy?: string | null;
     approvedAt?: string | null;
+    changesBy?: string | null;
     now?: number;
   },
 ): string {
   if (status === "posted") return "Posted";
+  if (status === "changes_requested") {
+    const who = (o.changesBy && o.names.get(o.changesBy)) || "";
+    return who ? `Changes requested · ${who}` : "Changes requested";
+  }
   if (status === "approved") {
     const who = (o.approvedBy && o.names.get(o.approvedBy)) || "";
     const when = o.approvedAt ? editedAgo(o.approvedAt, o.now).replace(/^edited /, "") : "";
@@ -43,15 +48,49 @@ export function statusLine(
 export const askedMe = (reviews: readonly VisualReview[], me: string | null | undefined) =>
   !!me && reviews.some((r) => !r.done_at && r.kind === "approve" && r.reviewer_id === me);
 
-/** 19k: "Ryan approved it: “Love the dark cover.” Editing now makes a new version and asks again." */
+/** The open request on this post for this person (approve or have a look): the review screen. */
+export const myRequest = (reviews: readonly VisualReview[], me: string | null | undefined) =>
+  (me && reviews.find((r) => !r.done_at && r.reviewer_id === me)) || null;
+
+const quoted = (note: string | null | undefined) => {
+  const t = note?.replace(/\s+/g, " ").trim();
+  return t ? `: “${t}”` : ".";
+};
+
+/**
+ * 19k + review flow (3 Dec): "Hamza approved: “Love the dark cover.” Editing now makes a new version and asks
+ * again."
+ */
 export function approvedLine(o: {
   approvedBy?: string | null;
   note?: string | null;
   names: Names;
 }): string {
-  const who = (o.approvedBy && o.names.get(o.approvedBy)) || "It was";
-  const note = o.note?.trim();
-  return `${who === "It was" ? "It was approved" : `${who} approved it`}${note ? `: “${note}”` : "."} Editing now makes a new version and asks again.`;
+  const who = o.approvedBy && o.names.get(o.approvedBy);
+  return `${who ? `${who} approved` : "Approved"}${quoted(o.note)} Editing now makes a new version and asks again.`;
+}
+
+/** Review flow: "Changes requested by Hamza: “Darker cover.”" (the author edits, then sends it again). */
+export function changesLine(o: { by?: string | null; note?: string | null; names: Names }): string {
+  const who = o.by && o.names.get(o.by);
+  return `Changes requested${who ? ` by ${who}` : ""}${quoted(o.note)}`;
+}
+
+/**
+ * Review flow: the requester's note while it's in review: "Fatima asked: “Check the cover.”" (the newest open
+ * request with a note; for the reviewer, their own request). Null when nobody wrote one.
+ */
+export function askedLine(
+  reviews: readonly VisualReview[],
+  names: Names,
+  me?: string | null,
+): string | null {
+  const open = reviews.filter((r) => !r.done_at && r.note?.trim());
+  const mine = me ? open.find((r) => r.reviewer_id === me) : undefined;
+  const r = mine ?? open[0];
+  if (!r) return null;
+  const who = (r.requested_by && names.get(r.requested_by)) || "Someone";
+  return `${who} asked${quoted(r.note)}`;
 }
 
 export const POSTED_LINE =

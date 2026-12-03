@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { type ClientReview, filters, inFilter, waitingForMe } from "./posts-logic";
+
+const ME = "u-me";
+const row = (id: string, status: string, o: Record<string, unknown> = {}) =>
+  ({ id, status, created_by: "u-other", changes_by: null, ...o }) as never;
+const rev = (visual_id: string, o: Partial<ClientReview> = {}): ClientReview => ({
+  id: `r-${visual_id}`,
+  visual_id,
+  reviewer_id: ME,
+  kind: "approve",
+  note: null,
+  requested_by: "u-other",
+  requested_at: "2026-12-03T10:00:00Z",
+  done_at: null,
+  ...o,
+});
+
+describe("Posts view filters (review flow)", () => {
+  it("waiting for me: asked and not answered, or my post back with changes", () => {
+    expect(waitingForMe(row("a", "in_review"), [rev("a")], ME)).toBe(true);
+    expect(waitingForMe(row("a", "in_review"), [rev("a", { done_at: "x" })], ME)).toBe(false);
+    expect(waitingForMe(row("a", "in_review"), [rev("a", { reviewer_id: "u-x" })], ME)).toBe(false);
+    const back = row("b", "changes_requested", { changes_by: "u-hamza" });
+    expect(
+      waitingForMe(
+        back,
+        [rev("b", { reviewer_id: "u-hamza", requested_by: ME, done_at: "x" })],
+        ME,
+      ),
+    ).toBe(true);
+    expect(
+      waitingForMe(
+        back,
+        [rev("b", { reviewer_id: "u-hamza", requested_by: "u-x", done_at: "x" })],
+        ME,
+      ),
+    ).toBe(false);
+    // Nobody sent it (changes asked on a post not sent): its maker.
+    expect(
+      waitingForMe(row("c", "changes_requested", { created_by: ME, changes_by: "u-h" }), [], ME),
+    ).toBe(true);
+    // Not the person who asked for the changes.
+    expect(
+      waitingForMe(row("d", "changes_requested", { created_by: ME, changes_by: ME }), [], ME),
+    ).toBe(false);
+  });
+  it("drafts include posts back with changes", () => {
+    expect(inFilter("drafts", row("a", "changes_requested"), [], ME)).toBe(true);
+    expect(inFilter("drafts", row("a", "draft"), [], ME)).toBe(true);
+    expect(inFilter("drafts", row("a", "approved"), [], ME)).toBe(false);
+  });
+  it("Waiting for me first when it has posts; counts", () => {
+    const rows = [
+      row("a", "in_review"),
+      row("b", "approved"),
+      row("c", "draft"),
+      row("d", "in_review"),
+    ];
+    const withMe = filters(rows, [rev("a")], ME);
+    expect(withMe.list.map((f) => `${f.label} ${f.count}`)).toEqual([
+      "Waiting for me 1",
+      "In review 2",
+      "Approved 1",
+      "Posted 0",
+      "Drafts 1",
+    ]);
+    expect(withMe.first).toBe("waiting");
+    const none = filters(rows, [], ME);
+    expect(none.list.at(-1)?.id).toBe("waiting");
+    expect(none.first).toBe("in_review");
+    expect(filters([], [], ME).first).toBe("drafts");
+  });
+});

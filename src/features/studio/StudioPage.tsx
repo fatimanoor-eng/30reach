@@ -1,13 +1,17 @@
-import { useNavigate } from "react-router";
+import { LayoutList } from "lucide-react";
+import { Link, useNavigate } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BlipIdle } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
 import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
+import { useAuth } from "../../lib/auth/auth-context";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { useBrand } from "../brand/brand-api";
 import { isSetUp, studioReady } from "../brand/brand-rules";
 import { BlipStart } from "./BlipStart";
+import { waitingForMe } from "./posts-logic";
+import { useClientPosts, useClientReviews } from "./review-api";
 
 /**
  * Studio (19e in B2). Design with Blip (2 Dec): once the brand is ready it opens as a conversation (19m,
@@ -78,5 +82,37 @@ export function StudioPage() {
     );
   }
 
-  return <BlipStart />;
+  return (
+    <>
+      <PostsLink clientId={clientId} />
+      <BlipStart />
+    </>
+  );
+}
+
+/** Review flow (3 Dec): the Posts view, with how many are waiting for you. */
+function PostsLink({ clientId }: { clientId: string }) {
+  const path = useClientPath();
+  const { user } = useAuth();
+  const posts = useClientPosts(clientId);
+  const reviews = useClientReviews(clientId);
+  const waiting = user
+    ? (posts.data ?? []).filter((r) => waitingForMe(r, reviews.data ?? [], user.id)).length
+    : 0;
+  return (
+    <div className="flex justify-end">
+      <Link
+        to={path(waiting ? "/studio/posts?filter=waiting" : "/studio/posts")}
+        className="inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-body-sm font-medium hover:bg-soft md:min-h-9"
+      >
+        <LayoutList size={16} aria-hidden="true" />
+        Posts
+        {waiting > 0 && (
+          <span className="rounded-full bg-ink px-2 py-0.5 text-small text-white">
+            {waiting} waiting for you
+          </span>
+        )}
+      </Link>
+    </div>
+  );
 }

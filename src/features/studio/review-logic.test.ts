@@ -5,7 +5,10 @@ import { textHash, type VisualChecks, type VisualReview, visualDraft } from "./r
 import {
   altOnEverySlide,
   approvedLine,
+  askedLine,
   askedMe,
+  changesLine,
+  myRequest,
   checksList,
   statusLine,
   waitingOn,
@@ -61,11 +64,28 @@ describe("status pill (19j / 19k)", () => {
     expect(
       approvedLine({ approvedBy: "u-ryan", note: "Love the dark cover. Good to go.", names }),
     ).toBe(
-      "Ryan approved it: “Love the dark cover. Good to go.” Editing now makes a new version and asks again.",
+      "Ryan approved: “Love the dark cover. Good to go.” Editing now makes a new version and asks again.",
     );
     expect(approvedLine({ approvedBy: "u-ryan", note: " ", names })).toBe(
-      "Ryan approved it. Editing now makes a new version and asks again.",
+      "Ryan approved. Editing now makes a new version and asks again.",
     );
+  });
+  it("review flow: the requester's note, changes requested, the reviewer's own request", () => {
+    const asked = [
+      review("u-ryan", { note: "Check the cover", requested_by: "u-me" }),
+      review("u-sherry", { note: "Just the caption", requested_by: "u-me" }),
+    ];
+    expect(askedLine(asked, names)).toBe("Fatima asked: “Check the cover”");
+    expect(askedLine(asked, names, "u-sherry")).toBe("Fatima asked: “Just the caption”");
+    expect(askedLine([review("u-ryan")], names)).toBeNull();
+    expect(changesLine({ by: "u-ryan", note: "Darker  cover.", names })).toBe(
+      "Changes requested by Ryan: “Darker cover.”",
+    );
+    expect(statusLine("changes_requested", { reviews: [], names, changesBy: "u-ryan" })).toBe(
+      "Changes requested · Ryan",
+    );
+    expect(myRequest([review("u-me", { kind: "look" })], "u-me")?.kind).toBe("look");
+    expect(myRequest([review("u-me", { done_at: "2026-12-03T11:00:00Z" })], "u-me")).toBeNull();
   });
 });
 

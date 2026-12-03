@@ -19,13 +19,13 @@ export const NOTIFY_TYPES: {
   {
     type: "comment",
     label: "Comments on your cards and ideas",
-    hint: "On cards and ideas you made, and cards sent to you.",
+    hint: "On cards, ideas and Studio posts you made, sent or were asked to review.",
   },
   { type: "reply", label: "Replies to your comments", hint: "Someone replies to your comment." },
   {
     type: "card_sent",
-    label: "Cards and posts sent to you",
-    hint: "Someone asks you to approve or check a card or a Studio post.",
+    label: "Reviews: sent to you, and answers to yours",
+    hint: "Someone asks you to approve a card or a Studio post, or answers a post you sent.",
   },
   {
     type: "pull_finished",

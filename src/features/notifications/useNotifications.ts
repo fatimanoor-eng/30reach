@@ -12,8 +12,8 @@ export const NOTIFICATIONS_KEY = ["notifications"] as const;
 export const NOTIFICATION_DAYS = 30;
 const LIMIT = 100;
 
-const COLUMNS =
-  "id, type, actor_id, client_id, card_id, idea_id, comment_id, title, detail, link, read_at, created_at, actor:profiles!notifications_actor_id_fkey(full_name, email)";
+// Every column (the review flow adds note): safe before and after the migration.
+const COLUMNS = "*, actor:profiles!notifications_actor_id_fkey(full_name, email)";
 
 export function useNotifications() {
   const { status, user } = useAuth();

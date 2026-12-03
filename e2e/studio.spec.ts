@@ -1013,8 +1013,35 @@ async function reviewStubs(page: Page, s: Awaited<ReturnType<typeof setup>>) {
       ]),
     ),
   );
-  await page.route("**/rest/v1/visual_reviews**", (r) => r.fulfill(json(reviews)));
-  for (const fn of ["send_visual", "approve_visual", "mark_visual_posted"]) {
+  // One post's rows (visual_id=eq.…), or the client's (the Posts view). Rows without a post are v-1's.
+  await page.route("**/rest/v1/visual_reviews**", (r) => {
+    const id = new URL(r.request().url()).searchParams.get("visual_id")?.slice(3);
+    const all = reviews.map((x) => ({ visual_id: "v-1", ...x }));
+    return r.fulfill(json(id ? all.filter((x) => x.visual_id === id) : all));
+  });
+  // Review flow (3 Dec): comments on posts, in memory.
+  const comments: Record<string, unknown>[] = [];
+  await page.route("**/rest/v1/visual_comments**", (r) => {
+    if (r.request().method() === "POST") {
+      const body = r.request().postDataJSON() as Record<string, unknown>;
+      comments.push({
+        id: `c-${comments.length + 1}`,
+        ...body,
+        author_id: ME,
+        resolved_at: null,
+        created_at: NOW.toISOString(),
+        author: { full_name: "Fatima Noor", email: "fatima.noor@breakthirty.com" },
+      });
+      return r.fulfill({ status: 201, body: "" });
+    }
+    return r.fulfill(json(comments));
+  });
+  for (const fn of [
+    "send_visual",
+    "approve_visual",
+    "mark_visual_posted",
+    "request_visual_changes",
+  ]) {
     await page.route(`**/rest/v1/rpc/${fn}`, (r) => {
       const body = r.request().postDataJSON() as Record<string, unknown>;
       rpcs.push({ fn, body });
@@ -1026,6 +1053,7 @@ async function reviewStubs(page: Page, s: Awaited<ReturnType<typeof setup>>) {
             reviewer_id: id,
             kind: body.p_kind,
             note: body.p_note,
+            requested_by: ME,
             requested_at: NOW.toISOString(),
             done_at: null,
           });
@@ -1042,6 +1070,15 @@ async function reviewStubs(page: Page, s: Awaited<ReturnType<typeof setup>>) {
         for (const x of reviews) x.done_at = NOW.toISOString();
       }
       if (fn === "mark_visual_posted") v.status = "posted";
+      if (fn === "request_visual_changes") {
+        Object.assign(v, {
+          status: "changes_requested",
+          changes_by: ME,
+          changes_at: NOW.toISOString(),
+          changes_note: body.p_note,
+        });
+        for (const x of reviews) x.done_at = NOW.toISOString();
+      }
       return r.fulfill({ status: 204, body: "" });
     });
   }
@@ -1067,7 +1104,7 @@ async function reviewStubs(page: Page, s: Awaited<ReturnType<typeof setup>>) {
     (v as Record<string, unknown>).checks = result; // saved on the post, as check-claims does
     return r.fulfill(json(result));
   });
-  return { reviews, rpcs, checks };
+  return { reviews, rpcs, checks, comments };
 }
 
 test("S3 + S4 (19b, 19j, 19k, M28c): checks, Send for review, Approve with a note, Mark as posted, locked + Make a copy", async ({
@@ -1116,20 +1153,17 @@ test("S3 + S4 (19b, 19j, 19k, M28c): checks, Send for review, Approve with a not
       .first(),
   ).toBeVisible();
 
-  // Ryan asks me instead (as if): Approve shows, with an optional note.
+  // Ryan asks me instead (as if): the review screen, Approve with an optional note.
   r.reviews.unshift({
     id: "r-me",
     reviewer_id: ME,
     kind: "approve",
     note: null,
+    requested_by: RYAN,
     requested_at: NOW.toISOString(),
     done_at: null,
   });
   await page.reload();
-  if (phone) {
-    await page.getByRole("button", { name: "Use this one" }).click();
-    await page.getByRole("button", { name: "Next: check" }).click();
-  }
   await page
     .getByRole("button", { name: "Approve", exact: true })
     .filter({ visible: true })
@@ -1152,7 +1186,7 @@ test("S3 + S4 (19b, 19j, 19k, M28c): checks, Send for review, Approve with a not
   ).toBeVisible();
   await expect(
     page.getByText(
-      "Fatima approved it: “Love the dark cover.” Editing now makes a new version and asks again.",
+      "Fatima approved: “Love the dark cover.” Editing now makes a new version and asks again.",
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Send for review" })).toHaveCount(0);
@@ -1176,6 +1210,122 @@ test("S3 + S4 (19b, 19j, 19k, M28c): checks, Send for review, Approve with a not
     title: "Myth vs fact: GLP-1 is a shortcut (copy)",
     card_id: null,
   });
+});
+
+test("review flow (3 Dec): the reviewer's screen, In the feed, comments, Request changes, notes, Posts view", async ({
+  page,
+}, info) => {
+  const s = await setup(page);
+  const r = await reviewStubs(page, s);
+  const phone = isPhone(page);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+
+  // Ryan sent it to me with a note: I get the review screen, never the editor.
+  r.reviews.unshift({
+    id: "r-me",
+    reviewer_id: ME,
+    kind: "approve",
+    note: "Is the dark cover too heavy?",
+    requested_by: RYAN,
+    requested_at: NOW.toISOString(),
+    done_at: null,
+  });
+  Object.assign(s.visuals[0], { status: "in_review" });
+  await page.reload();
+  await expect(page.getByText("Ryan asked: “Is the dark cover too heavy?”")).toBeVisible();
+  await expect(page.getByRole("figure", { name: "In the feed" })).toBeVisible();
+  // One primary (Approve), Request changes, a quiet Download. No Attach, no Send for review, no editor.
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Request changes" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send for review" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Attach to/ })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Headline" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Checks" }).getByText("“GLP-1”")).toBeVisible({
+    timeout: 10_000,
+  });
+
+  // Comments on the post: the card thread, on the post.
+  const box = page.getByRole("combobox", { name: "Add a comment" });
+  await box.fill("Could the cover be a touch lighter?");
+  await page.getByRole("button", { name: phone ? "Send" : "Comment", exact: true }).click();
+  await expect(page.getByText("Could the cover be a touch lighter?")).toBeVisible();
+  expect(r.comments[0]).toMatchObject({ visual_id: "v-1", parent_id: null });
+
+  await settle(page);
+  await noSidewaysScroll(page);
+  if (phone) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`studio-review-${info.project.name}.png`, {
+    fullPage: true,
+    mask: [page.getByRole("status")],
+  });
+
+  // Request changes: a note is required; it goes back to the author.
+  await page.getByRole("button", { name: "Request changes" }).click();
+  const ask = page.getByRole("dialog", { name: "Request changes?" });
+  await expect(ask.getByRole("button", { name: "Request changes" })).toBeDisabled();
+  await ask.getByRole("textbox", { name: "What should change" }).fill("A lighter cover, please.");
+  await ask.getByRole("button", { name: "Request changes" }).click();
+  await expect
+    .poll(() => r.rpcs.at(-1))
+    .toMatchObject({
+      fn: "request_visual_changes",
+      body: { p_visual: "v-1", p_note: "A lighter cover, please." },
+    });
+  await expect(
+    page.getByText(/Changes requested by Fatima: “A lighter cover, please.”/),
+  ).toBeVisible();
+  // Whoever asked for the changes never sends it back for review.
+  if (phone) {
+    await page.getByRole("button", { name: "Use this one" }).click();
+    await page.getByRole("button", { name: "Next: check" }).click();
+  }
+  await expect(
+    page
+      .getByText(/Changes requested · Fatima/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send for review" })).toHaveCount(0);
+
+  // Posts view: Waiting for me first (Ryan's other post), counts, then Drafts with the changed one.
+  s.visuals.push({
+    ...s.visuals[0],
+    id: "v-9",
+    title: "Holiday eating, no guilt",
+    status: "in_review",
+    changes_by: null,
+    changes_note: null,
+  } as never);
+  r.reviews.unshift({
+    id: "r-9",
+    visual_id: "v-9",
+    reviewer_id: ME,
+    kind: "approve",
+    note: null,
+    requested_by: RYAN,
+    requested_at: NOW.toISOString(),
+    done_at: null,
+  });
+  for (const x of r.reviews) if (!x.visual_id) x.visual_id = "v-1";
+  await ready(page, "/studio/posts");
+  const show = page.getByRole("group", { name: "Show" });
+  await expect(show.getByRole("button").first()).toHaveText("Waiting for me · 1");
+  await expect(show.getByRole("button", { name: "Waiting for me · 1" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(show.getByRole("button", { name: "Drafts · 1" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Holiday eating, no guilt/ })).toBeVisible();
+  await settle(page);
+  await noSidewaysScroll(page);
+  if (phone) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`studio-posts-${info.project.name}.png`, { fullPage: true });
+  await show.getByRole("button", { name: "Drafts · 1" }).click();
+  await expect(
+    page.getByRole("link", { name: /Myth vs fact.*Changes requested · Fatima/ }),
+  ).toBeVisible();
 });
 
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({

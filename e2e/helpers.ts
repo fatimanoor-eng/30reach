@@ -201,6 +201,13 @@ export async function stubSupabase(
   // Studio S2: no posts made yet (studio.spec.ts serves its own).
   await page.route("**/rest/v1/visuals**", (route) => route.fulfill(ok([])));
   await page.route("**/rest/v1/visual_versions**", (route) => route.fulfill(ok([])));
+  // S4 + review flow (3 Dec): nobody asked, no comments on posts (studio.spec.ts serves its own).
+  await page.route("**/rest/v1/visual_reviews**", (route) => route.fulfill(ok([])));
+  await page.route("**/rest/v1/visual_comments**", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill(ok([]))
+      : route.fulfill({ status: 201, body: "" }),
+  );
   // Design with Blip (2 Dec): no chats yet; no scenes made today (studio.spec.ts serves its own).
   await page.route("**/rest/v1/studio_chats**", (route) => route.fulfill(ok([])));
   await page.route("**/rest/v1/studio_messages**", (route) => route.fulfill(ok([])));

@@ -16,6 +16,8 @@ export type NotificationRow = {
   comment_id: string | null;
   title: string | null;
   detail: string | null;
+  /** Review flow (3 Dec): the person's own words, the requester's or the reviewer's. Missing before the migration. */
+  note?: string | null;
   link: string | null;
   read_at: string | null;
   created_at: string;
@@ -48,10 +50,23 @@ export function rowParts(n: NotificationRow): Part[] {
     case "mention":
       return [who, { text: " mentioned you on " }, what];
     case "comment":
-      return [who, { text: n.idea_id ? " commented on your idea " : " commented on " }, what];
+      return [
+        who,
+        {
+          text: n.idea_id
+            ? " commented on your idea "
+            : studio(n)
+              ? " commented on the Studio post "
+              : " commented on ",
+        },
+        what,
+      ];
     case "reply":
       return [who, { text: " replied to your comment on " }, what];
     case "card_sent":
+      // Review flow (3 Dec): an answer to your request (approved / changes), on a Studio post.
+      if (n.detail === "approved") return [who, { text: " approved " }, what];
+      if (n.detail === "changes") return [who, { text: " asked for changes on " }, what];
       // detail = what they were asked (send_card): "approve" or "look".
       // Studio S4: a post (link /studio/…) says so; a card reads as before.
       return [
@@ -68,11 +83,19 @@ export function rowParts(n: NotificationRow): Part[] {
   }
 }
 
+const studio = (n: Pick<NotificationRow, "link">) => !!n.link?.startsWith("/studio/");
+
+/** Review flow (3 Dec): the note under the sentence, in quotes ("“Darker cover, please.”"); none = null. */
+export function noteLine(n: Pick<NotificationRow, "type" | "note">): string | null {
+  const t = n.note?.replace(/\s+/g, " ").trim();
+  return n.type === "card_sent" && t ? `“${t}”` : null;
+}
+
 /** The plain sentence (screen readers, tests). */
 export const rowText = (n: NotificationRow) =>
   rowParts(n)
     .map((p) => p.text)
-    .join("");
+    .join("") + (noteLine(n) ? ` ${noteLine(n)}` : "");
 
 /** "12 MIN", "4 H", "YESTERDAY", "2 DAYS AGO", "14 NOV" (mono, uppercase in the UI). */
 export function timeLabel(iso: string, now: Date = new Date()): string {

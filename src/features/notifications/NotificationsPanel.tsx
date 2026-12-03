@@ -15,6 +15,7 @@ import {
   isFromBlip,
   isMention,
   type NotificationRow,
+  noteLine,
   rowParts,
   rowText,
   targetOf,
@@ -281,6 +282,9 @@ function Row({
             </span>
           ))}
         </span>
+        {noteLine(n) && (
+          <span className="mt-1 block text-body-sm break-words text-muted">{noteLine(n)}</span>
+        )}
         <span className="mt-1 block mono-label text-muted">
           {where} · {timeLabel(n.created_at)}
         </span>

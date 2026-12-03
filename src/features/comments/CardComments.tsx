@@ -5,12 +5,13 @@ import { initialsFor } from "../../lib/auth/domain";
 import { useTeam } from "../settings/settings-api";
 import { timeLabel } from "../notifications/notify-format";
 import {
-  addCardComment,
+  addComment,
   type CardComment,
-  cardCommentsKey,
+  type CommentTarget,
+  commentsKey,
   setResolved,
   threadsOf,
-  useCardComments,
+  useComments,
 } from "./card-comments-api";
 import { MentionComposer } from "./MentionComposer";
 import { mentionParts } from "./mentions";
@@ -22,24 +23,30 @@ const nameOf = (c: CardComment) =>
  * A card's comments (Figma 20b Comments tab; M25 phone sheet): threads oldest first, one level of
  * replies, Reply and Resolve, @mentions highlighted. Resolved threads fold away under "N resolved".
  * `highlight` (a notification's ?comment=) scrolls to that comment and marks it.
+ * Review flow (3 Dec): the same thread on a Studio post (`visualId`).
  */
 export function CardComments({
   cardId,
+  visualId,
   highlight,
   variant = "panel",
 }: {
-  cardId: string;
+  cardId?: string;
+  visualId?: string;
   highlight?: string | null;
   variant?: "panel" | "sheet";
 }) {
-  const comments = useCardComments(cardId);
+  const target: CommentTarget = visualId
+    ? { kind: "visual", id: visualId }
+    : { kind: "card", id: cardId ?? "" };
+  const comments = useComments(target);
   const team = useTeam();
   const queryClient = useQueryClient();
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [resolveFailed, setResolveFailed] = useState(false);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: cardCommentsKey(cardId) });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: commentsKey(target) });
   // Labels a mention can have been written with: first name and full name.
   const labelsById = useMemo(() => {
     const m = new Map<string, string[]>();
@@ -60,7 +67,7 @@ export function CardComments({
   const resolve = async (id: string, value: boolean) => {
     setResolveFailed(false);
     try {
-      await setResolved(id, value);
+      await setResolved(id, value, target.kind);
       await refresh();
     } catch {
       setResolveFailed(true);
@@ -68,7 +75,7 @@ export function CardComments({
   };
 
   const post = async (body: string, mentions: string[], parent: string | null = null) => {
-    await addCardComment(cardId, body, mentions, parent);
+    await addComment(target, body, mentions, parent);
     if (parent) setReplyTo(null);
     await refresh();
   };

@@ -3,6 +3,7 @@ import {
   actorName,
   groupByDay,
   isFromBlip,
+  noteLine,
   type NotificationRow,
   rowText,
   targetOf,
@@ -40,6 +41,30 @@ describe("row text (20a)", () => {
     expect(
       rowText({ ...base, type: "card_sent", title: "Holiday code #2", detail: "approve" }),
     ).toBe("Ryan sent you Holiday code #2 to approve");
+  });
+
+  it("review flow: the requester's note, and the reviewer's answer with theirs", () => {
+    const post = {
+      ...base,
+      type: "card_sent" as const,
+      card_id: null,
+      title: "Myth post",
+      link: "/studio/v1",
+    };
+    expect(rowText({ ...post, detail: "approve", note: "Check  the cover" })).toBe(
+      "Ryan sent you the Studio post Myth post to approve “Check the cover”",
+    );
+    expect(rowText({ ...post, detail: "approved", note: "Love it" })).toBe(
+      "Ryan approved Myth post “Love it”",
+    );
+    expect(rowText({ ...post, detail: "changes", note: "Darker cover" })).toBe(
+      "Ryan asked for changes on Myth post “Darker cover”",
+    );
+    expect(noteLine({ type: "card_sent", note: " " })).toBeNull();
+    expect(noteLine({ type: "comment", note: "x" })).toBeNull();
+    expect(rowText({ ...post, type: "comment", link: "/studio/v1?comment=c1" })).toBe(
+      "Ryan commented on the Studio post Myth post",
+    );
   });
 
   it("Blip notices: title, then the detail", () => {

@@ -5,7 +5,9 @@ import { supabase } from "../../lib/supabase";
 
 export type CardComment = {
   id: string;
-  card_id: string;
+  /** card_comments: the card; visual_comments (review flow, 3 Dec): the Studio post. */
+  card_id?: string;
+  visual_id?: string;
   parent_id: string | null;
   author_id: string | null;
   body: string;
@@ -15,20 +17,32 @@ export type CardComment = {
   author: { full_name: string | null; email: string } | null;
 };
 
-export const cardCommentsKey = (cardId: string | null): QueryKey => ["card_comments", cardId];
+/** Whose thread: a calendar card, or a Studio post (same thread, mentions and notifications). */
+export type CommentTarget = { kind: "card" | "visual"; id: string };
 
-/** A card's comments and replies, oldest first. */
-export function useCardComments(cardId: string | null) {
+const TABLE = { card: "card_comments", visual: "visual_comments" } as const;
+const COLUMN = { card: "card_id", visual: "visual_id" } as const;
+
+export const commentsKey = (t: CommentTarget | null): QueryKey => [
+  TABLE[t?.kind ?? "card"],
+  t?.id ?? null,
+];
+export const cardCommentsKey = (cardId: string | null): QueryKey =>
+  commentsKey(cardId ? { kind: "card", id: cardId } : null);
+
+/** A thread's comments and replies, oldest first. */
+export function useComments(t: CommentTarget | null) {
   return useQuery({
-    queryKey: cardCommentsKey(cardId),
-    enabled: !!cardId,
+    queryKey: commentsKey(t),
+    enabled: !!t,
     queryFn: async () => {
+      const table = TABLE[t!.kind];
       const { data, error } = await supabase
-        .from("card_comments")
+        .from(table)
         .select(
-          "id, card_id, parent_id, author_id, body, mentions, resolved_at, created_at, author:profiles!card_comments_author_id_fkey(full_name, email)",
+          `id, ${COLUMN[t!.kind]}, parent_id, author_id, body, mentions, resolved_at, created_at, author:profiles!${table}_author_id_fkey(full_name, email)`,
         )
-        .eq("card_id", cardId!)
+        .eq(COLUMN[t!.kind], t!.id)
         .order("created_at");
       if (error) throw error;
       return (data ?? []) as unknown as CardComment[];
@@ -36,23 +50,31 @@ export function useCardComments(cardId: string | null) {
   });
 }
 
+/** A card's comments and replies, oldest first. */
+export const useCardComments = (cardId: string | null) =>
+  useComments(cardId ? { kind: "card", id: cardId } : null);
+
 /** author_id defaults to you in the database; the trigger checks replies and notifies people. */
-export async function addCardComment(
-  cardId: string,
+export async function addComment(
+  t: CommentTarget,
   body: string,
   mentions: string[],
   parentId: string | null = null,
 ): Promise<void> {
   const { error } = await supabase
-    .from("card_comments")
-    .insert({ card_id: cardId, parent_id: parentId, body, mentions });
+    .from(TABLE[t.kind])
+    .insert({ [COLUMN[t.kind]]: t.id, parent_id: parentId, body, mentions });
   if (error) throw error;
 }
 
 /** Resolve (or reopen) a thread. The database records who. */
-export async function setResolved(commentId: string, resolved: boolean): Promise<void> {
+export async function setResolved(
+  commentId: string,
+  resolved: boolean,
+  kind: CommentTarget["kind"] = "card",
+): Promise<void> {
   const { error } = await supabase
-    .from("card_comments")
+    .from(TABLE[kind])
     .update({ resolved_at: resolved ? new Date().toISOString() : null })
     .eq("id", commentId);
   if (error) throw error;
