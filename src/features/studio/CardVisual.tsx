@@ -1,14 +1,18 @@
 import { format } from "date-fns";
+import { useState } from "react";
 import { Link } from "react-router";
+import { ModalPresence } from "../../components/ModalPresence";
 import { buttonClass } from "../../components/button-class";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { slidesLabel } from "./maker-logic";
 import { useCardVisuals } from "./studio-api";
+import { DownloadDialog } from "./DownloadDialog";
 import { VisualThumb } from "./VisualThumb";
 
 /**
  * 09 card drawer, top of Details: the visual attached to this card (Edit in Studio), or "No visual yet" with
- * Make a visual (opens the maker with this card; a draft made from it earlier opens again).
+ * Make a visual (opens the maker with this card; a draft made from it earlier opens again). Download (19g)
+ * sits beside Edit in Studio.
  */
 export function CardVisual({ cardId }: { cardId: string }) {
   const client = useClient();
@@ -18,6 +22,7 @@ export function CardVisual({ cardId }: { cardId: string }) {
   const v = visuals.data?.get(cardId);
   // While loading: the "No visual yet" layout, so the drawer doesn't jump when the answer comes.
   const loading = visuals.isPending && visuals.fetchStatus !== "idle";
+  const [downloadOpen, setDownloadOpen] = useState(false);
 
   return (
     <section
@@ -39,10 +44,22 @@ export function CardVisual({ cardId }: { cardId: string }) {
             <p className="mono-label text-muted">
               Made in Studio · {format(new Date(v.created_at), "d MMM")}
             </p>
-            <Link to={path(`/studio/${v.id}`)} className={buttonClass("secondary", "mt-2")}>
-              Edit in Studio
-            </Link>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Link to={path(`/studio/${v.id}`)} className={buttonClass("secondary")}>
+                Edit in Studio
+              </Link>
+              <button
+                type="button"
+                onClick={() => setDownloadOpen(true)}
+                className={buttonClass("secondary")}
+              >
+                Download
+              </button>
+            </div>
           </div>
+          <ModalPresence open={downloadOpen}>
+            <DownloadDialog open={downloadOpen} onClose={() => setDownloadOpen(false)} row={v} />
+          </ModalPresence>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">

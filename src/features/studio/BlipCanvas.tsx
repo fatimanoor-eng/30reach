@@ -17,8 +17,8 @@ import { useToast } from "../../components/toast-context";
 import { useClientPath } from "../../lib/useClient";
 import type { CalendarCard } from "../calendar/calendar-ui";
 import { AttachDialog } from "./AttachDialog";
+import { DownloadDialog } from "./DownloadDialog";
 import { canvasChecks, canvasLabel } from "./blip-logic";
-import { renderPng } from "./render/export";
 import { layoutVisual } from "./render/layout";
 import { canvasMeasure } from "./render/measure";
 import { VisualSvg } from "./render/VisualSvg";
@@ -60,7 +60,7 @@ export function BlipCanvas({
   const [slide, setSlide] = useState(0);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [pickCard, setPickCard] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const at = Math.min(slide, spec.slides.length - 1);
 
   const checks = useMemo(
@@ -93,32 +93,6 @@ export function BlipCanvas({
           : "Couldn’t attach the visual. Try again.",
         pose: "error",
       });
-    }
-  }
-
-  async function download() {
-    setDownloading(true);
-    try {
-      for (let i = 0; i < spec.slides.length; i++) {
-        const blob = await renderPng(
-          toVisual(spec, i, urls.data),
-          canvasMeasure,
-          spec.slides[i].alt,
-        );
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        const name = (row.title || "post")
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .slice(0, 40);
-        a.download = spec.slides.length > 1 ? `${name}-${i + 1}.png` : `${name}.png`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      }
-    } catch {
-      toast.show({ title: "Couldn’t make the picture. Try again.", pose: "error" });
-    } finally {
-      setDownloading(false);
     }
   }
 
@@ -204,14 +178,9 @@ export function BlipCanvas({
           <Pencil size={16} aria-hidden="true" />
           Edit by hand
         </Link>
-        <button
-          type="button"
-          className={ghost}
-          onClick={() => void download()}
-          disabled={downloading}
-        >
+        <button type="button" className={ghost} onClick={() => setDownloadOpen(true)}>
           <Download size={16} aria-hidden="true" />
-          {downloading ? "Making the picture…" : "Download"}
+          Download
         </button>
       </div>
 
@@ -230,6 +199,9 @@ export function BlipCanvas({
             setSlide(0);
           }}
         />
+      </ModalPresence>
+      <ModalPresence open={downloadOpen}>
+        <DownloadDialog open={downloadOpen} onClose={() => setDownloadOpen(false)} row={row} />
       </ModalPresence>
       <ModalPresence open={pickCard}>
         <AttachDialog

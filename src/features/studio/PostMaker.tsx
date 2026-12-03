@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import { ChevronLeft, Plus } from "lucide-react";
+import { ChevronLeft, Download, Plus } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
@@ -18,6 +18,7 @@ import { useAssetUrls, useBrandAssets, type BrandAsset } from "../brand/brand-ap
 import { type CalendarCard } from "../calendar/calendar-ui";
 import { useCalendarCard } from "../calendar/cards-api";
 import { AttachDialog } from "./AttachDialog";
+import { DownloadDialog } from "./DownloadDialog";
 import {
   addSlide,
   applyOption,
@@ -114,6 +115,7 @@ function Maker({ row }: { row: VisualRow }) {
   });
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [pickCard, setPickCard] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   const assets = useBrandAssets(clientId);
@@ -197,8 +199,27 @@ function Maker({ row }: { row: VisualRow }) {
       </Button>
     );
 
+  // 19g: next to Attach to card (the latest edits, not the last saved version).
+  const downloadButton = (
+    <Button
+      variant="secondary"
+      onClick={() => setDownloadOpen(true)}
+      fullWidth={!tabletUp}
+      icon={tabletUp ? undefined : <Download size={16} aria-hidden="true" />}
+    >
+      Download
+    </Button>
+  );
+
   const modals = (
     <>
+      <ModalPresence open={downloadOpen}>
+        <DownloadDialog
+          open={downloadOpen}
+          onClose={() => setDownloadOpen(false)}
+          row={{ ...row, spec }}
+        />
+      </ModalPresence>
       <ModalPresence open={versionsOpen}>
         <VersionsDrawer
           open={versionsOpen}
@@ -380,6 +401,7 @@ function Maker({ row }: { row: VisualRow }) {
               </span>
             </div>
             {attachButton}
+            {downloadButton}
           </div>
         )}
         {modals}
@@ -423,6 +445,7 @@ function Maker({ row }: { row: VisualRow }) {
             <Button variant="text" onClick={() => setVersionsOpen(true)}>
               Versions
             </Button>
+            {downloadButton}
             {attachButton}
           </div>
         }
