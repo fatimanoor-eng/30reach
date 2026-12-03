@@ -4,6 +4,7 @@ import type { SupabaseClient } from "./server.ts";
 // server.ts re-exports an `npm:` module (Deno only); the loaders below only need its types.
 vi.mock("./server.ts", () => ({ clientName: vi.fn(), json: vi.fn(), recordUsage: vi.fn() }));
 const { insightResponse, loadClientContext, loadPull } = await import("./ai-server.ts");
+const { buildSummary } = await import("./ai-logic.ts");
 
 /*
  * Every AI function (Ask Blip, Plan {month}, hooks, captions, claim checks) reads the client's data only
@@ -51,6 +52,8 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
   ],
   competitors: [
     { id: "c-hims", client_id: "client-1", name: "Hims" },
+    // Self-audit (2 Dec): OBU's own accounts, pulled as "You".
+    { id: "c-obu-self", client_id: "client-1", name: "OBU Health", is_self: true },
     { id: "c-vine", client_id: "client-2", name: "Carnaby & Vine" },
   ],
   posts: [
@@ -67,6 +70,14 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
       posted_at: "2026-11-05T10:00:00Z", // inside each pull's 30 days (polish #20)
       pull_id: "pull-obu-1",
       competitor_id: "c-hims",
+      platform: "instagram",
+      hidden: false,
+    },
+    {
+      id: "p-obu-self",
+      posted_at: "2026-11-06T10:00:00Z",
+      pull_id: "pull-obu-2",
+      competitor_id: "c-obu-self",
       platform: "instagram",
       hidden: false,
     },
@@ -90,6 +101,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
   pull_tasks: [
     { pull_id: "pull-obu-2", competitor_id: "c-hims", platform: "instagram", followers: 10 },
     { pull_id: "pull-atb-2", competitor_id: "c-vine", platform: "instagram", followers: 20 },
+    { pull_id: "pull-obu-2", competitor_id: "c-obu-self", platform: "instagram", followers: 5 },
   ],
 };
 
@@ -173,6 +185,31 @@ describe("AI data is the current client's only", () => {
     expect(loaded.data.posts.map((p) => p.id)).toEqual(["p-obu"]);
     expect(loaded.data.brands.map((b) => b.name)).toEqual(["Hims"]);
     expect(JSON.stringify(loaded.data)).not.toMatch(/atb|vine|All The Best/i);
+  });
+
+  it("self-audit: Ask Blip gets the client's own accounts as 'you'; hooks, captions and Plan don't", async () => {
+    const { db } = fakeDb();
+    const blip = await loadPull(db, "client-1", { previous: false, self: true });
+    if (!blip.ok) throw new Error(blip.error);
+    expect(blip.data.posts.map((p) => p.id).sort()).toEqual(["p-obu", "p-obu-self"]);
+    expect(blip.data.followers.map((f) => f.competitor_id).sort()).toEqual([
+      "c-hims",
+      "c-obu-self",
+    ]);
+    const { summary } = buildSummary(blip.data);
+    expect(summary.you).toBe("OBU Health");
+    expect(summary.brands.map((b) => b.brand).sort()).toEqual(["Hims", "OBU Health"]);
+
+    // Learning from competitors (default): the client's own posts and readings are left out.
+    const rivals = await loadPull(db, "client-1", { previous: false });
+    if (!rivals.ok) throw new Error(rivals.error);
+    expect(rivals.data.followers.map((f) => f.competitor_id)).toEqual(["c-hims"]);
+    expect(buildSummary(rivals.data).summary.you).toBeUndefined();
+
+    // Asked for, but the client has no accounts: said in not_in_data.
+    const none = await loadPull(db, "client-2", { previous: false, self: true });
+    if (!none.ok) throw new Error(none.error);
+    expect(buildSummary(none.data).summary.not_in_data.join(" ")).toMatch(/Client settings/);
   });
 
   it("a client with no pull yet doesn't fall back to another client's", async () => {

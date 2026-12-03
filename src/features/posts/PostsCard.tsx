@@ -96,6 +96,7 @@ export function PostsCard({
       layout={layout}
       fallback={fallback}
       brandName={brandName(p.competitor_id)}
+      isSelf={brands.some((b) => b.id === p.competitor_id && b.isSelf)}
       color={colorFor?.(p.competitor_id) ?? null}
       thumbUrl={(p.thumbnail_path && thumbs.data?.get(p.thumbnail_path)) || undefined}
       isNew={newIds?.has(p.id)}

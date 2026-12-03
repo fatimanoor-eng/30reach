@@ -23,6 +23,7 @@ import {
   parseGroqMeter,
   type Platform,
   retryModeAfter,
+  type SummaryBrand,
   type SummaryPost,
   tokenLog,
 } from "./ai-logic.ts";
@@ -200,7 +201,11 @@ export type LoadedPull =
 export async function loadPull(
   db: SupabaseClient,
   clientId: string,
-  opts: { previous: boolean },
+  /**
+   * `self` (self-audit, 2 Dec): keep the client's own accounts ("You") for Ask Blip's "how are we doing
+   * vs Hims?". Off everywhere else: hooks, captions and Plan learn from what works for COMPETITORS.
+   */
+  opts: { previous: boolean; self?: boolean },
 ): Promise<LoadedPull> {
   const [{ data: client }, { data: pulls, error: pullsError }] = await Promise.all([
     db.from("clients").select("name").eq("id", clientId).maybeSingle(),
@@ -223,7 +228,10 @@ export async function loadPull(
     carried?: Partial<Record<Platform, string>> | null;
   }[];
   const [brands, posts, prevPosts, tasks] = await Promise.all([
-    db.from("competitors").select("id, name, short_name, aliases").eq("client_id", clientId),
+    db
+      .from("competitors")
+      .select("id, name, short_name, aliases, is_self")
+      .eq("client_id", clientId),
     db.from("posts").select(POST_COLUMNS).eq("pull_id", latest.id).eq("hidden", false),
     prev
       ? db.from("posts").select(POST_COLUMNS).eq("pull_id", prev.id).eq("hidden", false)
@@ -237,23 +245,25 @@ export async function loadPull(
   if (brands.error || posts.error || prevPosts.error || tasks.error) {
     return { ok: false, error: "load_failed" };
   }
+  const allBrands = (brands.data ?? []) as SummaryBrand[];
+  const selfId = opts.self ? null : (allBrands.find((b) => b.is_self)?.id ?? null);
+  const keep = <T extends { competitor_id: string }>(list: readonly T[]) =>
+    selfId ? list.filter((r) => r.competitor_id !== selfId) : [...list];
   // Polish #20: the same window as the pages (and YouTube's 30-day limit), so the counts agree.
-  const rows = postsInView((posts.data ?? []) as SummaryPost[], latest);
+  const rows = keep(postsInView((posts.data ?? []) as SummaryPost[], latest));
+  const readings = keep((tasks.data ?? []) as (Followers & { pull_id: string })[]);
   return {
     ok: true,
     data: {
       clientName: (client as { name: string }).name,
-      brands: (brands.data ?? []) as { id: string; name: string }[],
+      brands: selfId ? allBrands.filter((b) => b.id !== selfId) : allBrands,
+      ...(opts.self ? { selfAudit: true } : {}),
       pull: latest,
       posts: rows,
-      followers: ((tasks.data ?? []) as (Followers & { pull_id: string })[]).filter(
-        (t) => t.pull_id === latest.id,
-      ),
-      previousFollowers: ((tasks.data ?? []) as (Followers & { pull_id: string })[]).filter(
-        (t) => prev && t.pull_id === prev.id,
-      ),
+      followers: readings.filter((t) => t.pull_id === latest.id),
+      previousFollowers: readings.filter((t) => prev && t.pull_id === prev.id),
       previous: prev
-        ? { ...prev, posts: postsInView((prevPosts.data ?? []) as SummaryPost[], prev) }
+        ? { ...prev, posts: keep(postsInView((prevPosts.data ?? []) as SummaryPost[], prev)) }
         : null,
     },
     posts: new Map(rows.map((p) => [p.id, p])),

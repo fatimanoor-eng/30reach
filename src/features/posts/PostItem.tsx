@@ -1,4 +1,5 @@
 import { ExternalLink } from "lucide-react";
+import { YouPill } from "../../components/YouPill";
 import type { CompareColor } from "../../lib/brand-selection";
 import { formatShortDate } from "../../lib/format";
 import { PLATFORM_FILL, PLATFORM_ICON, PLATFORM_NAME } from "../../lib/platforms";
@@ -31,6 +32,7 @@ export function PostItem({
   post: p,
   layout,
   brandName,
+  isSelf = false,
   color,
   thumbUrl,
   isNew = false,
@@ -39,6 +41,8 @@ export function PostItem({
   post: OverviewPost;
   layout: "row" | "card" | "grid";
   brandName: string;
+  /** Self-audit (2 Dec): the client's own post, labelled "You". */
+  isSelf?: boolean;
   color?: CompareColor | null;
   thumbUrl?: string;
   isNew?: boolean;
@@ -99,6 +103,7 @@ export function PostItem({
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT[color]}`} />
           )}
           <span className="truncate">{brandName}</span>
+          {isSelf && <YouPill />}
           <span aria-hidden="true">·</span>
           <span className="shrink-0">{formatShortDate(p.posted_at)}</span>
         </p>

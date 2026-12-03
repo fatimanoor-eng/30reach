@@ -51,10 +51,14 @@ export function suggestions(
   topBrand: string | null,
   /** No previous pull → nothing to compare: the "What changed" chip is left out (27 Nov). */
   hasPrevious = true,
+  /** Self-audit (2 Dec): the client's own accounts are pulled → "How are we doing vs Hims?". */
+  hasSelf = false,
 ): string[] {
   return [
     ...(hasPrevious ? [WHAT_CHANGED] : []),
-    ...(topBrand ? [`What’s working for ${topBrand}?`] : []),
+    ...(topBrand
+      ? [hasSelf ? `How are we doing vs ${topBrand}?` : `What’s working for ${topBrand}?`]
+      : []),
     `Give me 3 post ideas for ${clientShort(clientName)}`,
   ];
 }

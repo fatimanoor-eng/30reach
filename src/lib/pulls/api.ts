@@ -33,6 +33,11 @@ export type PullStartResponse = {
   isTest: boolean;
   /** 18b: a YouTube task hit Google's daily limit today (Pacific): YouTube starts unticked. */
   youtubeLimitToday?: boolean;
+  /**
+   * Self-audit (2 Dec): the client's own accounts pulled with each platform, and what they add to its
+   * expected cost. Missing before pull-start is redeployed.
+   */
+  self?: { platforms: Platform[]; credits: Partial<Record<Platform, number>> };
 };
 
 export type PullTaskResponse = {

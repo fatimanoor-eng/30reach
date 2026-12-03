@@ -10,6 +10,7 @@ import { useBrandSelection } from "../lib/brand-selection-context";
 import { Avatar } from "./Avatar";
 import { BrandAvatar } from "./BrandAvatar";
 import { Tooltip } from "./Tooltip";
+import { YouPill } from "./YouPill";
 
 /** Avatar colour on a lit (ink) pill = the brand's compare colour. 1st is ink, so its avatar is white. */
 const avatarTone: Record<CompareColor, "white" | "pop" | "blue"> = {
@@ -81,6 +82,8 @@ export function BrandPills({ brands }: { brands: Brand[] }) {
                   className={PILL_AVATAR}
                 />
                 {brand.name}
+                {/* Self-audit (06f): the client is the first chip, tagged YOU (Flash on the lit pill). */}
+                {brand.isSelf && <YouPill onInk={!!color} />}
                 {color ? (
                   <Check size={16} aria-hidden="true" />
                 ) : (

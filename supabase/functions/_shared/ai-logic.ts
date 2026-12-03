@@ -262,6 +262,8 @@ export type SummaryBrand = {
   /** 27 Nov: shown in the summary when set ("ABCU"); other names go in also_called. */
   short_name?: string | null;
   aliases?: string[] | null;
+  /** Self-audit (2 Dec): the client's own accounts ("You"). */
+  is_self?: boolean | null;
 };
 export type Followers = {
   competitor_id: string;
@@ -275,6 +277,8 @@ export type Followers = {
 export type PullData = {
   clientName: string;
   brands: SummaryBrand[];
+  /** Self-audit (Ask Blip): the client's own accounts were asked for (whether or not it has any). */
+  selfAudit?: boolean;
   /** carried (18b): platforms copied from an older pull → the date their data comes from. */
   pull: { id: string; started_at: string; carried?: Partial<Record<Platform, string>> | null };
   posts: SummaryPost[];
@@ -441,6 +445,8 @@ export type Summary = {
   };
   /** 27 Nov: other names per brand label ("ABCU": ["Acme Business & Commerce University"]). */
   also_called?: Record<string, string[]>;
+  /** Self-audit (2 Dec): the brand label of the client's own accounts in this data ("we" / "us"). */
+  you?: string;
   not_in_data: string[];
 };
 
@@ -618,6 +624,7 @@ export function buildSummary(
   // Short names keep chips and answers readable (27 Nov); the full name and aliases go in also_called.
   const name = new Map(data.brands.map((b) => [b.id, b.short_name?.trim() || b.name]));
   const brandName = (id: string) => name.get(id) ?? "Unknown";
+  const self = data.brands.find((b) => b.is_self) ?? null;
   const prevIds = data.previous ? new Set(data.previous.posts.map((p) => p.external_id)) : null;
 
   const groups = new Map<string, SummaryPost[]>();
@@ -745,7 +752,16 @@ export function buildSummary(
     top_hashtags,
     previous,
     ...(alsoCalled(data.brands) ? { also_called: alsoCalled(data.brands)! } : {}),
-    not_in_data: [...NOT_IN_DATA, ...missingFromPull(data)],
+    ...(self ? { you: brandName(self.id) } : {}),
+    not_in_data: [
+      ...NOT_IN_DATA,
+      ...(data.selfAudit && !self
+        ? [
+            "the client's own posts (we/us): not pulled; suggest adding its accounts in Client settings",
+          ]
+        : []),
+      ...missingFromPull(data),
+    ],
   };
   const json = JSON.stringify(summary);
   if (json.length > LIMITS.summaryChars) {

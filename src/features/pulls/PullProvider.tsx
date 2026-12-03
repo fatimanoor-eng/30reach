@@ -131,9 +131,12 @@ export function PullProvider({ children }: { children: ReactNode }) {
                   navigate(
                     clientPath(
                       who.slug,
-                      fixTarget
-                        ? `/competitors?edit=${fixTarget.id}&focus=${handleProblem.platform}`
-                        : "/competitors",
+                      // Self-audit (2 Dec): the client's own account is fixed in Client settings.
+                      fixTarget?.is_self
+                        ? "/client-settings"
+                        : fixTarget
+                          ? `/competitors?edit=${fixTarget.id}&focus=${handleProblem.platform}`
+                          : "/competitors",
                     ),
                   ),
               }

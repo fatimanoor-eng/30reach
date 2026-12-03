@@ -33,10 +33,15 @@ export type Competitor = {
   /** 27 Nov: shown where space is tight ("ABCU"); other names Blip treats as this brand. */
   short_name?: string | null;
   aliases?: string[];
+  /** Self-audit (2 Dec): the client's own accounts ("You"), synced from Client settings on Refresh. */
+  is_self?: boolean;
 };
 
-/** The client's competitors (brand pills, leaderboard, first-run checklist). Pill order = name. */
-export function useCompetitors() {
+/**
+ * Every brand row of the client, its own self row included (self-audit, 2 Dec). Every column ("*"), so it
+ * works before and after the is_self column arrives (migration 20261217).
+ */
+function useBrandRows<T>(select: (rows: Competitor[]) => T) {
   const client = useClient();
   const clientId = client.data?.id;
   return useQuery({
@@ -45,13 +50,32 @@ export function useCompetitors() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("competitors")
-        .select(
-          "id, name, initials, instagram_handle, tiktok_handle, linkedin_url, facebook_url, x_handle, youtube_handle, instagram_status, tiktok_status, linkedin_status, facebook_status, x_status, youtube_status, youtube_channel_id, youtube_subscribers, facebook_followers, facebook_followers_at, logo_path, short_name, aliases",
-        )
+        .select("*")
         .eq("client_id", clientId!)
         .order("name");
       if (error) throw error;
       return (data ?? []) as Competitor[];
     },
+    select,
   });
+}
+
+const rivalsOnly = (rows: Competitor[]) => rows.filter((c) => !c.is_self);
+const youFirst = (rows: Competitor[]) => [
+  ...rows.filter((c) => c.is_self),
+  ...rows.filter((c) => !c.is_self),
+];
+
+/** The client's competitors (brand pills, leaderboard, first-run checklist). Pill order = name. */
+export function useCompetitors() {
+  return useBrandRows(rivalsOnly);
+}
+
+/**
+ * Self-audit (06e–06f): the competitors plus the client itself ("You") first, when its accounts have been
+ * pulled at least once. For the boards, compare, What's new and top posts; never for "what's working for
+ * competitors".
+ */
+export function useBrandsWithSelf() {
+  return useBrandRows(youFirst);
 }

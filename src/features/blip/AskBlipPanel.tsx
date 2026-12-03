@@ -12,7 +12,7 @@ import {
   suggestCaption,
 } from "../../lib/ai/ai-api";
 import { useProfile } from "../../lib/auth/useProfile";
-import { useCompetitors } from "../../lib/useCompetitors";
+import { useBrandsWithSelf, useCompetitors } from "../../lib/useCompetitors";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { formatShortDate } from "../../lib/format";
 import { useMediaQuery } from "../../lib/useMediaQuery";
@@ -67,6 +67,7 @@ export function AskBlipPanel({
   const latest = pulls.data?.latest ?? null;
   const blipPosts = usePullPosts(open ? latest?.id : null).data;
   const competitors = useCompetitors();
+  const withSelf = useBrandsWithSelf();
   const navigate = useNavigate();
   const path = useClientPath();
 
@@ -159,6 +160,7 @@ export function AskBlipPanel({
           clientName,
           topBrand(blipPosts ?? [], competitors.data ?? []),
           !!pulls.data?.previous,
+          !!withSelf.data?.some((c) => c.is_self),
         ),
   );
   const pullDate = latest ? (formatShortDate(latest.started_at) ?? "").toUpperCase() : null;

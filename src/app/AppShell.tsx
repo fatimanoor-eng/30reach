@@ -19,7 +19,7 @@ import { LocationNotice } from "./LocationNotice";
 import { NameSuggestions } from "./NameSuggestions";
 import { AskBlipContext } from "./ask-blip-context";
 import { BrandSelectionProvider } from "../lib/BrandSelectionProvider";
-import { useCompetitors } from "../lib/useCompetitors";
+import { useBrandsWithSelf } from "../lib/useCompetitors";
 import { isTyping } from "../lib/is-typing";
 import { BottomTabs } from "./BottomTabs";
 import { IconRail } from "./IconRail";
@@ -43,7 +43,8 @@ export function AppShell() {
   // Notifications N1: new ones arrive live (one Realtime subscription for the app).
   useNotificationsLive();
   // Brand pills: a selected competitor that was deleted drops out of the selection.
-  const competitors = useCompetitors();
+  // Pickable brands: the competitors and the client itself ("You", self-audit 2 Dec).
+  const competitors = useBrandsWithSelf();
   const competitorIds = useMemo(() => competitors.data?.map((c) => c.id), [competitors.data]);
 
   // "/" opens Ask Blip (ANNOTATIONS › Shared rules), unless you're typing.

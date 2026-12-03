@@ -46,6 +46,7 @@
   --color-status-drafting: #ddf3fc;
   --color-status-approved: #e1eee6;
   --color-status-posted: #ecedee;
+  --color-tint-you: #fff9c2; /* self-audit "You" row (06e / M06e): pale Flash; ink text on it is AA */
   --color-spark-tint: #fdeaea; /* flagged health-claim note (09) */
   --color-spark-text: #b42318; /* red text on white / spark-tint: AA (Spark itself is ~3.3:1) */
 

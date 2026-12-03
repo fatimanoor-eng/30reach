@@ -247,3 +247,21 @@ describe("YouTube (Slice 18)", () => {
     );
   });
 });
+
+describe("self-audit: the Refresh picker's own-accounts line (06e)", () => {
+  it("says what your accounts add, or nothing where they aren't pulled", async () => {
+    const { selfLine, noOwnAccounts } = await import("./pull-text");
+    const base = { self: { platforms: ["instagram", "x", "youtube"], credits: { instagram: 6 } } };
+    const p = base as unknown as Parameters<typeof selfLine>[0];
+    expect(selfLine(p, "instagram")).toBe("incl. ~6 for your accounts");
+    expect(selfLine(p, "x")).toBe("incl. your accounts");
+    expect(selfLine(p, "youtube")).toBe("incl. your accounts");
+    expect(selfLine(p, "tiktok")).toBeNull();
+    expect(noOwnAccounts(p)).toBe(false);
+    const none = { self: { platforms: [], credits: {} } } as unknown as typeof p;
+    expect(noOwnAccounts(none)).toBe(true);
+    // Before pull-start is redeployed: no self field, nothing said.
+    expect(selfLine({} as typeof p, "instagram")).toBeNull();
+    expect(noOwnAccounts({} as typeof p)).toBe(false);
+  });
+});

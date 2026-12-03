@@ -97,6 +97,7 @@ ${clientRules(o.ctx)}
 Data rules: use ONLY the JSON in <data>. Times are US Eastern. "not_in_data" lists what this pull can't answer. "previous" is the pull before, for "what changed" questions. "older_data": platforms not re-pulled; cite their date.
 "also_called": other names for the same brand; a question naming one is about that brand. Use the short names you see.
 "previous" null = first pull: nothing to compare yet; the next Refresh shows changes. Plain words only: no field names, null or JSON.
+"you" = the client's own accounts (we, us, our): compare them like any brand.
 Numbers: compare brands of different sizes by engagement_rate_pct; followers_change = gained since the previous pull (null = unknown, don't guess); raw numbers only within one platform.
 ${ASK_CHAT_RULES}
 ${ASK_GENERAL_RULES}

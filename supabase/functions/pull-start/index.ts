@@ -33,6 +33,8 @@ import {
   trackedPlatforms,
   WINDOW_DAYS,
 } from "../_shared/pull-logic.ts";
+import { selfCredits } from "../_shared/self-logic.ts";
+import { syncSelf } from "./self.ts";
 import {
   userIdOf,
   fetchCreditUsage,
@@ -65,7 +67,7 @@ export default {
     // Archived clients aren't pulled (Slice 17c, 16b): restore first.
     const { data: clientRow } = await admin
       .from("clients")
-      .select("archived_at, is_demo")
+      .select("archived_at, is_demo, name, short_name, initials, logo_path")
       .eq("id", clientId)
       .maybeSingle();
     if (!clientRow) return json({ error: "no_client" }, 404);
@@ -78,10 +80,13 @@ export default {
     if (!isTest) {
       const { data: rows, error: rowsError } = await admin
         .from("client_platforms")
-        .select("platform, state")
+        .select("platform, state, account_handle, account_url")
         .eq("client_id", clientId);
       if (rowsError) return json({ error: "db_error" }, 500);
       tracked = trackedPlatforms(rows);
+      // Self-audit (2 Dec): the client's own accounts are pulled as "You" (06e). Best effort: a refused
+      // write leaves "You" as it was and the pull goes on.
+      await syncSelf(admin, clientId, clientRow, rows ?? []);
     }
     const platforms: Platform[] = isTest
       ? [test.platform as Platform]
@@ -107,7 +112,7 @@ export default {
     let query = admin
       .from("competitors")
       .select(
-        "id, name, instagram_handle, tiktok_handle, linkedin_url, facebook_url, facebook_followers, facebook_followers_at, x_handle, youtube_handle",
+        "id, name, is_self, instagram_handle, tiktok_handle, linkedin_url, facebook_url, facebook_followers, facebook_followers_at, x_handle, youtube_handle",
       )
       .eq("client_id", clientId)
       .order("name");
@@ -115,7 +120,7 @@ export default {
     const { data: competitors, error: compError } = await query;
     if (compError) return json({ error: "db_error" }, 500);
 
-    const tasks: (TaskKey & { name: string })[] = [];
+    const tasks: (TaskKey & { name: string; self: boolean })[] = [];
     for (const platform of platforms) {
       for (const c of competitors ?? []) {
         if (!c[TARGET_COLUMN[platform]]) continue;
@@ -123,13 +128,21 @@ export default {
         const profile =
           platform === "facebook" &&
           needsFacebookFollowers(c.facebook_followers, c.facebook_followers_at);
-        tasks.push({ competitorId: c.id, platform, name: c.name, ...(profile ? { profile } : {}) });
+        tasks.push({
+          competitorId: c.id,
+          platform,
+          name: c.name,
+          self: !!c.is_self,
+          ...(profile ? { profile } : {}),
+        });
       }
     }
-    // Nothing to pull: say why (first-run and the Refresh dialog explain it, Slice 17c fix).
-    if (tasks.length === 0) {
+    // Nothing to pull: say why (first-run and the Refresh dialog explain it, Slice 17c fix). The client's
+    // own accounts alone aren't a pull: there's nobody to compare them with.
+    const rivals = (competitors ?? []).filter((c) => !c.is_self);
+    if (!tasks.some((t) => !t.self)) {
       return json(
-        { error: (competitors ?? []).length === 0 && !isTest ? "no_competitors" : "no_accounts" },
+        { error: rivals.length === 0 && !isTest ? "no_competitors" : "no_accounts" },
         400,
       );
     }
@@ -168,6 +181,19 @@ export default {
     const youtubeLimitToday = (quotaHit ?? []).length > 0;
     const pageCap = isTest ? TEST_PAGE_CAP : PAGE_CAP;
     const est = estimate(tasks, lastCredits, pageCap);
+    // 06e: "incl. ~6 for your accounts" under each platform in the Refresh picker.
+    const selfTasks = tasks.filter((t) => t.self);
+    const self = {
+      platforms: [...new Set(selfTasks.map((t) => t.platform))],
+      credits: selfCredits(
+        est.perPlatform,
+        estimate(
+          tasks.filter((t) => !t.self),
+          lastCredits,
+          pageCap,
+        ).perPlatform,
+      ),
+    };
 
     // Live balance — never start blind.
     const credits = await fetchCreditUsage();
@@ -179,7 +205,8 @@ export default {
       credits,
       lastPullAt: lastPull?.started_at ?? null,
       youtubeLimitToday,
-      brands: new Set(tasks.map((t) => t.competitorId)).size,
+      brands: new Set(tasks.filter((t) => !t.self).map((t) => t.competitorId)).size,
+      self,
       pageCap,
       windowDays: WINDOW_DAYS,
       isTest,

@@ -127,6 +127,20 @@ export function initialSelection(preview: PullStartResponse): Platform[] {
 export const rowCost = (preview: PullStartResponse, p: Platform) =>
   p === "youtube" ? "free" : `~${plural(platformEstimate(preview, p).expected, "credit")}`;
 
+/**
+ * Self-audit (06e): under a ticked platform, what the client's own accounts add: "incl. ~6 for your
+ * accounts"; free or shared (YouTube, X's one search) → "incl. your accounts". Null when not pulled there.
+ */
+export function selfLine(preview: PullStartResponse, p: Platform): string | null {
+  if (!preview.self?.platforms.includes(p)) return null;
+  const n = preview.self.credits[p] ?? 0;
+  return n > 0 ? `incl. ~${n} for your accounts` : "incl. your accounts";
+}
+
+/** pull-start knows the client has no accounts of its own to pull. */
+export const noOwnAccounts = (preview: PullStartResponse) =>
+  !!preview.self && preview.self.platforms.length === 0;
+
 /** YouTube's ⓘ next to "free" in the Refresh dialog. */
 export const YOUTUBE_FREE_TIP = "Google’s daily allowance";
 

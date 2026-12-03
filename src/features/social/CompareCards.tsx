@@ -193,7 +193,8 @@ export function FormatsSideBySideCard({
                         className={`h-3 shrink-0 rounded-full ${v.n ? FILL[colorAt(i)] : ""}`}
                         style={{ width: `${(v.typical / max) * 75}%` }}
                       />
-                      <span className="font-mono text-label whitespace-nowrap text-muted">
+                      {/* Wraps on phones: "2.1K · 2 posts, too few" next to a long bar is wider than 390. */}
+                      <span className="min-w-0 font-mono text-label text-muted md:whitespace-nowrap">
                         {v.n === 0
                           ? "no posts"
                           : `${formatCompact(v.typical)}${v.eligible ? "" : ` · ${v.n} ${v.n === 1 ? "post" : "posts"}, too few`}`}

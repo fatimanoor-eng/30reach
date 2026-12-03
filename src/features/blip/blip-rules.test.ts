@@ -567,3 +567,10 @@ describe("composer placeholder (27 Nov)", () => {
     expect(composerPlaceholder("")).toBe("Ask Blip…");
   });
 });
+
+describe("self-audit starter (2 Dec)", () => {
+  it("asks how we're doing vs the top brand once the client's own accounts are pulled", () => {
+    expect(suggestions("OBU Health", "Hims", true, true)).toContain("How are we doing vs Hims?");
+    expect(suggestions("OBU Health", "Hims", true)).toContain("What’s working for Hims?");
+  });
+});

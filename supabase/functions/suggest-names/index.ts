@@ -58,7 +58,8 @@ export default {
     const { data: rivals } = await db
       .from("competitors")
       .select("id, name, short_name, aliases")
-      .eq("client_id", clientId);
+      .eq("client_id", clientId)
+      .eq("is_self", false); // the client's own row (self-audit) takes the client's names
 
     // Only brands with nothing yet.
     const missing = (r: Row) => !r.short_name && !(r.aliases ?? []).length;

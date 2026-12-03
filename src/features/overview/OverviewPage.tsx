@@ -1,4 +1,3 @@
-import { displayName } from "../../lib/names";
 import { PageHeader } from "../../app/PageHeader";
 import { BrandPills } from "../../components/BrandPills";
 import { Card } from "../../components/Card";
@@ -8,11 +7,13 @@ import { Skeleton, SkeletonCard, SkeletonKpis, SkeletonRows } from "../../compon
 import { KpiTile } from "../../components/KpiTile";
 import { useBrandSelection } from "../../lib/brand-selection-context";
 import { useClient } from "../../lib/useClient";
-import { type Competitor, useCompetitors } from "../../lib/useCompetitors";
+import { type Competitor, useBrandsWithSelf } from "../../lib/useCompetitors";
 import { RefreshButton } from "../pulls/RefreshButton";
 import { useOverviewFilters } from "./filters";
 import { FirstRun } from "./FirstRun";
 import { LeaderboardCard } from "./LeaderboardCard";
+import { NoAccountsNote } from "./NoAccountsNote";
+import { brandRefs, rivalPosts } from "./self-audit";
 import { type BrandRef, filterPosts, type Filters, kpis, leaderboard, whatsNew } from "./metrics";
 import {
   DateRangeControl,
@@ -29,7 +30,8 @@ import { WhatsNewBar } from "./WhatsNewBar";
 export function OverviewPage() {
   const client = useClient();
   const saved = useSavedPulls();
-  const competitors = useCompetitors();
+  // Self-audit (2 Dec): the client's own row ("You") is in here, first; FirstRun gets the competitors only.
+  const competitors = useBrandsWithSelf();
 
   if (saved.isError || competitors.isError || client.isError) {
     return (
@@ -47,7 +49,12 @@ export function OverviewPage() {
   }
   if (!saved.data || !competitors.data || !client.data) return <OverviewSkeleton />;
   if (!saved.data.latest)
-    return <FirstRun clientName={client.data.name} competitors={competitors.data} />;
+    return (
+      <FirstRun
+        clientName={client.data.name}
+        competitors={competitors.data.filter((c) => !c.is_self)}
+      />
+    );
   return (
     <Dashboard
       latest={saved.data.latest}
@@ -73,13 +80,8 @@ function Dashboard({
   const followers = useFollowerTable(latest.id, previous?.id);
 
   // Short names on pills, the leaderboard and charts (27 Nov); the full name stays in fullName.
-  const brands: BrandRef[] = competitors.map(({ id, name, short_name, initials, logo_path }) => ({
-    id,
-    name: displayName({ name, short_name }),
-    fullName: name,
-    initials,
-    logo_path,
-  }));
+  // Self-audit (06e–06f): "You" is the first pill, on the board and in top posts and What's new.
+  const brands: BrandRef[] = brandRefs(competitors);
   // Overview always covers all platforms; each platform has its own page.
   const f: Filters = { platform: "all", days, brandIds: selected };
   const inScope = selected.length ? brands.filter((b) => selected.includes(b.id)) : brands;
@@ -120,6 +122,7 @@ function Dashboard({
         <DateRangeSelect className="md:hidden" />
       </div>
       <BrandPills brands={brands} />
+      <NoAccountsNote className="mt-3" />
     </>
   );
 
@@ -194,7 +197,12 @@ function Dashboard({
       ) : (
         <>
           <div className="mt-6 grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
-            {kpis(posts, brands, f).map((k) => (
+            {/* What's working for competitors: your own posts only count when you're picked. */}
+            {kpis(
+              rivalPosts(posts, brands, selected),
+              selected.length ? brands : brands.filter((b) => !b.isSelf),
+              f,
+            ).map((k) => (
               <KpiTile
                 key={k.label}
                 label={k.label}

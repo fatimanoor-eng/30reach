@@ -6,7 +6,9 @@ import { formatCompact, plural } from "../../lib/format";
 import { InfoTip } from "../../components/InfoTip";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { type Platform, PLATFORM_ICON, PLATFORM_NAME, PLATFORMS } from "../../lib/platforms";
+import { YouPill } from "../../components/YouPill";
 import { formatDelta, formatFollowers, formatRate } from "./followers";
+import { phoneRows, youSummary } from "./self-audit";
 import { SMALL_SAMPLE, VIRAL_SHARE } from "./metrics";
 import type { LeaderRow, LeaderSort } from "./metrics";
 
@@ -47,6 +49,8 @@ export function LeaderboardCard({
   const [showAll, setShowAll] = useState(false);
   const [sortBy, setSortBy] = useState<LeaderSort>("engagement");
   const rows = rowsFor(sortBy);
+  // Self-audit (06e / M06e): "You" in its real place, tinted, with where you rank under the title.
+  const you = youSummary(rows, sortBy, allPlatforms);
   const compare = selected.length >= 2;
   const max = Math.max(...rows.map((r) => r.share), 0.0001);
 
@@ -57,7 +61,9 @@ export function LeaderboardCard({
     return row.rank === 1 || isPicked(row) ? "bg-ink" : "bg-sidebar-text";
   };
   // One brand picked: its row is marked (audit 1 Dec), like its lit pill.
-  const rowTone = (row: LeaderRow) => (selected.length === 1 && isPicked(row) ? "bg-bg" : "");
+  const rowTone = (row: LeaderRow) =>
+    row.brand.isSelf ? "bg-tint-you" : selected.length === 1 && isPicked(row) ? "bg-bg" : "";
+  const rankTone = (row: LeaderRow) => (row.brand.isSelf ? "font-semibold text-ink" : "text-muted");
 
   // Plain render helpers (not components) so React doesn't remount them on every render.
   const delta = (id: string) => {
@@ -147,6 +153,15 @@ export function LeaderboardCard({
   return (
     <Card
       title={title}
+      subline={
+        you && (
+          <p className="flex items-center gap-2 text-small text-muted">
+            <YouPill />
+            <span className="hidden md:inline">{you.long}</span>
+            <span className="md:hidden">{you.short}</span>
+          </p>
+        )
+      }
       action={
         <span className="flex items-center gap-2">
           <SegmentedControl
@@ -186,12 +201,13 @@ export function LeaderboardCard({
                     type="button"
                     onClick={() => toggle(row.brand.id)}
                     aria-pressed={selected.includes(row.brand.id)}
-                    className={`inline-flex min-h-9 items-center gap-3 text-left hover:underline ${isPicked(row) ? "font-medium" : ""}`}
+                    className={`inline-flex min-h-9 items-center gap-3 text-left hover:underline ${isPicked(row) || row.brand.isSelf ? "font-medium" : ""}`}
                   >
-                    <span className="font-mono text-label text-muted">
+                    <span className={`font-mono text-label ${rankTone(row)}`}>
                       {String(row.rank).padStart(2, "0")}
                     </span>
                     {row.brand.name}
+                    {row.brand.isSelf && <YouPill />}
                   </button>
                   {delta(row.brand.id)}
                   {(row.smallSample || row.viral) && (
@@ -229,20 +245,25 @@ export function LeaderboardCard({
 
       {/* Mobile: compact list (M02) */}
       <ol className="divide-y divide-line md:hidden">
-        {(showAll ? rows : rows.slice(0, MOBILE_ROWS)).map((row) => (
-          <li key={row.brand.id} className={rowTone(row)}>
+        {phoneRows(rows, MOBILE_ROWS, showAll).map((row) => (
+          // The You tint runs edge to edge in M06e: past the card's padding.
+          <li
+            key={row.brand.id}
+            className={`${rowTone(row)} ${row.brand.isSelf ? "-mx-4 px-4" : ""}`}
+          >
             <button
               type="button"
               onClick={() => toggle(row.brand.id)}
               aria-pressed={selected.includes(row.brand.id)}
               className="flex min-h-14 w-full items-center gap-3 py-2 text-left"
             >
-              <span className="font-mono text-label text-muted">
+              <span className={`font-mono text-label ${rankTone(row)}`}>
                 {String(row.rank).padStart(2, "0")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-body">
+                <span className={`block text-body ${row.brand.isSelf ? "font-medium" : ""}`}>
                   {row.brand.name}
+                  {row.brand.isSelf && <YouPill className="ml-2 align-middle" />}
                   {delta(row.brand.id)}
                   {sampleHint(row)}
                 </span>

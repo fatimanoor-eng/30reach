@@ -13,6 +13,8 @@ export type Brand = {
   initials: string;
   /** Discovery 2.0: square logo in client-logos (null = initials). */
   logo_path?: string | null;
+  /** Self-audit (2 Dec): the client itself ("You"). */
+  isSelf?: boolean;
 };
 
 export const MAX_COMPARE = 3;

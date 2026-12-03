@@ -4,7 +4,7 @@ import { formatShortDate } from "../../lib/format";
 import { AiError, askBlip } from "../../lib/ai/ai-api";
 import { useProfile } from "../../lib/auth/useProfile";
 import { useClient } from "../../lib/useClient";
-import { useCompetitors } from "../../lib/useCompetitors";
+import { useBrandsWithSelf, useCompetitors } from "../../lib/useCompetitors";
 import { useSavedPulls } from "../overview/useOverviewData";
 import {
   asksWhatChanged,
@@ -46,6 +46,8 @@ export function useBlipThread(clientId: string | undefined) {
   const firstName = firstNameOf(profile.data?.full_name);
   const client = useClient();
   const competitors = useCompetitors();
+  const withSelf = useBrandsWithSelf();
+  const hasSelf = !!withSelf.data?.some((c) => c.is_self);
   const clientName = client.data?.short_name?.trim() || client.data?.name;
   const queryClient = useQueryClient();
   // Brand and client names: a question naming one is about the data, so it never goes light.
@@ -140,6 +142,7 @@ export function useBlipThread(clientId: string | undefined) {
                 clientName ?? "the client",
                 topBrand(posts ?? [], competitors.data ?? []),
                 !!saved?.previous,
+                hasSelf,
               ),
               turn,
             ),
@@ -214,7 +217,7 @@ export function useBlipThread(clientId: string | undefined) {
         inFlight.current = false;
       }
     },
-    [clientId, firstName, names, queryClient, clientName, competitors.data, setMessages],
+    [clientId, firstName, names, queryClient, clientName, competitors.data, hasSelf, setMessages],
   );
 
   /** The reveal ended or was skipped: show the message in full from now on (no replay on reopen). */

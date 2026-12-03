@@ -217,6 +217,8 @@ export function useClientCounts(clientId: string | undefined, enabled: boolean) 
           .select("id", { count: "exact", head: true })
           .eq("client_id", clientId!);
         if (saved) q = q.eq("is_test", false).in("status", ["done", "partial"]);
+        // Self-audit (2 Dec): the client's own row isn't one of "its competitors".
+        if (table === "competitors") q = q.eq("is_self", false);
         const { count: n, error } = await q;
         if (error) throw error;
         return n ?? 0;

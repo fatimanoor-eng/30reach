@@ -1,4 +1,3 @@
-import { displayName } from "../../lib/names";
 import { Info } from "lucide-react";
 import { PageHeader } from "../../app/PageHeader";
 import { BrandPills } from "../../components/BrandPills";
@@ -9,7 +8,7 @@ import { LoadError } from "../../components/LoadError";
 import { Bone, Skeleton, SkeletonCard, SkeletonKpis } from "../../components/Skeleton";
 import { useBrandSelection } from "../../lib/brand-selection-context";
 import { type Platform, PLATFORM_NAME as NAME, TARGET_KEY, targetNoun } from "../../lib/platforms";
-import { type Competitor, useCompetitors } from "../../lib/useCompetitors";
+import { type Competitor, useBrandsWithSelf } from "../../lib/useCompetitors";
 import { useOverviewFilters } from "../overview/filters";
 import { type BrandRef, filterPosts, leaderboard } from "../overview/metrics";
 import {
@@ -27,6 +26,8 @@ import {
   useXCapped,
 } from "../overview/useOverviewData";
 import { LeaderboardCard } from "../overview/LeaderboardCard";
+import { NoAccountsNote } from "../overview/NoAccountsNote";
+import { brandRefs, rivalPosts } from "../overview/self-audit";
 import { RefreshButton } from "../pulls/RefreshButton";
 import { FormatsSideBySideCard, HashtagOverlapCard, HeadToHeadCard } from "./CompareCards";
 import { BestTimesCard, FormatsCard, HashtagsCard, SocialTopPosts } from "./SocialCards";
@@ -52,18 +53,11 @@ import {
  */
 export function SocialPage({ platform }: { platform: Platform }) {
   const saved = useSavedPulls();
-  const competitors = useCompetitors();
+  // Self-audit (2 Dec): the client's own row ("You") first, as on Overview.
+  const competitors = useBrandsWithSelf();
   const { selected } = useBrandSelection();
   // Short names on pills, the leaderboard and charts (27 Nov); the full name stays in fullName.
-  const brands: BrandRef[] = (competitors.data ?? []).map(
-    ({ id, name, short_name, initials, logo_path }) => ({
-      id,
-      name: displayName({ name, short_name }),
-      fullName: name,
-      initials,
-      logo_path,
-    }),
-  );
+  const brands: BrandRef[] = brandRefs(competitors.data ?? []);
   const chosen = selected
     .map((id) => brands.find((b) => b.id === id))
     .filter((b): b is BrandRef => !!b);
@@ -121,6 +115,7 @@ export function SocialPage({ platform }: { platform: Platform }) {
         </div>
       )}
       <BrandPills brands={brands} />
+      <NoAccountsNote className="mt-3" />
     </>
   );
 
@@ -222,6 +217,13 @@ function SocialBody({
   const hasHandle = (c: Competitor) => !!c[TARGET_KEY[platform]];
   // Polish #17: the picked brands with no account here (any number of them, not only one).
   const noAccount = chosen.filter((b) => competitors.some((c) => c.id === b.id && !hasHandle(c)));
+  // Self-audit: your own accounts are added in Client settings, not on Competitors.
+  const addWhere = (bs: BrandRef[]) =>
+    bs.every((b) => b.isSelf)
+      ? "Add yours in Client settings."
+      : bs.some((b) => b.isSelf)
+        ? "Add them on Competitors and in Client settings."
+        : "Add one on Competitors.";
   const listNames = (bs: BrandRef[]) =>
     bs.length === 1
       ? bs[0].name
@@ -231,7 +233,7 @@ function SocialBody({
           .join(", ")} and ${bs.at(-1)!.name}`;
   const missingHandle = chosen.length > 0 && noAccount.length === chosen.length;
   // Opened by link while no competitor has an account here (the switch hides it then, Slice 16b).
-  const nobody = !competitors.some(hasHandle);
+  const nobody = !competitors.some((c) => !c.is_self && hasHandle(c));
 
   if (posts.length === 0) {
     return (
@@ -246,11 +248,13 @@ function SocialBody({
                 : `No ${NAME[platform]} posts in the last ${days} days`
           }
           text={
-            nobody || missingHandle
+            nobody
               ? "Add one on Competitors; it’s pulled on the next Refresh."
-              : days === 7
-                ? "Try 30 days, another platform, or All brands."
-                : "Try another platform or All brands."
+              : missingHandle
+                ? `${addWhere(chosen)} It’s pulled on the next Refresh.`
+                : days === 7
+                  ? "Try 30 days, another platform, or All brands."
+                  : "Try another platform or All brands."
           }
         />
       </Card>
@@ -276,7 +280,7 @@ function SocialBody({
   const noAccountNote = noAccount.length > 0 && (
     <p className="mt-3 flex items-start gap-2 text-small text-muted">
       <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
-      {`${listNames(noAccount)} ${noAccount.length === 1 ? "has" : "have"} no ${NAME[platform]} ${targetNoun(platform)}, so ${noAccount.length === 1 ? "its" : "their"} column is empty. Add one on Competitors.`}
+      {`${listNames(noAccount)} ${noAccount.length === 1 ? "has" : "have"} no ${NAME[platform]} ${targetNoun(platform)}, so ${noAccount.length === 1 ? "its" : "their"} column is empty. ${addWhere(noAccount)}`}
     </p>
   );
   if (chosen.length >= 2) {
@@ -297,10 +301,13 @@ function SocialBody({
 
   // "N brands" and "#2 of N" count brands with an account on this platform, not every competitor.
   const onPlatform = brands.filter((b) => competitors.some((c) => c.id === b.id && hasHandle(c)));
+  // Self-audit: what's working for competitors (KPIs, formats, hashtags, best times) leaves your own
+  // posts out unless you're picked; the leaderboard and top posts show you as "You".
+  const working = rivalPosts(posts, brands, selected);
   const kpis = socialKpis({
-    posts,
-    allBrandPosts,
-    brands: onPlatform,
+    posts: working,
+    allBrandPosts: selected.length ? allBrandPosts : rivalPosts(allBrandPosts, brands),
+    brands: selected.length ? onPlatform : onPlatform.filter((b) => !b.isSelf),
     selected,
     platform,
     days,
@@ -331,11 +338,11 @@ function SocialBody({
       </div>
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
         <div className="flex flex-col gap-6">
-          <FormatsCard stats={formatStats(posts)} platform={platform} />
-          <HashtagsCard tags={topHashtags(posts)} />
+          <FormatsCard stats={formatStats(working)} platform={platform} />
+          <HashtagsCard tags={topHashtags(working)} />
         </div>
         <BestTimesCard
-          map={heatmap(posts)}
+          map={heatmap(working)}
           scope={chosen.length === 1 ? `for ${chosen[0].name}` : "across all brands"}
         />
       </div>

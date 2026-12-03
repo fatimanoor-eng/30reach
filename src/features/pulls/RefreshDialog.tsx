@@ -17,6 +17,8 @@ import {
   initialSelection,
   keepsLine,
   noAccountsText,
+  noOwnAccounts,
+  selfLine,
   otherPullingText,
   PLATFORM_LABEL,
   refreshIntro,
@@ -158,7 +160,11 @@ function ConfirmCost({ preview }: { preview: PullStartResponse }) {
             const Icon = PLATFORM_ICON[p];
             const on = selected.includes(p);
             const limit = p === "youtube" && preview.youtubeLimitToday;
-            const note = limit ? YOUTUBE_LIMIT_ALONE : on ? null : keepsLine(dataFrom(p));
+            const note = limit
+              ? YOUTUBE_LIMIT_ALONE
+              : on
+                ? selfLine(preview, p)
+                : keepsLine(dataFrom(p));
             return (
               <label key={p} className="flex min-h-12 cursor-pointer items-start gap-3 px-4 py-3">
                 <Checkbox checked={on} onChange={() => toggle(p)} className="mt-0.5" />
@@ -187,6 +193,8 @@ function ConfirmCost({ preview }: { preview: PullStartResponse }) {
           })}
         </fieldset>
 
+        {noOwnAccounts(preview) && <OwnAccountsNote />}
+
         <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 rounded-tile bg-soft px-4 py-3 text-small">
           <dt className="text-muted">Estimated cost</dt>
           <dd className={`text-right font-mono ${fits ? "" : "text-spark-text"}`}>
@@ -204,6 +212,29 @@ function ConfirmCost({ preview }: { preview: PullStartResponse }) {
         </p>
       </div>
     </ResponsiveDialog>
+  );
+}
+
+/** Self-audit (06e): the client's own accounts aren't pulled because there are none. */
+function OwnAccountsNote() {
+  const { closeRefresh } = usePull();
+  const navigate = useNavigate();
+  const path = useClientPath();
+  return (
+    <p className="text-small text-muted">
+      Your own accounts aren’t pulled.{" "}
+      <button
+        type="button"
+        onClick={() => {
+          closeRefresh();
+          navigate(path("/client-settings"));
+        }}
+        className="inline-flex min-h-11 items-center font-medium text-ink underline md:min-h-0"
+      >
+        Add your accounts in Client settings
+      </button>{" "}
+      to see how you compare.
+    </p>
   );
 }
 

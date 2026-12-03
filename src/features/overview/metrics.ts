@@ -47,6 +47,8 @@ export type BrandRef = {
   fullName?: string;
   initials: string;
   logo_path?: string | null;
+  /** Self-audit (2 Dec, 06e): the client's own accounts, shown as "You". */
+  isSelf?: boolean;
 };
 export type PlatformFilter = "all" | Platform;
 export type Filters = { platform: PlatformFilter; days: 7 | 30; brandIds: readonly string[] };
@@ -583,7 +585,10 @@ export type WhatsNew = {
   rankDelta: Map<string, number>;
   /** #11: the same for each leaderboard sort, so the arrows follow the sort that's shown. */
   rankDeltaBy: Record<LeaderSort, Map<string, number>>;
-  /** "21 new posts · Hims moved up to #1 · new tag #dryjanuary" */
+  /**
+   * "21 new posts · Hims moved up to #1 · new tag #dryjanuary". With the client's own accounts (2 Dec):
+   * "You: 2 new posts, up to #3 · 19 new competitor posts · …".
+   */
   summary: string[];
   /** 18b: platforms not pulled this time (carried over): left out of the comparison. */
   notPulled: Platform[];
@@ -643,9 +648,23 @@ export function whatsNew(
   const rankNow = byEngagement.now;
   const rankDeltaBy = { engagement: rankDelta, rate: deltas("rate").out };
 
-  const summary: string[] = [plural(fresh.length, "new post")];
-  const newLeader = [...rankDelta].find(([id, d]) => d > 0 && rankNow.get(id) === 1);
-  const biggestRise = [...rankDelta].filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1])[0];
+  // Self-audit (2 Dec): "You" first (your new posts and your move), then the competitors only.
+  const me = brands.find((b) => b.isSelf);
+  const mine = (p: OverviewPost) => !!me && p.competitor_id === me.id;
+  const summary: string[] = [];
+  if (me) {
+    const n = fresh.filter(mine).length;
+    const d = rankDelta.get(me.id);
+    const moved = d ? `${d > 0 ? "up" : "down"} to #${rankNow.get(me.id)}` : "";
+    const parts = [n ? plural(n, "new post") : "", moved].filter(Boolean);
+    if (parts.length) summary.push(`You: ${parts.join(", ")}`);
+  }
+  summary.push(
+    plural(fresh.filter((p) => !mine(p)).length, me ? "new competitor post" : "new post"),
+  );
+  const rivals = [...rankDelta].filter(([id]) => id !== me?.id);
+  const newLeader = rivals.find(([id, d]) => d > 0 && rankNow.get(id) === 1);
+  const biggestRise = rivals.filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1])[0];
   const mover = newLeader ?? biggestRise;
   if (mover) {
     const name = brands.find((b) => b.id === mover[0])?.name ?? "A brand";
@@ -654,7 +673,7 @@ export function whatsNew(
 
   const oldTags = new Set(comparable.flatMap((p) => p.hashtags ?? []));
   const counts = new Map<string, number>();
-  for (const p of now)
+  for (const p of now.filter((q) => !mine(q)))
     for (const t of p.hashtags ?? []) if (!oldTags.has(t)) counts.set(t, (counts.get(t) ?? 0) + 1);
   const tag = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   if (tag) summary.push(`new tag #${tag[0]}`);
