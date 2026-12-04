@@ -1,7 +1,6 @@
 // Brand in action (18c; 18i row, 4 Dec 2026). Real posts: the client's own recent posts (pulled as "You" on
 // Refresh), best first, plus approved / posted Studio posts. Neither yet: a calm empty state.
 import { Link } from "react-router";
-import { BlipIdle } from "../../components/blip/BlipPoses";
 import { Bone } from "../../components/Skeleton";
 import { formatCompact } from "../../lib/format";
 import { PLATFORM_NAME } from "../../lib/platforms";
@@ -13,7 +12,7 @@ import { useClientPosts } from "../studio/review-api";
 import type { VisualRow } from "../studio/studio-api";
 import { VisualThumb } from "../studio/VisualThumb";
 import { inActionTiles, type InActionTile } from "./brand-rules";
-import { Tile as TileBox } from "./BrandTile";
+import { EmptyBox, Tile as TileBox } from "./BrandTile";
 
 type Tile = InActionTile<OverviewPost, VisualRow>;
 
@@ -90,13 +89,10 @@ export function BrandInAction({ brandName }: { brandName: string }) {
           ))}
         </div>
       ) : tiles.length === 0 ? (
-        <div className="flex items-center gap-3 rounded-control bg-soft/60 px-4 py-6">
-          <BlipIdle still className="h-auto w-8 shrink-0" />
-          <p className="text-body-sm text-muted">
-            {brandName}’s own posts show here after a Refresh, and Studio posts once they’re
-            approved.
-          </p>
-        </div>
+        <EmptyBox
+          title="No posts yet"
+          text="Their real posts show here after a Refresh, or once a Studio post is approved."
+        />
       ) : (
         <div className={row}>{tiles.map(tile)}</div>
       )}
@@ -104,10 +100,10 @@ export function BrandInAction({ brandName }: { brandName: string }) {
   );
 }
 
-/** The small mono tag on a tile ("INSTAGRAM · 1.2K LIKES"). */
+/** The small tag on a tile ("Instagram · 1.2K likes"). */
 function Label({ children }: { children: string }) {
   return (
-    <span className="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-full bg-ink/75 px-2 py-0.5 font-mono text-label text-white uppercase">
+    <span className="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-full bg-ink/75 px-2 py-0.5 text-small text-white">
       {children}
     </span>
   );

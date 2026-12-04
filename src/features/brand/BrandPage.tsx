@@ -17,6 +17,8 @@ import { plural } from "../../lib/format";
 import { useClient } from "../../lib/useClient";
 import { useClientDetails, useLogoUrl, usePlatformRows } from "../clients/clients-api";
 import {
+  BrandError,
+  uploadFont,
   type SaveBrandInput,
   type ScanStepResult,
   scanErrorText,
@@ -31,6 +33,7 @@ import {
 import {
   askToConfirm,
   type Brand,
+  type BrandFont,
   type BrandFonts,
   type BrandPart,
   changesWaiting,
@@ -63,6 +66,7 @@ import {
   RulesTile,
   VoiceTile,
 } from "./BrandTiles";
+import { fontFamilyFrom } from "./bento-rules";
 import { BrandSetup } from "./BrandSetup";
 import { EditLookDrawer } from "./EditLookDrawer";
 import { starterLook } from "./starter-looks";
@@ -112,6 +116,9 @@ export function BrandPage() {
   const [reviewClosedFor, setReviewClosedFor] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // 18j: their font isn't free → upload their own font file.
+  const [uploadingFont, setUploadingFont] = useState(false);
+  const [fontError, setFontError] = useState<string | null>(null);
   // B5: photos from the website, Instagram or both (null = the default for this client).
   const [photoPick, setPhotoPick] = useState<PhotoSource[] | null>(null);
   // B4: Next to competitors + pillar stats, from the latest real pull (made once per pull).
@@ -304,6 +311,45 @@ export function BrandPage() {
     }
   }
 
+  /** 18j: their own font file becomes the font where the scan found one that isn't free. */
+  async function uploadTheirFont(file: File) {
+    if (!b || !clientId) return;
+    setFontError(null);
+    setUploadingFont(true);
+    try {
+      const path = await uploadFont(clientId, file);
+      const role = b.fonts.heading?.original ? "heading" : "body";
+      const current = b.fonts[role];
+      const font: BrandFont = {
+        family: fontFamilyFrom(current?.original, file.name),
+        weight: current?.weight ?? (role === "heading" ? 500 : 400),
+        file: path,
+      };
+      await save.mutateAsync({
+        part: "look",
+        value: { palette: b.palette, fonts: { ...b.fonts, [role]: font } as BrandFonts },
+      });
+      toast.show({
+        title: `Using ${font.family}`,
+        detail: "Their own font, in previews, Studio and downloads",
+        pose: "success",
+      });
+    } catch (e) {
+      const code = e instanceof BrandError ? e.code : "";
+      setFontError(
+        code === "bad_font"
+          ? "Use a .woff2, .woff, .ttf or .otf file."
+          : code === "font_too_big"
+            ? "Font files can be up to 1 MB."
+            : code === "too_many_fonts"
+              ? "Up to 4 font files per client."
+              : "Couldn’t upload the font. Please try again.",
+      );
+    } finally {
+      setUploadingFont(false);
+    }
+  }
+
   function tryPhotosAgain() {
     setPhotosError(null);
     retryPhotos.mutate(undefined, {
@@ -443,6 +489,10 @@ export function BrandPage() {
                 description={d.description}
                 logoUrl={logoUrl}
                 onEditLook={() => setEditor("look")}
+                onUploadFont={(file) => void uploadTheirFont(file)}
+                uploadingFont={uploadingFont}
+                fontError={fontError}
+                onStarterLook={() => setPicker(true)}
                 confirm={
                   askToConfirm(b, "look")
                     ? {
@@ -484,7 +534,14 @@ export function BrandPage() {
               photos={photos}
               onOpen={() => setSection("assets")}
               problem={photosNote}
-              upload={<UploadPhotos clientId={clientId!} count={0} label="Upload photos" />}
+              upload={
+                <UploadPhotos
+                  clientId={clientId!}
+                  count={0}
+                  label="Upload photos"
+                  variant="primary"
+                />
+              }
             />
             <CompetitorsTile
               state={lookState}

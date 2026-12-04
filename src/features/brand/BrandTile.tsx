@@ -90,7 +90,9 @@ export function EmptyBox({
   className?: string;
 }) {
   return (
-    <div className={`rounded-control border border-dashed border-line-dash p-4 ${className}`}>
+    <div
+      className={`flex-1 rounded-control border border-dashed border-line-dash p-4 ${className}`}
+    >
       <p className="text-body-sm font-medium">{title}</p>
       <p className="mt-1 text-small text-muted">{text}</p>
       {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}

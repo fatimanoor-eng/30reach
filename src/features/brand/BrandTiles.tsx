@@ -486,7 +486,8 @@ export function PhotosTile({
           title="No photos yet"
           text={
             <>
-              {shortLine(problem?.text, 140) || "Upload their own images. Studio uses them first."}
+              {shortLine(problem?.text.replace(/^No photos yet\.\s*/i, ""), 140) ||
+                "Upload their own images. Studio uses them first."}
               {problem?.error && (
                 <span role="alert" className="mt-1 block text-spark-text">
                   {problem.error}

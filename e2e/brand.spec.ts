@@ -143,7 +143,12 @@ async function setup(
   await page.route("**/storage/v1/object/sign/brand-assets**", (r) => {
     const req = r.request();
     if (req.method() === "POST") {
-      const { paths } = req.postDataJSON() as { paths: string[] };
+      const { paths } = req.postDataJSON() as { paths?: string[] };
+      // One file (an uploaded font, 18j): { signedURL }.
+      if (!paths) {
+        const one = new URL(req.url()).pathname.split("/object/sign/brand-assets/")[1];
+        return r.fulfill(json({ signedURL: `/object/sign/brand-assets/${one}?token=t` }));
+      }
       return r.fulfill(
         json(
           paths.map((p) => ({
@@ -154,6 +159,8 @@ async function setup(
         ),
       );
     }
+    // The uploaded font file itself (not a real font: the browser falls back, as it should).
+    if (/\/fonts\//.test(req.url())) return r.fulfill({ status: 404, body: "" });
     const i = Number(new URL(req.url()).pathname.match(/p(\d+)\.webp/)?.[1] ?? 0);
     return r.fulfill({
       status: 200,
@@ -234,11 +241,11 @@ test("18f starter looks: arrows move, Enter uses the look; the page opens on it"
       },
     },
   });
-  // The page opens on the brand (18i): the hero, and no voice yet says Studio needs it.
+  // The page opens on the brand (18i): the hero; no voice yet is a dashed box with one action (18j).
   await expect(page.getByRole("list", { name: "Colours" }).getByRole("listitem")).toHaveCount(3);
-  await expect(
-    page.getByText("No voice yet. Studio needs it to write posts that sound like them."),
-  ).toBeVisible();
+  const voice = page.getByRole("region", { name: "Voice" });
+  await expect(voice.getByText("How do they sound?")).toBeVisible();
+  await expect(voice.getByRole("button", { name: "Add voice" })).toBeVisible();
 });
 
 test("18i brand page, refined: a bento that shows the brand (phones stack the same tiles)", async ({
@@ -273,11 +280,13 @@ test("18i brand page, refined: a bento that shows the brand (phones stack the sa
   await expect(page.getByRole("region", { name: "Photos & assets" }).getByRole("img")).toHaveCount(
     5,
   );
-  // No pull yet: one line, and Brand in action's calm empty state.
+  // No pull yet (18j): Next to competitors offers Refresh; Brand in action says when posts come.
+  const next = page.getByRole("region", { name: "Next to competitors" });
+  await expect(next.getByText("Shows after the first Refresh")).toBeVisible();
+  await expect(next.getByRole("button", { name: "Refresh" })).toBeVisible();
   await expect(
-    page.getByText(/After the first Refresh, Blip compares OBU Health’s look/),
+    page.getByRole("region", { name: "Brand in action" }).getByText("No posts yet"),
   ).toBeVisible();
-  await expect(page.getByText(/own posts show here after a Refresh/)).toBeVisible();
   await expect(page.getByRole("img", { name: /Sample post/ })).toHaveCount(0);
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
@@ -338,7 +347,7 @@ test("Edit voice and pillars save their part", async ({ page }) => {
   });
   await ready(page, "/brand");
   // 18i: the tiles are on the page at every size (phones stack them).
-  await page.getByRole("button", { name: "Add the voice" }).click();
+  await page.getByRole("button", { name: "Add voice" }).click();
   const voice = page.getByRole("dialog", { name: "Edit voice" });
   await voice.getByLabel("How they sound").fill("Warm and straight-talking.");
   await voice.getByLabel("In three words").fill("Warm, Straight-talking");
@@ -616,14 +625,16 @@ test("18g scan with problems: a calm bar, each fix where it belongs", async ({ p
     ),
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeHidden();
+  // 18j: the closest free match, a note, Pick another / Upload their font.
   await expect(
-    page.getByRole("button", { name: "Their font (Gilroy) isn’t free. Pick the closest match" }),
+    page.getByText("Their font, Gilroy, isn’t free. Using the closest free match."),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole("region", { name: "Photos & assets" })
-      .getByText("No photos yet. Instagram blocked the visit."),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pick another" })).toBeVisible();
+  await expect(page.getByText("Upload their font")).toBeVisible();
+  const photos = page.getByRole("region", { name: "Photos & assets" });
+  await expect(photos.getByText("No photos yet")).toBeVisible();
+  await expect(photos.getByText("Instagram blocked the visit.")).toBeVisible();
+  await expect(photos.getByText("Upload photos")).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`brand-problems-${info.project.name}.png`, {
@@ -638,7 +649,57 @@ test("18g scan with problems: a calm bar, each fix where it belongs", async ({ p
   expect(scan.calls).toEqual(["photos"]);
 
   // The font fix opens Edit look.
-  await page.getByRole("button", { name: /Their font \(Gilroy\)/ }).click();
+  await page.getByRole("button", { name: "Pick another" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit look" })).toBeVisible();
+});
+
+test("18j fonts: upload their font when it isn't free; none found offers a pick or a starter look", async ({
+  page,
+}) => {
+  const brand = {
+    ...FULL,
+    fonts: { heading: { family: "Inter", weight: 500, original: "Gilroy" }, body: FULL.fonts.body },
+  };
+  const { saves, uploads, assetInserts } = await setup(page, { brand });
+  await ready(page, "/brand");
+  await expect(page.getByText("Inter · Headings")).toBeVisible();
+  // A wrong file type says what works and uploads nothing.
+  const input = page.locator('input[type="file"][accept=".woff2,.woff,.ttf,.otf"]');
+  await input.setInputFiles({
+    name: "gilroy.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from("x"),
+  });
+  await expect(page.getByText("Use a .woff2, .woff, .ttf or .otf file.")).toBeVisible();
+  expect(uploads).toHaveLength(0);
+  await input.setInputFiles({
+    name: "Gilroy-Bold.woff2",
+    mimeType: "font/woff2",
+    buffer: Buffer.from("wOF2"),
+  });
+  await expect.poll(() => assetInserts.length).toBe(1);
+  expect(assetInserts[0]).toMatchObject({
+    kind: "font",
+    bucket: "brand-assets",
+    client_id: "client-1",
+  });
+  expect(uploads[0]).toMatch(/client-1\/fonts\/[0-9a-f-]{36}\.woff2/);
+  await expect.poll(() => saves.at(-1)?.p_part).toBe("look");
+  const fonts = (saves.at(-1)!.p_value as { fonts: Record<string, Record<string, unknown>> }).fonts;
+  expect(fonts.heading).toMatchObject({ family: "Gilroy", weight: 500 });
+  expect(String(fonts.heading.file)).toMatch(/^client-1\/fonts\/[0-9a-f-]{36}\.woff2$/);
+  expect(fonts.heading.original).toBeUndefined();
+  expect(fonts.body).toMatchObject({ family: "Inter Tight", weight: 400 });
+});
+
+test("18j fonts: none found offers Pick a font or a starter look", async ({ page }) => {
+  await setup(page, { brand: { ...FULL, fonts: {} } });
+  await ready(page, "/brand");
+  await expect(page.getByText("No font found on their site")).toBeVisible();
+  await page.getByRole("button", { name: "Use a starter look" }).click();
+  await expect(page.getByRole("dialog", { name: "Pick a starter look" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Pick a font" }).click();
   await expect(page.getByRole("dialog", { name: "Edit look" })).toBeVisible();
 });
 
@@ -1349,9 +1410,14 @@ test("pillar stats: pillars changed since → Update redoes only the pillars", a
 test("no pull yet: says when the comparison comes", async ({ page }) => {
   await setup(page, { brand: FULL });
   await ready(page, "/brand");
+  const next = page.getByRole("region", { name: "Next to competitors" });
+  await expect(next.getByText("Shows after the first Refresh")).toBeVisible();
   await expect(
-    page.getByText("After the first Refresh, Blip compares OBU Health’s look with competitors."),
+    next.getByText("We compare colours and style from competitors’ top posts."),
   ).toBeVisible();
+  // Refresh here opens the same pull dialog as the header.
+  await next.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
 });
 
 // ───────────────────────────────────────────── B5: photos from the website, Instagram or both
@@ -1438,7 +1504,7 @@ test("Their website: the homepage screenshot, in the Design DNA drawer (18i)", a
   await ready(page, "/brand");
   // The screenshot isn't a photo: the Photos tile leaves it out.
   await expect(page.getByRole("region", { name: "Photos & assets" })).toContainText(
-    "No photos yet.",
+    "No photos yet",
   );
   await page.getByRole("button", { name: "Open Design DNA" }).click();
   const drawer = page.getByRole("dialog", { name: "Design DNA" });
@@ -1550,9 +1616,8 @@ test("Design DNA: written free from the homepage, shown on the Brand page", asyn
   await ready(page, "/brand");
   // 18i: the tile shows specimens, corners, spacing and one style chip; the drawer has everything.
   const where = page.getByRole("region", { name: "Design DNA" });
-  await expect(
-    where.getByText(/Not written yet\. Blip reads their homepage \(free\)/),
-  ).toBeVisible();
+  await expect(where.getByText("Not written yet")).toBeVisible();
+  await expect(where.getByText("Blip reads their site and screenshot. Free.")).toBeVisible();
   await where.getByRole("button", { name: "Write Design DNA" }).click();
   await expect(where.getByRole("list", { name: "Type scale" })).toContainText("Display 56");
   // No screenshot stored in this setup: the server reads the page's CSS on its own.

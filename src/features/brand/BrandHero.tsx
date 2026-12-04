@@ -1,14 +1,18 @@
-import { ChevronRight, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
+import { useId } from "react";
+import { Button } from "../../components/Button";
 import { shortLine } from "./bento-rules";
-import { IconAction } from "./BrandTile";
-import { type Brand, colorOf, fontPair, notFreeFont, ROLE_SHORT, readableOn } from "./brand-rules";
+import { EmptyBox, IconAction } from "./BrandTile";
+import { type Brand, colorOf, notFreeFont, ROLE_SHORT, readableOn } from "./brand-rules";
 import { fontStack, useBrandFonts } from "./fonts";
 
 /**
  * 18c / M26 hero, refined (18i, 4 Dec): the brand at a glance, drawn in the client's own colours and fonts
  * (their data, so inline styles). Left: logo, name, one short line, voice traits. Right (from 768 px): the
  * colour swatches with hex codes, and Aa for each font. Edit look is an icon button (top right); after a
- * scan, Fix look / Looks right stay as words. Phones: a plain strip and a mono font line.
+ * scan, Fix look / Looks right stay as words. 18j fonts: found (Aa + "Fraunces · Headings"), their font isn't
+ * free (the closest free match, a note, Pick another / Upload their font), none found (Pick a font / Use a
+ * starter look). Labels in the body font; mono only for hex codes.
  */
 export function BrandHero({
   brand,
@@ -17,6 +21,10 @@ export function BrandHero({
   logoUrl,
   onEditLook,
   confirm,
+  onUploadFont,
+  uploadingFont,
+  fontError,
+  onStarterLook,
 }: {
   brand: Brand;
   name: string;
@@ -25,6 +33,12 @@ export function BrandHero({
   onEditLook: () => void;
   /** 18d: after a scan, "Looks right" beside Edit look until the look is confirmed. */
   confirm?: { onConfirm: () => void; busy: boolean };
+  /** 18j: their font isn't free → upload their own font file. */
+  onUploadFont: (file: File) => void;
+  uploadingFont: boolean;
+  fontError: string | null;
+  /** 18j: no font found → start from a starter look. */
+  onStarterLook: () => void;
 }) {
   // 18g: the scan found a font that isn't free; the fix sits where the fonts would be.
   const original = notFreeFont(brand.fonts);
@@ -40,6 +54,8 @@ export function BrandHero({
     fontWeight: brand.fonts.body?.weight ?? 400,
   };
   const traits = brand.voice.traits ?? [];
+  const noFont = !brand.fonts.heading && !brand.fonts.body;
+  const fontInput = useId();
   return (
     <section
       aria-label="Look"
@@ -116,41 +132,81 @@ export function BrandHero({
               </li>
             ))}
           </ul>
-          {original && (
-            <button
-              type="button"
-              onClick={onEditLook}
-              className="inline-flex min-h-11 items-center gap-1 self-start rounded-control border border-ink bg-surface px-3 text-left text-small text-ink hover:bg-soft md:min-h-9"
-            >
-              Their font ({original}) isn’t free. Pick the closest match
-              <ChevronRight size={14} aria-hidden="true" />
-            </button>
+          {noFont ? null : (
+            <div className="flex gap-10 xl:flex-col xl:justify-around xl:gap-4">
+              {(["heading", "body"] as const).map((k) => {
+                const f = brand.fonts[k];
+                if (!f) return null;
+                return (
+                  <div key={k} className="flex flex-col gap-1">
+                    <span
+                      aria-hidden="true"
+                      className="text-kpi"
+                      style={{ fontFamily: fontStack(f.family), fontWeight: f.weight }}
+                    >
+                      Aa
+                    </span>
+                    <span className="text-small opacity-70">
+                      {f.family} · {k === "heading" ? "Headings" : "Body"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           )}
-          <div
-            className={`hidden gap-10 xl:flex-col xl:justify-around xl:gap-4 ${original ? "" : "md:flex"}`}
-          >
-            {(["heading", "body"] as const).map((k) => {
-              const f = brand.fonts[k];
-              if (!f) return null;
-              return (
-                <div key={k} className="flex flex-col gap-1">
-                  <span
-                    aria-hidden="true"
-                    className="text-kpi"
-                    style={{ fontFamily: fontStack(f.family), fontWeight: f.weight }}
-                  >
-                    Aa
-                  </span>
-                  <span className="mono-label" title={f.family}>
-                    {k === "heading" ? "Headings" : "Body"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-          {!original && <p className="mono-label md:hidden">{fontPair(brand.fonts)}</p>}
         </div>
       </div>
+      {original && (
+        <div className="mt-5 flex flex-col gap-3 rounded-control bg-surface/80 p-4 text-ink xl:ml-auto xl:max-w-[34rem]">
+          <p className="text-body-sm">
+            Their font, {original}, isn’t free. Using the closest free match.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={onEditLook}>
+              Pick another
+            </Button>
+            <label
+              htmlFor={fontInput}
+              aria-disabled={uploadingFont || undefined}
+              className={`inline-flex min-h-11 items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium hover:bg-soft md:min-h-10 ${uploadingFont ? "pointer-events-none opacity-40" : "cursor-pointer"}`}
+            >
+              {uploadingFont ? "Uploading…" : "Upload their font"}
+            </label>
+            <input
+              id={fontInput}
+              type="file"
+              accept=".woff2,.woff,.ttf,.otf"
+              className="sr-only"
+              disabled={uploadingFont}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) onUploadFont(file);
+              }}
+            />
+          </div>
+          {fontError && (
+            <p role="alert" className="text-small text-spark-text">
+              {fontError}
+            </p>
+          )}
+        </div>
+      )}
+      {noFont && (
+        <EmptyBox
+          className="mt-5 bg-surface/80 text-ink xl:ml-auto xl:max-w-[34rem]"
+          title="No font found on their site"
+          text="Blip couldn’t read a font. Pick one, or start from a starter look."
+          actions={
+            <>
+              <Button onClick={onEditLook}>Pick a font</Button>
+              <Button variant="secondary" onClick={onStarterLook}>
+                Use a starter look
+              </Button>
+            </>
+          }
+        />
+      )}
       {confirm ? (
         <div className="mt-4 flex flex-wrap items-center gap-4 md:mt-2">
           <button
