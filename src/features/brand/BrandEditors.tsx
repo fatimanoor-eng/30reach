@@ -105,7 +105,7 @@ export function EditVoiceDrawer({
     >
       <div className="flex flex-col gap-5">
         <div>
-          <label htmlFor={descId} className="mb-2 block mono-label text-muted">
+          <label htmlFor={descId} className="mb-2 block ui-label text-muted">
             How they sound
           </label>
           <textarea
@@ -141,7 +141,7 @@ export function EditVoiceDrawer({
           message="Separate with commas."
         />
         <div>
-          <label htmlFor={sampleId} className="mb-2 block mono-label text-muted">
+          <label htmlFor={sampleId} className="mb-2 block ui-label text-muted">
             Sounds like
           </label>
           <textarea
@@ -219,7 +219,7 @@ export function EditPillarsDrawer({
         {rows.map((r, i) => (
           <li key={r.key} className="flex flex-col gap-3 rounded-card border border-line p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="mono-label text-muted">Pillar {i + 1}</span>
+              <span className="ui-label text-muted">Pillar {i + 1}</span>
               <div className="flex">
                 <IconButton
                   label={`Move pillar ${i + 1} up`}

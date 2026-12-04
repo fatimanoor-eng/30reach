@@ -88,7 +88,7 @@ export function WeekView({
               aria-label={`${dayLabel(day)}${dots.length ? ", has posts or events" : ""}`}
               className="flex min-w-11 flex-col items-center gap-1"
             >
-              <span aria-hidden="true" className="mono-label text-muted">
+              <span aria-hidden="true" className="ui-label text-muted">
                 {LETTERS[i]}
               </span>
               <span
@@ -113,7 +113,7 @@ export function WeekView({
       {withItems.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
           <BlipIdle className="h-auto w-16" />
-          <p className="mono-label text-muted">Nothing planned</p>
+          <p className="ui-label text-muted">Nothing planned</p>
           <p className="text-body-sm text-muted">
             No posts or dates this week. Tap + to add a post on {dayMonth(selected)}.
           </p>
@@ -152,7 +152,7 @@ export function WeekView({
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate mono-label text-muted">{cardMeta(card)}</span>
+                      <span className="truncate text-label text-muted">{cardMeta(card)}</span>
                       {card.origin === "ai" && <AiTag />}
                       {card.origin === "ai" && (
                         <span className="sr-only">Started as an AI idea</span>

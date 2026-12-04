@@ -117,7 +117,7 @@ function Row({ row }: { row: ChecklistRow }) {
       </span>
       {row.note && (
         <span
-          className={`max-w-[55%] truncate text-right mono-label ${
+          className={`max-w-[55%] truncate text-right ui-label ${
             row.state === "next" ? "text-muted" : row.state === "problem" ? "text-spark-text" : ""
           }`}
           title={row.note}

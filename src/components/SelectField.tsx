@@ -20,7 +20,7 @@ export function SelectField({
   const id = useId();
   return (
     <div className={className}>
-      <label htmlFor={id} className={hideLabel ? "sr-only" : "mb-2 block mono-label text-muted"}>
+      <label htmlFor={id} className={hideLabel ? "sr-only" : "mb-2 block ui-label text-muted"}>
         {label}
       </label>
       <div className="relative flex min-h-11 items-center rounded-control border border-line bg-surface focus-within:border-ink">

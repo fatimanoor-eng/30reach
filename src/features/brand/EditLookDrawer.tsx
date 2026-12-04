@@ -111,7 +111,7 @@ export function EditLookDrawer({
         <LogosField clientId={clientId} logos={logos} />
 
         <section aria-labelledby="look-colours">
-          <h3 id="look-colours" className="mb-3 mono-label text-muted">
+          <h3 id="look-colours" className="mb-3 ui-label text-muted">
             Colours
           </h3>
           <ul className="flex flex-col gap-2">
@@ -163,7 +163,7 @@ export function EditLookDrawer({
         </section>
 
         <section aria-labelledby="look-fonts" className="flex flex-col gap-4">
-          <h3 id="look-fonts" className="mono-label text-muted">
+          <h3 id="look-fonts" className="ui-label text-muted">
             Fonts
           </h3>
           <FontRow
@@ -253,7 +253,7 @@ function LogosField({ clientId, logos }: { clientId: string; logos: BrandAsset[]
   return (
     <section aria-labelledby="look-logos">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h3 id="look-logos" className="mono-label text-muted">
+        <h3 id="look-logos" className="ui-label text-muted">
           Logos
         </h3>
         <FetchLogoButton clientId={clientId} />

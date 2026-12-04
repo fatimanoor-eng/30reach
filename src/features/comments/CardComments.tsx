@@ -188,7 +188,7 @@ export function CardComments({
               type="button"
               aria-expanded={showResolved || highlightResolved}
               onClick={() => setShowResolved((s) => !s)}
-              className="min-h-11 self-start mono-label text-muted hover:text-ink md:min-h-0"
+              className="min-h-11 self-start ui-label text-muted hover:text-ink md:min-h-0"
             >
               {resolved.length} resolved · {showResolved || highlightResolved ? "Hide" : "Show"}
             </button>

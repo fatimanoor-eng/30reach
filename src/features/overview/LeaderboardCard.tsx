@@ -92,7 +92,7 @@ export function LeaderboardCard({
   const tag = (text: string, help: string) => (
     <span
       title={help}
-      className="ml-2 rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted"
+      className="ml-2 rounded-sm bg-soft px-1 text-small whitespace-nowrap text-muted"
     >
       {text}
     </span>
@@ -192,7 +192,7 @@ export function LeaderboardCard({
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full text-left">
           <thead>
-            <tr className="border-b border-line mono-label text-muted">
+            <tr className="border-b border-line ui-label text-muted">
               <th className="py-2 pr-4 font-normal">Brand</th>
               <th className="py-2 pr-4 font-normal">Posts</th>
               <th className="py-2 pr-4 font-normal">Followers</th>
@@ -313,8 +313,8 @@ export function LeaderboardCard({
         </button>
       )}
 
-      <p className="mt-4 hidden font-mono text-label text-muted md:block">
-        <span className="uppercase">How to read this</span> ·{" "}
+      <p className="mt-4 hidden text-small text-muted md:block">
+        How to read this ·{" "}
         {allPlatforms
           ? "Vs. average = a brand’s typical post against the typical (median) post on its own platform, all brands here (2× = twice as engaging), so TikTok and Instagram numbers aren’t mixed. Followers are per platform."
           : "Typical eng. = likes + comments on the median post, so one viral post doesn’t decide the rank."}{" "}

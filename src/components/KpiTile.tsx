@@ -28,7 +28,7 @@ export function KpiTile({
   const chars = Math.max(value.length, 4);
   return (
     <div className="@container flex flex-col gap-2 rounded-tile border border-line bg-surface p-4 md:p-5">
-      <p className="mono-label text-muted">
+      <p className="ui-label text-muted">
         {shortLabel ? (
           <>
             <span className="md:hidden">{shortLabel}</span>

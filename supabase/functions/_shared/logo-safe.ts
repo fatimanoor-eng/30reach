@@ -116,10 +116,11 @@ export async function wordmarkPngSafely(
   bytes: Uint8Array,
   bgHex: string,
   px?: number,
+  altHex: string | null = null,
 ): Promise<Uint8Array | null> {
   try {
     const tools = await loadLogoTools();
-    return tools ? await tools.wordmarkPng(bytes, bgHex, px) : null;
+    return tools ? await tools.wordmarkPng(bytes, bgHex, px, altHex) : null;
   } catch (e) {
     console.error(`wordmark skipped: ${(e as Error)?.message ?? e}`);
     return null;

@@ -211,7 +211,7 @@ export function AskBlipPanel({
                   Ask Blip
                 </h2>
                 {pullDate && (
-                  <p className="truncate mono-label text-muted md:hidden">
+                  <p className="truncate ui-label text-muted md:hidden">
                     Reading the pull from {pullDate}
                   </p>
                 )}
@@ -220,8 +220,8 @@ export function AskBlipPanel({
             <CloseButton onClick={onClose} className="md:-mr-2" />
           </div>
           {pullDate && (
-            <p className="hidden px-6 pb-4 mono-label whitespace-pre text-muted md:block">
-              {`Reading  ·  ${clientName.toUpperCase()}  ·  Pull from ${pullDate}`}
+            <p className="hidden px-6 pb-4 ui-label whitespace-pre text-muted md:block">
+              {`Reading · ${clientName} · Pull from ${pullDate}`}
             </p>
           )}
         </header>
@@ -339,7 +339,7 @@ export function AskBlipPanel({
                 onClick={() => ask(c)}
                 className="inline-flex min-h-11 shrink-0 items-center md:min-h-0"
               >
-                <span className="rounded-full bg-bg px-2.5 py-1 text-left font-mono text-label whitespace-nowrap text-ink hover:bg-soft md:whitespace-normal">
+                <span className="rounded-full bg-bg px-2.5 py-1 text-left text-small whitespace-nowrap text-ink hover:bg-soft md:whitespace-normal">
                   {c}
                 </span>
               </button>
@@ -391,7 +391,7 @@ export function AskBlipPanel({
               </button>
             )}
           </div>
-          <p className="hidden mono-label text-muted normal-case md:block">
+          <p className="hidden ui-label text-muted md:block">
             Answers only from the saved pull. If it isn’t in the data, 30reach says so.
           </p>
         </form>
@@ -470,7 +470,7 @@ function ChatReply({
         <div className={`flex flex-col gap-1.5 ${fadeIn ? "blip-fade-in" : ""}`}>
           {answer.tieBack && <p className="text-body-sm">{answer.tieBack}</p>}
           {answer.mayBeOutdated && (
-            <p className="font-mono text-label text-muted">
+            <p className="text-small text-muted">
               From what I know, no live internet: I may be out of date on this.
             </p>
           )}
@@ -489,7 +489,7 @@ function ChatReply({
               }}
               className="inline-flex min-h-11 items-center md:min-h-0"
             >
-              <span className="rounded-full border border-ink bg-surface px-2.5 py-1 font-mono text-label text-ink hover:bg-bg">
+              <span className="rounded-full border border-ink bg-surface px-2.5 py-1 text-small text-ink hover:bg-bg">
                 {q}
               </span>
             </button>
@@ -656,7 +656,7 @@ function Answer({
           )}
           {answer.sources.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-control bg-bg px-3 py-2.5">
-              <p className="mono-label text-muted">
+              <p className="ui-label text-muted">
                 Based on {answer.sources.length} {answer.sources.length === 1 ? "post" : "posts"}
               </p>
               {answer.sources.map((s) => (
@@ -765,7 +765,7 @@ function CaptionDraft({ text, n }: { text: string; n: number }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex flex-col gap-1.5 rounded-control bg-bg px-3 py-2.5">
-      <p className="mono-label text-muted">Caption {n}</p>
+      <p className="ui-label text-muted">Caption {n}</p>
       <p className="text-small whitespace-pre-line">{text}</p>
       <button
         type="button"

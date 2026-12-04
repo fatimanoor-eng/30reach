@@ -32,6 +32,8 @@ import {
 import { useChecksRows, useReview } from "./use-review";
 import { DownloadDialog } from "./DownloadDialog";
 import { ReviewScreen } from "./ReviewScreen";
+import { BackLink } from "../../components/BackLink";
+import type { Back } from "../../lib/back-nav";
 import {
   addSlide,
   applyOption,
@@ -121,6 +123,11 @@ function Maker({ row }: { row: VisualRow }) {
   const highlight = params.get("comment");
   const chatPath =
     fromChat && /^[0-9a-f-]{36}$/i.test(fromChat) ? path(`/studio/chat/${fromChat}`) : null;
+  // Where the back link goes without a page to return to (a link from outside, a reload): the chat it was
+  // edited from (?chat=), else Studio.
+  const backFallback: Back = chatPath
+    ? { label: "Chat", to: chatPath }
+    : { label: "Studio", to: path("/studio") };
 
   // S4: a posted post is locked (the record of what went out): nothing changes; Make a copy to edit.
   const review = useReview(row);
@@ -169,7 +176,7 @@ function Maker({ row }: { row: VisualRow }) {
   });
   const checksBlock = (
     <div className="flex flex-col gap-3">
-      <h2 className="mono-label text-muted">Checks</h2>
+      <h2 className="ui-label text-muted">Checks</h2>
       <ChecksList rows={checks.rows} onRetry={checks.retry} />
     </div>
   );
@@ -342,7 +349,7 @@ function Maker({ row }: { row: VisualRow }) {
       aria-labelledby="maker-comments"
       className="rounded-card border border-line bg-surface p-5"
     >
-      <h2 id="maker-comments" className="mb-4 mono-label">
+      <h2 id="maker-comments" className="mb-4 ui-label">
         Comments
       </h2>
       <CardComments
@@ -360,7 +367,7 @@ function Maker({ row }: { row: VisualRow }) {
       className="rounded-card border border-line bg-surface p-5"
     >
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 id="maker-options" className="mono-label">
+        <h2 id="maker-options" className="ui-label">
           {options.length} options
         </h2>
         <Button
@@ -404,19 +411,19 @@ function Maker({ row }: { row: VisualRow }) {
     return (
       <>
         <div className="mb-3 flex items-center justify-between">
-          <Link
-            to={chatPath ?? path("/studio")}
-            onClick={(e) => {
-              if (step > 1) {
-                e.preventDefault();
-                setStep((step - 1) as 1 | 2);
-              }
-            }}
-            className="inline-flex min-h-11 items-center gap-1 text-body-sm text-muted"
-          >
-            <ChevronLeft size={16} aria-hidden="true" />{" "}
-            {chatPath && step === 1 ? "Back to chat" : "Back"}
-          </Link>
+          {step > 1 ? (
+            // Phones (M28): Back steps back through the maker's steps first.
+            <button
+              type="button"
+              onClick={() => setStep((step - 1) as 1 | 2)}
+              className="-ml-2 inline-flex min-h-11 items-center gap-1 px-2 text-body-sm text-muted"
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+              Back
+            </button>
+          ) : (
+            <BackLink fallback={backFallback} />
+          )}
           <button
             type="button"
             onClick={() => setVersionsOpen(true)}
@@ -426,7 +433,7 @@ function Maker({ row }: { row: VisualRow }) {
           </button>
         </div>
         <h1 className="text-title">{row.title}</h1>
-        <p className="mt-1 mono-label text-muted">
+        <p className="mt-1 ui-label text-muted">
           {meta} ·{" "}
           <SaveText
             state={draft.state}
@@ -501,7 +508,7 @@ function Maker({ row }: { row: VisualRow }) {
             <div className="flex items-center gap-4 rounded-card border border-line bg-surface p-3">
               <VisualThumb spec={spec} className="w-20 shrink-0 rounded-md" />
               <span className="min-w-0">
-                <span className="block mono-label">
+                <span className="block ui-label">
                   {slidesLabel(row.format, spec.slides.length)}
                 </span>
                 <span className="block text-body">{row.title}</span>
@@ -523,15 +530,8 @@ function Maker({ row }: { row: VisualRow }) {
   // ─────────────────────────────── tablet and desktop (19b)
   return (
     <>
-      {chatPath && (
-        <Link
-          to={chatPath}
-          className="mb-2 -ml-2 inline-flex min-h-11 items-center gap-1 px-2 text-body-sm text-muted hover:text-ink md:min-h-8"
-        >
-          <ChevronLeft size={16} aria-hidden="true" />
-          Back to chat
-        </Link>
-      )}
+      {/* 4 Dec: "‹ Posts", "‹ Chat", "‹ Calendar"…: where it was opened from (same filter and scroll). */}
+      <BackLink fallback={backFallback} className="mb-2" />
       <PageHeader
         title={row.title}
         crumbs={["Studio"]}
@@ -672,7 +672,7 @@ function WhyCard({ why }: { why: VisualRow["why"] }) {
   const s = why.source;
   return (
     <section aria-labelledby="maker-why" className="rounded-card border border-line bg-surface p-5">
-      <h2 id="maker-why" className="mb-3 flex items-center gap-2 mono-label">
+      <h2 id="maker-why" className="mb-3 flex items-center gap-2 ui-label">
         <BlipIdle still className="h-auto w-6" /> Why this post
       </h2>
       <p className="text-body">{why.text}</p>
@@ -684,7 +684,7 @@ function WhyCard({ why }: { why: VisualRow["why"] }) {
               {s.brand}
               {s.date ? ` · ${format(new Date(s.date), "d MMM")}` : ""}
             </span>
-            <span className="block mono-label text-muted">
+            <span className="block ui-label text-muted">
               {[s.format, s.likes != null ? `${formatCompact(s.likes)} likes` : null]
                 .filter(Boolean)
                 .join(" · ")}
@@ -693,7 +693,7 @@ function WhyCard({ why }: { why: VisualRow["why"] }) {
         </div>
       )}
       {why.pillar && (
-        <p className="mt-3 mono-label text-muted">
+        <p className="mt-3 ui-label text-muted">
           Pillar <span className="text-ink">{why.pillar}</span>
         </p>
       )}
@@ -783,7 +783,7 @@ function Labelled({
   return (
     <div>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <label htmlFor={id} className="block mono-label text-muted">
+        <label htmlFor={id} className="block ui-label text-muted">
           {label}
         </label>
         {action}
@@ -864,7 +864,7 @@ function SlideFields({
 function StyleField({ spec, onChange }: { spec: VisualSpec; onChange: (s: VisualSpec) => void }) {
   return (
     <div>
-      <span className="mb-2 block mono-label text-muted">Style</span>
+      <span className="mb-2 block ui-label text-muted">Style</span>
       <SegmentedControl<StyleId>
         label="Style"
         value={spec.style}
@@ -891,7 +891,7 @@ function PhotoField({
   const current = spec.slides[at]?.photo?.path ?? null;
   return (
     <div role="radiogroup" aria-label="Photo">
-      <span className="mb-2 block mono-label text-muted">Photo</span>
+      <span className="mb-2 block ui-label text-muted">Photo</span>
       <div className="flex flex-wrap gap-2">
         <button
           type="button"

@@ -11,10 +11,10 @@ import {
 describe("AI ideas (Slice 11)", () => {
   it("says where an AI idea came from", () => {
     expect(aiSourceLabel({ saved_from: "plan", suggested_date: "2027-01-05" })).toBe(
-      "FROM PLAN JANUARY",
+      "From Plan January",
     );
-    expect(aiSourceLabel({ saved_from: "ask-blip" })).toBe("FROM ASK BLIP");
-    expect(aiSourceLabel(null)).toBe("FROM ASK BLIP");
+    expect(aiSourceLabel({ saved_from: "ask-blip" })).toBe("From Ask Blip");
+    expect(aiSourceLabel(null)).toBe("From Ask Blip");
   });
 
   it("Plan it starts on the suggested day unless it has passed", () => {

@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+import { backState } from "../../lib/back-nav";
 import { PageHeader } from "../../app/PageHeader";
 import { Avatar } from "../../components/Avatar";
 import { BlipIdle } from "../../components/blip/BlipPoses";
@@ -46,6 +47,7 @@ export function NotificationsPanel({
   const clients = useClients();
   const slug = useClientSlug();
   const path = useClientPath();
+  const location = useLocation();
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>("all");
 
@@ -62,7 +64,8 @@ export function NotificationsPanel({
     if (!n.read_at) markRead.mutate([n.id]);
     const to = targetOf(n, (id) => clientById.get(id)?.slug, slug);
     onNavigate?.();
-    if (to) navigate(to);
+    // 4 Dec: the post (or card) opened names where you came from ("‹ Notifications", "‹ Overview").
+    if (to) navigate(to, { state: backState(location) });
   };
   const markAll = () => markRead.mutate(rows.filter((n) => !n.read_at).map((n) => n.id));
 
@@ -91,7 +94,7 @@ export function NotificationsPanel({
             role="tab"
             aria-selected={tab === value}
             onClick={() => setTab(value)}
-            className={`-mb-px border-b-2 pb-2.5 mono-label transition-colors ${
+            className={`-mb-px border-b-2 pb-2.5 ui-label transition-colors ${
               tab === value ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink"
             }`}
           >
@@ -139,7 +142,7 @@ export function NotificationsPanel({
         className="[&:last-child_li:last-child]:border-b-0"
       >
         {variant === "popover" && (
-          <h3 className="border-b border-line px-6 pt-4 pb-2.5 mono-label text-muted">{g.label}</h3>
+          <h3 className="border-b border-line px-6 pt-4 pb-2.5 ui-label text-muted">{g.label}</h3>
         )}
         <ul>
           {g.rows.map((n) => (

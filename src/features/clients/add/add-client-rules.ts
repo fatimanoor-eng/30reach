@@ -100,7 +100,7 @@ export type ScanProgress = {
   /** How many suggestions have had their home page read. */
   accountsRead: number;
   searching: boolean;
-  /** Big in your space found (Discovery 2.0); counted in "N FOUND", read only on tick. */
+  /** Big in your space found (Discovery 2.0); counted in "N found", read only on tick. */
   bigCount?: number;
 };
 
@@ -118,21 +118,21 @@ export function checklistRows(
       meta: "",
       state: "active",
     });
-    rows.push({ key: "profile", label: "Content profile", meta: "NEXT", state: "next" });
+    rows.push({ key: "profile", label: "Content profile", meta: "Next", state: "next" });
   } else {
-    rows.push({ key: "name", label: `Name · ${s.name}`, meta: "FOUND", state: "done" });
+    rows.push({ key: "name", label: `Name · ${s.name}`, meta: "Found", state: "done" });
     const brand = s.logoPath || s.color;
     rows.push({
       key: "brand",
       label: short ? "Logo and colour" : "Logo and brand colour",
-      meta: brand ? "FOUND" : "NOT FOUND",
+      meta: brand ? "Found" : "Not found",
       state: brand ? "done" : "muted",
     });
     for (const a of s.accounts) {
       rows.push({
         key: `acc-${a.platform}`,
         label: `${PLATFORM_LABEL[a.platform]} · ${accountLabel(a)}`,
-        meta: isSupported(a.platform) ? "FOUND" : "COMING LATER",
+        meta: isSupported(a.platform) ? "Found" : "Coming later",
         state: "done",
       });
     }
@@ -143,7 +143,7 @@ export function checklistRows(
       rows.push({
         key: "missing",
         label: missing.map((m) => PLATFORM_LABEL[m]).join(", "),
-        meta: short ? "NOT ON SITE" : "NOT ON THEIR SITE",
+        meta: short ? "Not on site" : "Not on their site",
         state: "muted",
       });
     }
@@ -151,7 +151,7 @@ export function checklistRows(
     rows.push({
       key: "profile",
       label: short || !where ? "Content profile" : `Content profile · ${where}`,
-      meta: "DONE",
+      meta: "Done",
       state: "done",
     });
   }
@@ -161,13 +161,13 @@ export function checklistRows(
       ? {
           key: "competitors",
           label: "Competitors",
-          meta: `${p.suggestions.length + (p.bigCount ?? 0)} FOUND`,
+          meta: `${p.suggestions.length + (p.bigCount ?? 0)} found`,
           state: "done",
         }
       : {
           key: "competitors",
           label: !short && p.searching && q ? `Competitors · searching “${q}”` : "Competitors",
-          meta: p.searching ? "SEARCHING" : "NEXT",
+          meta: p.searching ? "Searching" : "Next",
           state: p.searching ? "active" : "next",
         },
   );
@@ -176,7 +176,7 @@ export function checklistRows(
   rows.push({
     key: "accounts",
     label: short ? "Their social accounts" : "Competitors’ social accounts",
-    meta: !p.suggestions ? "NEXT" : p.accountsRead >= n ? "DONE" : `${p.accountsRead} OF ${n}`,
+    meta: !p.suggestions ? "Next" : p.accountsRead >= n ? "Done" : `${p.accountsRead} of ${n}`,
     state: !p.suggestions ? "next" : p.accountsRead >= n ? "done" : "active",
   });
   return rows;
@@ -358,12 +358,13 @@ export function competitorPlatforms(d: Pick<ReviewDraft, "platforms">): Platform
   return on.length ? on : ["instagram", "tiktok"];
 }
 
-/** Sticky bar (15d / M16): "4 COMPETITORS · 2 PLATFORMS · FIRST PULL IS NEXT". */
+/** Sticky bar (15d / M16): "4 competitors · 2 platforms · first pull is next". */
 export function summaryLine(d: ReviewDraft, { short = false } = {}): string {
   const n = d.competitors.filter((c) => c.ticked).length;
   const parts = [plural(n, "competitor"), plural(platformsOn(d).length, "platform")];
   if (!short) parts.push("first pull is next");
-  return parts.join(" · ").toUpperCase();
+  const line = parts.join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 /**

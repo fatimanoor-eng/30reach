@@ -22,7 +22,7 @@ export function Chip({
 }) {
   return (
     <span
-      className={`inline-flex h-5.5 items-center rounded-full px-2 font-mono text-label whitespace-nowrap ${tones[tone]} ${className}`}
+      className={`inline-flex h-5.5 items-center rounded-full px-2 text-small whitespace-nowrap ${tones[tone]} ${className}`}
     >
       {children}
     </span>

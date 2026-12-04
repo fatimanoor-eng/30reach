@@ -353,6 +353,58 @@ export function pickWordmark<T extends Found>(found: readonly T[]): T | null {
 export const squareBg = (hex: string | null | undefined) =>
   hex && /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex.toUpperCase() : "#FFFFFF";
 
+// ───────────────────────────────────────────── the square's colour (4 Dec: contrast)
+
+const hex6 = (c: string): string | null => {
+  const v = c.trim().toLowerCase();
+  if (v === "white") return "#FFFFFF";
+  if (v === "black") return "#000000";
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})([0-9a-f]{2})?$/.exec(v);
+  if (!m) return null;
+  const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join("") : m[1];
+  return `#${h.toUpperCase()}`;
+};
+
+const lum = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** WCAG contrast ratio of two #RRGGBB colours (1–21). */
+export function contrastRatio(a: string, b: string): number {
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** The colours an SVG draws with (fill / stroke, attributes or styles); none set → black (SVG's default). */
+export function svgInkColors(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(
+    /(?:fill|stroke)\s*[:=]\s*["']?\s*(#[0-9a-fA-F]{3,8}|white|black)\b/g,
+  )) {
+    const h = hex6(m[1]);
+    if (h) out.add(h);
+  }
+  return out.size ? [...out] : ["#000000"];
+}
+
+/**
+ * The square behind a wordmark: the brand's background, unless the wordmark would barely show on it (white on
+ * white); then the brand's text colour, then white or ink: the first that reaches 3:1 against the wordmark's
+ * colours, else the one with the most contrast.
+ */
+export function squareColor(ink: readonly string[], bg: string, alt: string | null): string {
+  const candidates = [squareBg(bg), ...(alt ? [squareBg(alt)] : []), "#FFFFFF", "#0B0B0C"];
+  const score = (c: string) => Math.max(...ink.map((i) => contrastRatio(c, i)));
+  return (
+    candidates.find((c) => score(c) >= 3) ??
+    candidates.reduce((best, c) => (score(c) > score(best) ? c : best))
+  );
+}
+
 /**
  * An SVG wordmark centred on a padded square in `bg` (4 Dec): the viewBox grows to a square with `pad` of
  * the width on each side, and a rectangle of the brand's background colour fills it.

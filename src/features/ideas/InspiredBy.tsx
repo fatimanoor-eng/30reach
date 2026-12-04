@@ -5,7 +5,7 @@ import { ideaAge, ideaAuthor, ideaText, likesWord, type Idea } from "./idea-rule
 import { useIdea, useIdeaImages } from "./ideas-api";
 import { useClientPath } from "../../lib/useClient";
 
-/** The two lines under "INSPIRED BY": what it was, then numbers / who and when. */
+/** The two lines under "Inspired by": what it was, then numbers / who and when. */
 function describe(idea: Idea): { title: string; meta: string } {
   const snap = idea.source_snapshot;
   if (idea.kind === "post" && snap) {
@@ -23,7 +23,7 @@ function describe(idea: Idea): { title: string; meta: string } {
   const who = ideaAuthor(idea);
   return {
     title: ideaText(idea) || idea.link_url || "Idea",
-    meta: `${who.charAt(0)}${who.slice(1).toLowerCase()} · ${ideaAge(idea.created_at).toLowerCase()}`,
+    meta: `${who} · ${ideaAge(idea.created_at).toLowerCase()}`,
   };
 }
 
@@ -55,7 +55,7 @@ export function InspiredBy({ ideaId }: { ideaId: string | null }) {
         <span aria-hidden="true" className="h-12.5 w-10 shrink-0 rounded-[6px] bg-bloom" />
       )}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="mono-label text-muted">Inspired by</span>
+        <span className="ui-label text-muted">Inspired by</span>
         <span className="line-clamp-2 text-small font-medium">{title}</span>
         {meta && <span className="text-small text-muted">{meta}</span>}
       </span>

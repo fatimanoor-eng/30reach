@@ -73,7 +73,7 @@ export function IdeaCaptureProvider({ children }: { children: ReactNode }) {
       const items: Draft[] = fit.map(() => ({
         key: crypto.randomUUID(),
         kind: "screenshot",
-        label: how === "paste" ? "JUST PASTED" : "NEW SCREENSHOT",
+        label: how === "paste" ? "Just pasted" : "New screenshot",
         status: "compressing",
         link: "",
         note: "",
@@ -126,7 +126,7 @@ export function IdeaCaptureProvider({ children }: { children: ReactNode }) {
         {
           key: crypto.randomUUID(),
           kind: "link",
-          label: pasted ? "JUST PASTED" : "NEW LINK",
+          label: pasted ? "Just pasted" : "New link",
           status: "ready",
           link: url,
           note: "",
@@ -145,7 +145,7 @@ export function IdeaCaptureProvider({ children }: { children: ReactNode }) {
         {
           key: crypto.randomUUID(),
           kind: "note",
-          label: pasted ? "JUST PASTED" : "NEW NOTE",
+          label: pasted ? "Just pasted" : "New note",
           status: "ready",
           link: "",
           note: text,

@@ -135,7 +135,7 @@ export function MentionComposer({
           >
             <Avatar initials={initialsFor(p.name, p.email)} tone="user" />
             <span className="text-body-sm">{p.label}</span>
-            <span className="min-w-0 truncate font-mono text-label text-muted">{p.email}</span>
+            <span className="min-w-0 truncate text-small text-muted">{p.email}</span>
           </li>
         ))}
       </ul>
@@ -212,7 +212,7 @@ export function MentionComposer({
         {textarea}
         {list}
         <div className="flex items-center justify-between gap-3">
-          <p className="mono-label text-muted max-md:hidden">
+          <p className="ui-label text-muted max-md:hidden">
             @ to mention · they get a notification
           </p>
           <div className="ml-auto flex items-center gap-2">

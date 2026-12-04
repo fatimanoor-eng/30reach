@@ -62,7 +62,7 @@ export function Sidebar({
       <nav aria-label="Main" className="mt-6 flex flex-col gap-6">
         {navSections.map((section) => (
           <div key={section.label}>
-            <p className="mb-2 px-2 mono-label text-sidebar-text">{section.label}</p>
+            <p className="mb-2 px-2 ui-label text-sidebar-text">{section.label}</p>
             <ul className="flex flex-col gap-0.5">
               {navEntries(section.items).map((e) =>
                 e.kind === "item" ? (

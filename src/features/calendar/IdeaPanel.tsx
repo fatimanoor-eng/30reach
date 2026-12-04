@@ -9,11 +9,11 @@ import { usePlanOnDay } from "../ideas/usePlanOnDay";
 import { todayIso } from "./events/dates";
 import { useClientPath } from "../../lib/useClient";
 
-/** "FROM HERS · 12 NOV", "BLIP" (AI ideas) or the author's first name (08 idea panel). */
+/** "From Hers · 12 Nov", "Blip" (AI ideas) or the author's first name (08 idea panel). */
 function source(idea: Idea): string {
   const snap = idea.source_snapshot;
   if (idea.kind === "post" && snap?.brand)
-    return [`FROM ${snap.brand}`, formatShortDate(snap.date)].filter(Boolean).join(" · ");
+    return [`From ${snap.brand}`, formatShortDate(snap.date)].filter(Boolean).join(" · ");
   return ideaAuthor(idea);
 }
 
@@ -35,11 +35,11 @@ export const IdeaPanelItem = forwardRef<
       {...props}
     >
       <span className="flex w-full items-center justify-between gap-2">
-        <span className="truncate mono-label text-muted">{source(idea)}</span>
+        <span className="truncate ui-label text-muted">{source(idea)}</span>
         {Icon && <Icon size={14} aria-hidden="true" className="shrink-0" />}
       </span>
       <span className="line-clamp-3 text-small font-medium">{text}</span>
-      {suggestion && <span className="mono-label text-muted">{suggestion.label}</span>}
+      {suggestion && <span className="ui-label text-muted">{suggestion.label}</span>}
     </button>
   );
 });
@@ -134,7 +134,7 @@ export function IdeaPanel({
         </div>
       ) : unplanned.length === 0 ? (
         <div className="flex flex-col items-center gap-1.5 rounded-control border border-dashed border-line px-4 py-8 text-center">
-          <p className="mono-label text-muted">No ideas to plan</p>
+          <p className="ui-label text-muted">No ideas to plan</p>
           <p className="text-small text-muted">
             Ideas you save will show up here, ready to drag onto a day.
           </p>

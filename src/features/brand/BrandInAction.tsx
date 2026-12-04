@@ -1,6 +1,7 @@
 // Brand in action (18c; 18i row, 4 Dec 2026). Real posts: the client's own recent posts (pulled as "You" on
 // Refresh), best first, plus approved / posted Studio posts. Neither yet: a calm empty state.
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
+import { backState } from "../../lib/back-nav";
 import { Bone } from "../../components/Skeleton";
 import { formatCompact } from "../../lib/format";
 import { PLATFORM_NAME } from "../../lib/platforms";
@@ -21,6 +22,7 @@ export function BrandInAction({ brandName }: { brandName: string }) {
   const client = useClient();
   const clientId = client.data?.id;
   const path = useClientPath();
+  const location = useLocation();
   const pulls = useSavedPulls();
   const latest = pulls.data?.latest?.id;
   const posts = usePullPosts(latest);
@@ -47,6 +49,7 @@ export function BrandInAction({ brandName }: { brandName: string }) {
         <Link
           key={t.row.id}
           to={path(`/studio/${t.row.id}`)}
+          state={backState(location)}
           aria-label={`Studio post: ${t.row.title} (${t.row.status === "posted" ? "posted" : "approved"})`}
           className={box}
         >

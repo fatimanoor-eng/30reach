@@ -106,7 +106,7 @@ export function StudioSpikePage() {
                   />
                   <Backdrop kit={kit} src={s.src} ready={ready} />
                 </div>
-                <p className="mono-label text-muted">{s.label}</p>
+                <p className="ui-label text-muted">{s.label}</p>
               </li>
             ))}
           </ul>
@@ -318,7 +318,7 @@ function CropCompare({ src, label }: { src: string; label: string }) {
           ];
         })}
       </div>
-      <p className="mono-label text-muted">{label}</p>
+      <p className="ui-label text-muted">{label}</p>
     </div>
   );
 }
@@ -350,7 +350,7 @@ function Cropped({
           </svg>
         )}
       </div>
-      <figcaption className="mono-label text-muted">{label}</figcaption>
+      <figcaption className="ui-label text-muted">{label}</figcaption>
     </figure>
   );
 }

@@ -269,7 +269,7 @@ export function IdeaDetail({
 
         {idea.kind === "post" && snap && (
           <div className="flex flex-col gap-1 rounded-control bg-bg px-3 py-2.5">
-            <p className="mono-label text-muted">
+            <p className="ui-label text-muted">
               {[snap.brand, formatLabel(snap.format, idea.platform), formatShortDate(snap.date)]
                 .filter(Boolean)
                 .join(" · ")}
@@ -366,7 +366,7 @@ function Comments({ ideaId }: { ideaId: string }) {
       aria-labelledby={headingId}
       className="flex flex-col gap-3 border-t border-line pt-3.5"
     >
-      <h3 id={headingId} className="mono-label text-muted">
+      <h3 id={headingId} className="ui-label text-muted">
         Comments
       </h3>
       {comments.isPending ? (

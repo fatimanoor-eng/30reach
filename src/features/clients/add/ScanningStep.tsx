@@ -260,7 +260,7 @@ export function ScanningStep({
       ) : (
         <>
           {/* UI polish 26 Nov: where the scan is, in words. */}
-          <p className="mt-6 w-full text-left mono-label text-muted" aria-live="polite">
+          <p className="mt-6 w-full text-left ui-label text-muted" aria-live="polite">
             Step {step.n} of {step.of} · <span className="text-ink">{step.label}</span>
           </p>
           <ol
@@ -281,7 +281,7 @@ export function ScanningStep({
                 </span>
                 {r.meta && (
                   <span
-                    className={`shrink-0 font-mono text-label uppercase ${r.state === "active" ? "text-ink" : "text-muted"}`}
+                    className={`shrink-0 text-small ${r.state === "active" ? "text-ink" : "text-muted"}`}
                   >
                     {r.meta}
                   </span>

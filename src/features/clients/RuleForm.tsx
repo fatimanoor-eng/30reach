@@ -27,7 +27,7 @@ export function RuleForm({
       }}
     >
       <div>
-        <label htmlFor={ruleId} className="mb-2 block mono-label text-muted">
+        <label htmlFor={ruleId} className="mb-2 block ui-label text-muted">
           Rule
         </label>
         <textarea
@@ -42,7 +42,7 @@ export function RuleForm({
         />
       </div>
       <div>
-        <label htmlFor={whyId} className="mb-2 block mono-label text-muted">
+        <label htmlFor={whyId} className="mb-2 block ui-label text-muted">
           Why · optional
         </label>
         <textarea

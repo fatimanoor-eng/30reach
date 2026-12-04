@@ -167,7 +167,7 @@ export function CompetitorsPage() {
     const bad = c[statusKey(p)] === "not_found";
     return (
       <span
-        className={`inline-flex min-w-0 items-center gap-1.5 font-mono text-small ${bad ? "text-spark" : ""}`}
+        className={`inline-flex min-w-0 items-center gap-1.5 text-small ${bad ? "text-spark" : ""}`}
       >
         <Icon size={14} aria-label={PLATFORM_NAME[p]} className="shrink-0 text-muted" />
         <span
@@ -281,7 +281,7 @@ export function CompetitorsPage() {
           <div className="hidden overflow-hidden rounded-card border border-line bg-surface xl:block">
             <table className="w-full text-left">
               <thead>
-                <tr className="border-b border-line mono-label text-muted">
+                <tr className="border-b border-line ui-label text-muted">
                   <th scope="col" className="py-4 pl-6 font-normal">
                     Brand
                   </th>
@@ -334,11 +334,11 @@ export function CompetitorsPage() {
                 <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-small">
                   {PLATFORMS.map((p) => (
                     <div key={p} className="contents">
-                      <dt className="mono-label leading-5 text-muted">{PLATFORM_NAME[p]}</dt>
+                      <dt className="ui-label leading-5 text-muted">{PLATFORM_NAME[p]}</dt>
                       <dd className="min-w-0">{handleCell(c, p)}</dd>
                     </div>
                   ))}
-                  <dt className="mono-label leading-5 text-muted">Posts · 30 days</dt>
+                  <dt className="ui-label leading-5 text-muted">Posts · 30 days</dt>
                   <dd>{posts(c)}</dd>
                 </dl>
                 <div className="mt-2 border-t border-line pt-1">{actions(c)}</div>

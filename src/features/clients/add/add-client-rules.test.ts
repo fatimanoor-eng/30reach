@@ -111,9 +111,9 @@ describe("15c checklist", () => {
     });
     expect(rows.map((r) => [r.label, r.meta, r.state])).toEqual([
       ["Reading all-the-best.co", "", "active"],
-      ["Content profile", "NEXT", "next"],
-      ["Competitors", "NEXT", "next"],
-      ["Competitors’ social accounts", "NEXT", "next"],
+      ["Content profile", "Next", "next"],
+      ["Competitors", "Next", "next"],
+      ["Competitors’ social accounts", "Next", "next"],
     ]);
   });
   it("like the frame: found, not on their site, searching, then accounts n of m", () => {
@@ -125,24 +125,24 @@ describe("15c checklist", () => {
       searching: true,
     });
     expect(searching.map((r) => [r.label, r.meta, r.state])).toEqual([
-      ["Name · All The Best Co", "FOUND", "done"],
-      ["Logo and brand colour", "FOUND", "done"],
-      ["Instagram · @shop_allthebest", "FOUND", "done"],
-      ["Facebook · shop.at.atb", "FOUND", "done"],
-      ["TikTok, LinkedIn, X, YouTube", "NOT ON THEIR SITE", "muted"],
-      ["Content profile · Luxury gifting / florist, US", "DONE", "done"],
-      ["Competitors · searching “luxury gift boxes Los Angeles”", "SEARCHING", "active"],
-      ["Competitors’ social accounts", "NEXT", "next"],
+      ["Name · All The Best Co", "Found", "done"],
+      ["Logo and brand colour", "Found", "done"],
+      ["Instagram · @shop_allthebest", "Found", "done"],
+      ["Facebook · shop.at.atb", "Found", "done"],
+      ["TikTok, LinkedIn, X, YouTube", "Not on their site", "muted"],
+      ["Content profile · Luxury gifting / florist, US", "Done", "done"],
+      ["Competitors · searching “luxury gift boxes Los Angeles”", "Searching", "active"],
+      ["Competitors’ social accounts", "Next", "next"],
     ]);
     const reading = checklistRows(
       { website: scan.website, scan, suggestions, accountsRead: 3, searching: false },
       { short: true },
     );
     expect(reading.slice(-2).map((r) => [r.label, r.meta, r.state])).toEqual([
-      ["Competitors", "6 FOUND", "done"],
-      ["Their social accounts", "3 OF 6", "active"],
+      ["Competitors", "6 found", "done"],
+      ["Their social accounts", "3 of 6", "active"],
     ]);
-    expect(reading[4].meta).toBe("NOT ON SITE");
+    expect(reading[4].meta).toBe("Not on site");
   });
 });
 
@@ -167,8 +167,8 @@ describe("15d review defaults", () => {
       "Jacob Maarse Florist",
     ]);
     expect(d.competitors[1]).toMatchObject({ name: "Giften Market", ticked: false });
-    expect(summaryLine(d)).toBe("4 COMPETITORS · 2 PLATFORMS · FIRST PULL IS NEXT");
-    expect(summaryLine(d, { short: true })).toBe("4 COMPETITORS · 2 PLATFORMS");
+    expect(summaryLine(d)).toBe("4 competitors · 2 platforms · first pull is next");
+    expect(summaryLine(d, { short: true })).toBe("4 competitors · 2 platforms");
     // Discovery 2.0: "no accounts found · add" is its own part of the row, not the meta line.
     expect(competitorMeta(d.competitors[1])).toBe("giftenmarket.com · gifts");
     expect(noAccountsFound(d.competitors[1])).toBe(true);

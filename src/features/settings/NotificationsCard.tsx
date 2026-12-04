@@ -67,7 +67,7 @@ export function NotificationsCard({ isAdmin }: { isAdmin: boolean }) {
           What shows in your bell. Only you see these settings.
         </p>
 
-        <h3 className="mb-1 mono-label text-muted">In the app</h3>
+        <h3 className="mb-1 ui-label text-muted">In the app</h3>
         {inApp}
         {error && (
           <p role="alert" className="mt-2 text-small text-spark-text">
@@ -76,8 +76,8 @@ export function NotificationsCard({ isAdmin }: { isAdmin: boolean }) {
         )}
 
         <div className="mt-6 mb-1 flex items-center gap-2">
-          <h3 className="mono-label text-muted">Email</h3>
-          <Chip className="uppercase">Coming soon</Chip>
+          <h3 className="ui-label text-muted">Email</h3>
+          <Chip>Coming soon</Chip>
         </div>
         <ul aria-label="Email (coming soon)">
           {types.map((t) => (

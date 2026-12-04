@@ -12,7 +12,7 @@ export function YouPill({
 }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-full px-1.5 mono-label leading-4 ${onInk ? "bg-flash text-ink" : "bg-ink text-white"} ${className}`}
+      className={`inline-flex shrink-0 items-center rounded-full px-1.5 ui-label leading-4 ${onInk ? "bg-flash text-ink" : "bg-ink text-white"} ${className}`}
     >
       You
     </span>

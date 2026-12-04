@@ -169,7 +169,7 @@ export function EditBrandDrawer({
           onAliases={setAliases}
         />
         <div>
-          <label htmlFor={descId} className="mb-2 block mono-label text-muted">
+          <label htmlFor={descId} className="mb-2 block ui-label text-muted">
             What they do
           </label>
           <textarea

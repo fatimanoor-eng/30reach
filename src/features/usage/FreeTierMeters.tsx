@@ -123,7 +123,7 @@ function MeterCard({
     >
       {/* Phones: the value goes under the label (two cards per row are narrow). */}
       <div className="flex flex-col gap-1 xl:flex-row xl:items-baseline xl:justify-between xl:gap-3">
-        <p className="mono-label text-muted">{label}</p>
+        <p className="ui-label text-muted">{label}</p>
         <p className="font-mono text-small break-words xl:whitespace-nowrap">{value ?? "—"}</p>
       </div>
       <div

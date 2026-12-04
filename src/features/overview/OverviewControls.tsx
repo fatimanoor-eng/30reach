@@ -149,7 +149,7 @@ export function PlatformPicker({
         onClick={() => setOpen(true)}
         className={`inline-flex min-h-11 items-center gap-2 rounded-control border border-line bg-surface pr-2.5 pl-3 text-body-sm ${className}`}
       >
-        <span className="font-mono text-label text-muted uppercase">Platform</span>
+        <span className="text-small text-muted">Platform</span>
         {CurrentIcon && <CurrentIcon size={16} aria-hidden="true" />}
         <span className="min-w-0 truncate">
           {current === "all" ? "All" : PLATFORM_NAME[current]}

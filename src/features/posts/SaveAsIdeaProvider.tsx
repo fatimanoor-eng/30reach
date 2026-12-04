@@ -128,7 +128,7 @@ export function SaveAsIdeaProvider({ children }: { children: ReactNode }) {
                 <div aria-hidden="true" className="h-12.5 w-10 shrink-0 rounded-[5px] bg-line" />
               )}
               <div className="min-w-0">
-                <p className="truncate mono-label text-muted">{meta}</p>
+                <p className="truncate ui-label text-muted">{meta}</p>
                 <p className="line-clamp-2 text-small font-medium">
                   {post.caption?.trim() || "No caption"}
                 </p>
@@ -136,7 +136,7 @@ export function SaveAsIdeaProvider({ children }: { children: ReactNode }) {
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={noteId} className="mono-label text-muted">
+              <label htmlFor={noteId} className="ui-label text-muted">
                 Your idea
               </label>
               <textarea

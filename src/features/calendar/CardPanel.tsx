@@ -436,7 +436,7 @@ export function CardPanel({
         <span>{who_}</span>
       </p>
       <div className="flex flex-col gap-1 md:gap-2">
-        <p id={statusLabelId} className="mono-label text-muted-strong">
+        <p id={statusLabelId} className="ui-label text-muted-strong">
           Status
         </p>
         <StatusPills
@@ -448,7 +448,7 @@ export function CardPanel({
       {card && openReviews.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="mono-label text-muted-strong">Reviewer</span>
+            <span className="ui-label text-muted-strong">Reviewer</span>
             <button
               type="button"
               onClick={() => setSendOpen(openReviews.map((r) => r.reviewer_id))}
@@ -852,7 +852,7 @@ function Field({
   return (
     <div>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <label htmlFor={id} className="block mono-label text-muted">
+        <label htmlFor={id} className="block ui-label text-muted">
           {label}
         </label>
         {action}

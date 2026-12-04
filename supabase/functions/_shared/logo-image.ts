@@ -8,7 +8,7 @@
 // failure here can only cost a logo (initials instead), never a scan or a pull.
 import { decode, Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 import { fitsSquare, LOGO_PX, type LogoCandidate, MAX_LOGO_BYTES } from "./logo-logic.ts";
-import { measure } from "./logo-pick.ts";
+import { measure, squareColor } from "./logo-pick.ts";
 import { looksLikePhoto, pixelVariety, sitePhotoOk } from "./brand-scan-logic.ts";
 import type { SupabaseClient } from "./server.ts";
 
@@ -57,12 +57,14 @@ export async function wordmarkPng(
   bytes: Uint8Array,
   bgHex: string,
   px = 256,
+  altHex: string | null = null,
 ): Promise<Uint8Array | null> {
   try {
     const decoded = await decode(bytes);
     const img = (Array.isArray(decoded) ? decoded[0] : decoded) as Image | undefined;
     if (!img || !img.width || !img.height) return null;
-    const hex = /^#[0-9A-Fa-f]{6}$/.test(bgHex) ? bgHex : "#FFFFFF";
+    // Contrast (4 Dec): the wordmark's own colour (the average of its visible pixels) decides the square.
+    const hex = squareColor([inkOf(img)], bgHex, altHex);
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     const square = new Image(px, px);
     square.fill(Image.rgbaToColor(r, g, b, 255));
@@ -75,6 +77,26 @@ export async function wordmarkPng(
   } catch {
     return null;
   }
+}
+
+/** The average colour of an image's visible pixels (every few pixels), as #RRGGBB. */
+function inkOf(img: Image): string {
+  const px = img.bitmap;
+  let [r, g, b, n] = [0, 0, 0, 0];
+  const step = Math.max(4, Math.floor(px.length / 4 / 20_000) * 4);
+  for (let i = 0; i + 3 < px.length; i += step) {
+    if (px[i + 3] < 128) continue;
+    r += px[i];
+    g += px[i + 1];
+    b += px[i + 2];
+    n++;
+  }
+  if (!n) return "#000000";
+  const h = (v: number) =>
+    Math.round(v / n)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${h(r)}${h(g)}${h(b)}`.toUpperCase();
 }
 
 /** The first candidate that works, saved at `path` in client-logos. Null when none does. */

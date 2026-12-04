@@ -77,7 +77,7 @@ export function ClientMenu({
         </label>
       )}
       {!sheet && (
-        <p className="px-2.5 pt-1 pb-1.5 mono-label text-muted">
+        <p className="px-2.5 pt-1 pb-1.5 ui-label text-muted">
           Clients · {clients.data ? ordered.length : "…"}
         </p>
       )}
@@ -117,7 +117,7 @@ export function ClientMenu({
                   <ClientMark client={c} size={sheet ? "lg" : "md"} />
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
                   {c.is_demo ? (
-                    <span className="rounded-full bg-flash px-2 py-0.5 font-mono text-label text-ink uppercase">
+                    <span className="rounded-full bg-flash px-2 py-0.5 text-small text-ink">
                       Demo
                     </span>
                   ) : (
@@ -296,7 +296,7 @@ export function SidebarClientSwitcher() {
           <span className="size-8 shrink-0 rounded-[6px] bg-sidebar-line motion-safe:animate-pulse" />
         )}
         <span className="min-w-0 flex-1">
-          <span className="block mono-label text-sidebar-text">Client</span>
+          <span className="block ui-label text-sidebar-text">Client</span>
           <span className="block truncate text-body-sm">
             {client?.name ?? (
               <span className="inline-block h-3 w-24 rounded-full bg-sidebar-line motion-safe:animate-pulse" />

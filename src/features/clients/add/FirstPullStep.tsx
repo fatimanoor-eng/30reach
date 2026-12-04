@@ -84,7 +84,7 @@ export function FirstPullStep({
           <>
             {data && (
               <>
-                <p className="hidden mono-label text-muted md:block">
+                <p className="hidden ui-label text-muted md:block">
                   First pull · last {data.windowDays} days · {plural(data.brands, "brand")}
                 </p>
                 <ul className="mt-2">

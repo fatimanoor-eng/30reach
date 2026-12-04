@@ -54,7 +54,7 @@ export function BrandSetup({
         <div className="flex items-start gap-4">
           <BlipIdle still className="h-auto w-11 shrink-0" />
           <div>
-            <p className="mono-label">Recommended</p>
+            <p className="ui-label">Recommended</p>
             <h2 id="brand-find" className="mt-1 text-heading">
               Find {name}’s real brand
             </h2>
@@ -82,7 +82,7 @@ export function BrandSetup({
         </ul>
         {site && <PhotoChoice value={photos} onChange={onPhotosChange} instagram={instagram} />}
         <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-2">
-          <span id="brand-find-note" className="mono-label text-muted">
+          <span id="brand-find-note" className="ui-label text-muted">
             {site ? cost : "Add their website in Client settings first"}
           </span>
           <Button disabled={!site || finding} onClick={onFind} aria-describedby="brand-find-note">
@@ -96,7 +96,7 @@ export function BrandSetup({
         className="flex flex-col gap-5 rounded-card border border-line bg-surface p-6 md:p-8"
       >
         <div>
-          <p className="mono-label text-muted">Quick start</p>
+          <p className="ui-label text-muted">Quick start</p>
           <h2 id="brand-quick" className="mt-1 text-heading">
             Start with a simple look
           </h2>
@@ -120,7 +120,7 @@ export function BrandSetup({
           ))}
         </div>
         <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-2">
-          <span className="mono-label text-muted">{STARTER_LOOKS.length} looks · Free</span>
+          <span className="ui-label text-muted">{STARTER_LOOKS.length} looks · Free</span>
           <Button variant="secondary" onClick={onSeeLooks}>
             See all looks
           </Button>

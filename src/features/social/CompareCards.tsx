@@ -46,7 +46,7 @@ export function HeadToHeadCard({ cols, days }: { cols: HeadToHeadColumn[]; days:
           {c.smallSample && (
             <span
               title={`Fewer than ${SMALL_SAMPLE} posts in this range, so averages can swing a lot`}
-              className="ml-2 hidden rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted md:inline"
+              className="ml-2 hidden rounded-sm bg-soft px-1 text-small whitespace-nowrap text-muted md:inline"
             >
               small sample
             </span>
@@ -65,7 +65,7 @@ export function HeadToHeadCard({ cols, days }: { cols: HeadToHeadColumn[]; days:
           {c.viral && (
             <span
               title="One post holds 40% or more of this brand's engagement here; the typical (median) post is shown"
-              className="ml-2 hidden rounded-sm bg-soft px-1 font-mono text-label whitespace-nowrap text-muted md:inline"
+              className="ml-2 hidden rounded-sm bg-soft px-1 text-small whitespace-nowrap text-muted md:inline"
             >
               mostly one viral post
             </span>
@@ -212,9 +212,8 @@ export function FormatsSideBySideCard({
           ))}
         </ul>
       )}
-      <p className="mt-auto hidden pt-6 font-mono text-label text-muted md:block">
-        <span className="uppercase">How to read this</span> · Likes + comments on the typical
-        (median) post. {legend}.
+      <p className="mt-auto hidden pt-6 text-small text-muted md:block">
+        How to read this · Likes + comments on the typical (median) post. {legend}.
       </p>
     </Card>
   );
@@ -250,7 +249,7 @@ export function HashtagOverlapCard({
               {col.tags.length === 0 ? (
                 <p className="text-small text-muted">None</p>
               ) : (
-                <ul className="flex flex-col gap-1.5 font-mono text-small">
+                <ul className="flex flex-col gap-1.5 text-small">
                   {col.tags.map((t) => (
                     <li key={t.tag} className="truncate" title={`#${t.tag} · ${t.count} posts`}>
                       #{t.tag}

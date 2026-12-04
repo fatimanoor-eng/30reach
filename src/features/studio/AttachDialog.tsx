@@ -66,9 +66,7 @@ export function AttachDialog({
                 <span className="min-w-0 flex-1 truncate text-body-sm">
                   {c.title || "Untitled"}
                 </span>
-                <span className="hidden shrink-0 mono-label text-muted md:inline">
-                  {cardMeta(c)}
-                </span>
+                <span className="hidden shrink-0 ui-label text-muted md:inline">{cardMeta(c)}</span>
               </label>
             </li>
           ))}

@@ -46,7 +46,7 @@ export function DesignDnaBody({
       <p className="text-body md:text-card md:font-normal">{dna.summary}</p>
 
       <section aria-label="Type scale">
-        <h3 className="mb-2 mono-label text-muted">Type scale</h3>
+        <h3 className="mb-2 ui-label text-muted">Type scale</h3>
         <ul>
           {dna.type.scale.map((s) => (
             <li
@@ -80,13 +80,13 @@ export function DesignDnaBody({
 
       <dl className="grid gap-4 md:grid-cols-2">
         <div>
-          <dt className="mb-1 mono-label text-muted">Spacing</dt>
+          <dt className="mb-1 ui-label text-muted">Spacing</dt>
           <dd className="text-body">
             {dna.spacing.base} px base. {dna.spacing.rhythm}
           </dd>
         </div>
         <div>
-          <dt className="mb-1 mono-label text-muted">Corners</dt>
+          <dt className="mb-1 ui-label text-muted">Corners</dt>
           <dd className="flex items-center gap-3 text-body">
             <span aria-hidden="true" className="flex shrink-0 gap-1.5">
               {[dna.radii.small, dna.radii.large].map((r, i) => (
@@ -107,7 +107,7 @@ export function DesignDnaBody({
 
       {!!dna.composition.length && (
         <section aria-label="Layouts">
-          <h3 className="mb-1 mono-label text-muted">Layouts</h3>
+          <h3 className="mb-1 ui-label text-muted">Layouts</h3>
           <ul className="list-disc pl-5 text-body">
             {dna.composition.map((c) => (
               <li key={c}>{c}</li>
@@ -118,7 +118,7 @@ export function DesignDnaBody({
 
       <dl className="grid gap-4 md:grid-cols-2">
         <div>
-          <dt className="mb-1 mono-label text-muted">Do</dt>
+          <dt className="mb-1 ui-label text-muted">Do</dt>
           <dd>
             <ul className="list-disc pl-5 text-body">
               {dna.do.map((x) => (
@@ -128,7 +128,7 @@ export function DesignDnaBody({
           </dd>
         </div>
         <div>
-          <dt className="mb-1 mono-label text-muted">Don’t</dt>
+          <dt className="mb-1 ui-label text-muted">Don’t</dt>
           <dd>
             <ul className="list-disc pl-5 text-body">
               {dna.dont.map((x) => (
@@ -141,7 +141,7 @@ export function DesignDnaBody({
 
       {dna.imageStyle.recipe && (
         <figure className="border-l-2 border-ink pl-4">
-          <figcaption className="mb-1 mono-label text-muted">Image style</figcaption>
+          <figcaption className="mb-1 ui-label text-muted">Image style</figcaption>
           <p className="text-body">{dna.imageStyle.recipe}</p>
           <p className="mt-1 text-body-sm text-muted">
             {[dna.imageStyle.lighting, dna.imageStyle.subjects, dna.imageStyle.treatment]

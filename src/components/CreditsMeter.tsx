@@ -37,7 +37,7 @@ export function CreditsMeter({
     >
       <div className="flex items-baseline justify-between gap-2">
         {/* The 216 px sidebar fits "Firecrawl · 588 left of 1,000" on one line; the More card says more. */}
-        <span className="mono-label whitespace-nowrap text-sidebar-text">
+        <span className="ui-label whitespace-nowrap text-sidebar-text">
           {card ? "Firecrawl credits" : "Firecrawl"}
         </span>
         <span className="mono-label whitespace-nowrap">
@@ -116,7 +116,7 @@ function CompactCredits({ state }: { state: CreditsState }) {
       aria-busy={state.status === "loading" || undefined}
       className="flex items-baseline justify-between gap-2 text-white"
     >
-      <span className="mono-label whitespace-nowrap text-sidebar-text">Firecrawl</span>
+      <span className="ui-label whitespace-nowrap text-sidebar-text">Firecrawl</span>
       <span className="mono-label whitespace-nowrap">
         {ready ? `${ready.remaining.toLocaleString("en-US")} left` : "— left"}
       </span>

@@ -105,7 +105,7 @@ export function TeamCard({ isAdmin, now }: { isAdmin: boolean; now: number }) {
           ))}
           {removed.length > 0 && (
             <li className="border-t border-line pt-4 pb-1">
-              <p className="mono-label text-muted">Removed</p>
+              <p className="ui-label text-muted">Removed</p>
             </li>
           )}
           {removed.map((m) => (
@@ -189,7 +189,7 @@ function PersonText({
         {memberName(m)}
         {me && <span className="font-normal text-muted"> (you)</span>}
       </p>
-      <p className="truncate font-mono text-small text-muted">{m.email}</p>
+      <p className="truncate text-small text-muted">{m.email}</p>
       {line && <p className="text-label text-muted">{line}</p>}
     </div>
   );

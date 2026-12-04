@@ -111,7 +111,7 @@ export function SendCard({
   const body = (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <p className="mono-label text-muted">Who</p>
+        <p className="ui-label text-muted">Who</p>
         {people.length === 0 ? (
           <p className="text-small text-muted">No one else on the team has signed in yet.</p>
         ) : (
@@ -139,7 +139,7 @@ export function SendCard({
         )}
       </div>
       <div className="flex flex-col gap-2">
-        <p id={kindId} className="mono-label text-muted">
+        <p id={kindId} className="ui-label text-muted">
           Ask them to
         </p>
         <div role="radiogroup" aria-labelledby={kindId} className="flex flex-wrap gap-2">

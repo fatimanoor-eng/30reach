@@ -128,7 +128,7 @@ export function HashtagsCard({ tags }: { tags: TagCount[] }) {
           {tags.map((t) => (
             <li
               key={t.tag}
-              className="inline-flex min-w-0 items-center gap-2 rounded-full border border-line px-3 py-1.5 font-mono text-small"
+              className="inline-flex min-w-0 items-center gap-2 rounded-full border border-line px-3 py-1.5 text-small"
             >
               <span className="truncate">#{t.tag}</span>
               <span className="text-label text-muted">
@@ -154,7 +154,7 @@ export function BestTimesCard({ map, scope }: { map: Heatmap; scope: string }) {
     <Card
       title="Best times to post"
       info="Likes + comments on the typical (median) post, by when posts went out, in US Eastern time. The strongest slot needs at least 2 posts."
-      action={<span className="mono-label text-muted">US Eastern</span>}
+      action={<span className="ui-label text-muted">US Eastern</span>}
     >
       <table className="w-full table-fixed border-separate border-spacing-1">
         <caption className="sr-only">
@@ -174,7 +174,7 @@ export function BestTimesCard({ map, scope }: { map: Heatmap; scope: string }) {
                 key={p.key}
                 scope="col"
                 title={p.range}
-                className="pb-1 text-center font-mono text-label font-normal text-muted"
+                className="pb-1 text-center text-small font-normal text-muted"
               >
                 <span className="md:hidden">{p.key === "midday" ? "Noon" : p.label}</span>
                 <span className="hidden md:inline">{p.label}</span>
@@ -185,7 +185,7 @@ export function BestTimesCard({ map, scope }: { map: Heatmap; scope: string }) {
         <tbody>
           {map.rows.map((row) => (
             <tr key={row[0].day}>
-              <th scope="row" className="text-left font-mono text-label font-normal text-muted">
+              <th scope="row" className="text-left text-small font-normal text-muted">
                 {row[0].day}
               </th>
               {row.map((c) => {

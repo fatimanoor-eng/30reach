@@ -167,9 +167,9 @@ describe("card footer", () => {
   });
 
   it("names the author", () => {
-    expect(ideaAuthor({ kind: "note", creator: { full_name: "Fatima Noor" } })).toBe("FATIMA");
-    expect(ideaAuthor({ kind: "ai", creator: null })).toBe("BLIP");
-    expect(ideaAuthor({ kind: "note", creator: null })).toBe("TEAM");
+    expect(ideaAuthor({ kind: "note", creator: { full_name: "Fatima Noor" } })).toBe("Fatima");
+    expect(ideaAuthor({ kind: "ai", creator: null })).toBe("Blip");
+    expect(ideaAuthor({ kind: "note", creator: null })).toBe("Team");
   });
 
   it("uses the note, else the source caption", () => {

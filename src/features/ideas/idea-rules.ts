@@ -218,34 +218,34 @@ export function ideaAge(createdAt: string, now: number = Date.now(), short = fal
   return (formatShortDate(ms, new Date(now)) ?? "").toUpperCase();
 }
 
-/** Who saved it: the creator's first name, "BLIP" for AI ideas, "TEAM" if the person was removed. */
+/** Who saved it: the creator's first name, "Blip" for AI ideas, "Team" if the person was removed. */
 export function ideaAuthor(idea: Pick<Idea, "kind" | "creator">): string {
-  if (idea.kind === "ai") return "BLIP";
+  if (idea.kind === "ai") return "Blip";
   const first = idea.creator?.full_name?.trim().split(/\s+/)[0];
-  return (first || "Team").toUpperCase();
+  return first || "Team";
 }
 
 const MONTH_NAMES = [
-  "JANUARY",
-  "FEBRUARY",
-  "MARCH",
-  "APRIL",
-  "MAY",
-  "JUNE",
-  "JULY",
-  "AUGUST",
-  "SEPTEMBER",
-  "OCTOBER",
-  "NOVEMBER",
-  "DECEMBER",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
-/** Where an AI idea came from: "FROM PLAN JANUARY" (Plan {month}) or "FROM ASK BLIP". */
+/** Where an AI idea came from: "From Plan January" (Plan {month}) or "From Ask Blip". */
 export function aiSourceLabel(snap: SourceSnapshot | null): string {
   const day = snap?.saved_from === "plan" ? snap.suggested_date : undefined;
   const month =
     day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? MONTH_NAMES[Number(day.slice(5, 7)) - 1] : null;
-  return month ? `FROM PLAN ${month}` : "FROM ASK BLIP";
+  return month ? `From Plan ${month}` : "From Ask Blip";
 }
 
 /**

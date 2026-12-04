@@ -95,7 +95,7 @@ export function DraftCard({ draft, autoFocus }: { draft: Draft; autoFocus: boole
       aria-label={`Unsaved ${draft.kind}`}
       className="flex flex-col gap-2.5 rounded-card border-3 border-flash bg-surface p-3 md:p-3.5"
     >
-      <p className="mono-label text-muted">{draft.label}</p>
+      <p className="ui-label text-muted">{draft.label}</p>
 
       {draft.kind === "screenshot" &&
         (draft.status === "ready" && draft.previewUrl ? (
@@ -115,7 +115,7 @@ export function DraftCard({ draft, autoFocus }: { draft: Draft; autoFocus: boole
         ) : (
           <div className="flex h-36 flex-col items-center justify-center gap-1.5 rounded-control bg-soft motion-safe:animate-pulse">
             <ImageIcon size={20} aria-hidden="true" />
-            <span className="mono-label">Shrinking image…</span>
+            <span className="ui-label">Shrinking image…</span>
           </div>
         ))}
 

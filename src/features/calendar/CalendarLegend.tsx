@@ -45,7 +45,7 @@ export function CalendarLegend({
         </li>
       </ul>
       <div role="group" aria-label="Show events" className="flex flex-wrap items-center gap-1.5">
-        <span aria-hidden="true" className="mono-label text-muted">
+        <span aria-hidden="true" className="ui-label text-muted">
           Show
         </span>
         <EventToggles toggles={toggles} onToggle={onToggle} />

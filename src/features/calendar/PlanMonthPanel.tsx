@@ -313,7 +313,7 @@ export function PlanMonthPanel({
 
   const header = (
     <div className="flex flex-col gap-1.5">
-      <p className="mono-label text-muted">{planLabelFor(range)}</p>
+      <p className="ui-label text-muted">{planLabelFor(range)}</p>
       <h2 className="text-heading md:text-heading-md">
         {plan.data
           ? `${ideas.length} ${ideas.length === 1 ? "idea" : "ideas"} for ${period}`
@@ -385,7 +385,7 @@ export function PlanMonthPanel({
         />
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p id="plan-count-label" className="mono-label text-muted">
+            <p id="plan-count-label" className="ui-label text-muted">
               How many ideas
             </p>
             <CountStepper
@@ -407,10 +407,10 @@ export function PlanMonthPanel({
         </div>
         {plan.data && (
           <div className="flex flex-col gap-2 rounded-tile bg-bg px-3.5 py-3">
-            <p className="mono-label text-muted">30reach looked at</p>
+            <p className="ui-label text-muted">30reach looked at</p>
             <ul className="flex flex-wrap gap-1.5">
               {factChips(plan.data.facts, period, clientName).map((c) => (
-                <li key={c} className="rounded-full bg-surface px-2.5 py-1 font-mono text-label">
+                <li key={c} className="rounded-full bg-surface px-2.5 py-1 text-small">
                   {c}
                 </li>
               ))}
@@ -548,9 +548,11 @@ function Suggestion({
   onOpen: (ideaId: string) => void;
   disabled: boolean;
 }) {
-  const meta = [shortDay(s.date), PLATFORM_SHORT[s.platform], formatName(s.platform, s.format)]
-    .join("  ·  ")
-    .toUpperCase();
+  const meta = [
+    shortDay(s.date),
+    PLATFORM_SHORT[s.platform],
+    formatName(s.platform, s.format),
+  ].join(" · ");
   return (
     <li className="flex items-start border-t border-line first:border-t-0 hover:bg-bg">
       <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-3.5">
@@ -561,7 +563,7 @@ function Suggestion({
               aria-hidden="true"
               className={`h-3 w-0.75 shrink-0 ${PLATFORM_BAR[s.platform]}`}
             />
-            <span className="mono-label whitespace-pre text-muted">{meta}</span>
+            <span className="ui-label text-muted">{meta}</span>
           </span>
           <span className="text-body font-medium">{s.title}</span>
           <span className="text-small text-muted">Why: {s.reason}</span>
@@ -624,7 +626,7 @@ function PlanForPicker({
   };
   return (
     <div className="flex flex-col gap-2">
-      <p id="plan-for-label" className="mono-label text-muted">
+      <p id="plan-for-label" className="ui-label text-muted">
         Plan for
       </p>
       <div role="radiogroup" aria-labelledby="plan-for-label" className="flex flex-wrap gap-2">

@@ -68,7 +68,7 @@ function IdeaTabs({
             className="group inline-flex min-h-11 shrink-0 items-center md:min-h-7"
           >
             <span
-              className={`inline-flex h-7 items-center rounded-full px-2.5 text-small font-medium whitespace-nowrap md:h-5.5 md:font-mono md:text-label md:font-normal ${
+              className={`inline-flex h-7 items-center rounded-full px-2.5 text-small font-medium whitespace-nowrap md:h-5.5 md:font-normal ${
                 on
                   ? "bg-ink text-white"
                   : "border border-line bg-surface text-ink group-hover:bg-soft md:border-0"

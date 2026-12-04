@@ -269,7 +269,7 @@ function BlipGallery() {
         {poses.map(([label, art]) => (
           <figure key={label} className="flex flex-col items-center gap-2">
             {art}
-            <figcaption className="mono-label text-muted">{label}</figcaption>
+            <figcaption className="ui-label text-muted">{label}</figcaption>
           </figure>
         ))}
       </div>

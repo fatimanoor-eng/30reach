@@ -85,13 +85,13 @@ export function PostItem({
           <img src={thumbUrl} alt="" loading="lazy" className="size-full object-cover" />
         )}
         {isNew && (
-          <span className="absolute top-1.5 left-1.5 rounded-sm bg-flash px-1 font-mono text-label text-ink uppercase">
+          <span className="absolute top-1.5 left-1.5 rounded-sm bg-flash px-1 text-small text-ink">
             New
           </span>
         )}
         {(!thumbUrl || !row) && (
           <span
-            className={`absolute font-mono text-label text-ink uppercase ${
+            className={`absolute text-small text-ink ${
               row
                 ? `bottom-1.5 left-1.5 ${chip ? "rounded-sm bg-surface px-1" : ""}`
                 : `${isNew ? "top-7" : "top-1.5"} left-1.5 rounded-sm bg-surface px-1`
@@ -102,7 +102,7 @@ export function PostItem({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 font-mono text-label text-muted">
+        <p className="flex items-center gap-1.5 text-small text-muted">
           <Icon size={14} aria-label={PLATFORM_NAME[p.platform]} />
           {color && (
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT[color]}`} />

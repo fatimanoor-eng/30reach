@@ -55,7 +55,7 @@ export function MonthGrid({
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         <div aria-hidden="true" className="grid grid-cols-7">
           {WEEKDAYS.map((d) => (
-            <div key={d} className="py-2 pl-2.5 mono-label text-muted">
+            <div key={d} className="py-2 pl-2.5 ui-label text-muted">
               {d}
             </div>
           ))}

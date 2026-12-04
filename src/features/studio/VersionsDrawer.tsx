@@ -52,7 +52,7 @@ export function VersionsDrawer({
         <div className="flex flex-col gap-4">
           {groups.map((g) => (
             <section key={g.label} aria-label={g.label}>
-              <h3 className="mb-2 mono-label text-muted">{g.label}</h3>
+              <h3 className="mb-2 ui-label text-muted">{g.label}</h3>
               <ol className="flex flex-col gap-1">
                 {g.rows.map((v) => {
                   const current = v.id === list[0]?.id;
@@ -68,7 +68,7 @@ export function VersionsDrawer({
                         <span className="block text-body-sm">{versionLine(v)}</span>
                       </span>
                       {current ? (
-                        <span className="mono-label">Current</span>
+                        <span className="ui-label">Current</span>
                       ) : (
                         <Button variant="secondary" onClick={() => onRestore(v.spec, at)}>
                           Restore

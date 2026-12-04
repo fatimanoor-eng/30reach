@@ -257,7 +257,7 @@ export function BlipComposer({
           cancelLabel="Done"
         >
           <fieldset className="mb-4">
-            <legend className="mb-2 mono-label text-muted">Platform</legend>
+            <legend className="mb-2 ui-label text-muted">Platform</legend>
             <div className="flex flex-wrap gap-2">
               {PLATFORMS.map((p) => {
                 const Icon = PLATFORM_ICON[p];
@@ -278,7 +278,7 @@ export function BlipComposer({
             </div>
           </fieldset>
           <fieldset>
-            <legend className="mb-2 mono-label text-muted">Size</legend>
+            <legend className="mb-2 ui-label text-muted">Size</legend>
             <div className="flex flex-wrap gap-2">
               {SIZES.map((s) => {
                 const on = settings.size === s.id;
@@ -399,7 +399,7 @@ function PhotoPicker({
         ) : (
           <>
             <section aria-labelledby="pick-photos">
-              <h3 id="pick-photos" className="mb-2 mono-label text-muted">
+              <h3 id="pick-photos" className="mb-2 ui-label text-muted">
                 Brand photos · {photos.length}
               </h3>
               {photos.length ? (
@@ -410,7 +410,7 @@ function PhotoPicker({
             </section>
             {scenes.length > 0 && (
               <section aria-labelledby="pick-scenes">
-                <h3 id="pick-scenes" className="mb-2 mono-label text-muted">
+                <h3 id="pick-scenes" className="mb-2 ui-label text-muted">
                   Scenes · {scenes.length}
                 </h3>
                 {grid(scenes, "Scene")}
@@ -448,7 +448,7 @@ function PhotoPicker({
         )}
       </div>
       <section aria-labelledby="pick-inspiration" className="mt-5 border-t border-line pt-4">
-        <h3 id="pick-inspiration" className="mb-1 mono-label text-muted">
+        <h3 id="pick-inspiration" className="mb-1 ui-label text-muted">
           Inspiration
         </h3>
         <p className="mb-2 text-small text-muted">

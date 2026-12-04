@@ -93,7 +93,7 @@ export function PullProgressDialog() {
  * nothing overflows at 390 / 768 / 1440.
  */
 function BrandList({ tasks }: { tasks: TaskProgress[] }) {
-  if (!tasks.length) return <p className="font-mono text-small text-muted">Warming up…</p>;
+  if (!tasks.length) return <p className="text-small text-muted">Warming up…</p>;
   const platforms = PLATFORMS.filter((p) => tasks.some((t) => t.platform === p));
   const brands = [...new Set(tasks.map((t) => t.brand))];
   return (

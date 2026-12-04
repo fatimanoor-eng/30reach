@@ -39,7 +39,7 @@ export function PageHeader({
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-8">
       <div>
         <nav aria-label="Breadcrumb" className="mb-2 hidden md:block">
-          <ol className="flex gap-2 mono-label text-muted">
+          <ol className="flex gap-2 ui-label text-muted">
             {trail.map((crumb, i) => (
               <li key={crumb} className="flex gap-2">
                 {i > 0 && <span aria-hidden="true">/</span>}

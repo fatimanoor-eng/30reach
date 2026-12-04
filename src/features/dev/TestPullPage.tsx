@@ -162,7 +162,7 @@ export function TestPullPage() {
         >
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-body-sm">
-              <span className="mono-label text-muted">Brand</span>
+              <span className="ui-label text-muted">Brand</span>
               <select
                 value={competitorId}
                 onChange={(e) => setPickedId(e.target.value)}

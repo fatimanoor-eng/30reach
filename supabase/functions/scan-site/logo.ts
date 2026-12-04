@@ -141,7 +141,8 @@ export async function fetchLogoAgain(
       }
     }
     if (!markPath) {
-      markPath = await saveWordmark(admin, found, base, await brandBackground(admin, clientId));
+      const colours = await brandColours(admin, clientId);
+      markPath = await saveWordmark(admin, found, base, colours.bg, colours.text);
       if (markPath) from = "wordmark";
     }
     if (!markPath) {
@@ -184,8 +185,14 @@ export async function fetchLogoAgain(
   }
 }
 
-/** The brand's background colour (its palette's "bg"), for the wordmark square; white without one. */
-async function brandBackground(admin: SupabaseClient, clientId: string): Promise<string> {
+/**
+ * The brand's background and text colours (its palette's "bg" and "text"), for the wordmark square: the
+ * background, or the text colour when the wordmark would barely show on it. White / none without a palette.
+ */
+async function brandColours(
+  admin: SupabaseClient,
+  clientId: string,
+): Promise<{ bg: string; text: string | null }> {
   try {
     const { data } = await admin
       .from("brands")
@@ -193,9 +200,10 @@ async function brandBackground(admin: SupabaseClient, clientId: string): Promise
       .eq("client_id", clientId)
       .maybeSingle();
     const palette = (data?.palette ?? []) as { role?: string; hex?: string }[];
-    return squareBg(palette.find((p) => p.role === "bg")?.hex);
+    const text = palette.find((p) => p.role === "text")?.hex;
+    return { bg: squareBg(palette.find((p) => p.role === "bg")?.hex), text: text ?? null };
   } catch {
-    return squareBg(null);
+    return { bg: squareBg(null), text: null };
   }
 }
 

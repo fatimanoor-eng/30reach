@@ -7,7 +7,7 @@ import { ModalPresence } from "../components/ModalPresence";
 import { useClient, useClientSlug, useRememberClient } from "../lib/useClient";
 import { Card } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
-import { Link, Navigate, Outlet, useLocation } from "react-router";
+import { Link, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { appPathOf } from "../lib/client-path";
 import { IdeaCaptureProvider } from "../features/ideas/IdeaCaptureProvider";
 import { SaveAsIdeaProvider } from "../features/posts/SaveAsIdeaProvider";
@@ -108,6 +108,8 @@ export function AppShell() {
                             // panels), while the shell (and a running pull) stays.
                             <div key={slug} className="contents">
                               <Outlet />
+                              {/* 4 Dec: back (the link or the browser's) returns to the same scroll. */}
+                              <ScrollRestoration />
                             </div>
                           )}
                         </div>

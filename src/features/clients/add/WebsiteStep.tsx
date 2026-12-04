@@ -112,7 +112,7 @@ export function WebsiteStep({
         <ArchivedSiteNote client={archivedOwner} host={host} className="mt-2 w-full text-left" />
       ) : null}
       <div className="mt-5 w-full text-left">
-        <label htmlFor={knownId} className="mb-2 block mono-label text-muted">
+        <label htmlFor={knownId} className="mb-2 block ui-label text-muted">
           Know any competitors already? (optional)
         </label>
         <input

@@ -120,12 +120,12 @@ export function DownloadDialog({
               With the 30reach plugin: import as editable frames in the brand’s styles.
             </p>
           </div>
-          <span className="shrink-0 mono-label text-muted">Coming soon</span>
+          <span className="shrink-0 ui-label text-muted">Coming soon</span>
         </div>
 
         {kind !== "figma" && (
           <fieldset>
-            <legend className="mono-label text-muted">Also include</legend>
+            <legend className="ui-label text-muted">Also include</legend>
             <label className={`${row2} mt-1`}>
               <Checkbox checked={alt} onChange={(e) => setAlt(e.target.checked)} size="lg" />
               Alt text for each slide (text file)

@@ -12,8 +12,11 @@ import {
   pickBrandLogos,
   pickMark,
   pickWordmark,
+  contrastRatio,
   squareBg,
+  squareColor,
   squareSvg,
+  svgInkColors,
   strongMarks,
   svgOnSquare,
   svgSafe,
@@ -215,5 +218,26 @@ describe("the client's avatar (4 Dec): a big square icon, else Instagram, else t
     expect(out).toContain('<rect x="-32" y="-112" width="264" height="264" fill="#F4F1EA"/>');
     expect(out).toContain("<path");
     expect(squareBg("red")).toBe("#FFFFFF");
+  });
+});
+
+describe("the wordmark square's colour (4 Dec): never white on white", () => {
+  it("reads the colours an SVG draws with", () => {
+    expect(svgInkColors('<svg><path fill="#fff"/><path style="fill: #2B2420"/></svg>')).toEqual([
+      "#FFFFFF",
+      "#2B2420",
+    ]);
+    expect(svgInkColors("<svg><path d='M0 0'/></svg>")).toEqual(["#000000"]);
+  });
+  it("keeps the brand background when the wordmark shows; else text colour, white or ink", () => {
+    expect(contrastRatio("#FFFFFF", "#000000")).toBeCloseTo(21, 0);
+    // A dark wordmark on cream: the cream stays.
+    expect(squareColor(["#2B2420"], "#F4F1EA", "#2B2420")).toBe("#F4F1EA");
+    // A white wordmark on white: the brand's text colour instead.
+    expect(squareColor(["#FFFFFF"], "#FFFFFF", "#1A3C34")).toBe("#1A3C34");
+    // No text colour: ink.
+    expect(squareColor(["#FFFFFF"], "#FFFFFF", null)).toBe("#0B0B0C");
+    // A dark wordmark on a dark brand background with a dark text colour: white.
+    expect(squareColor(["#111111"], "#222222", "#000000")).toBe("#FFFFFF");
   });
 });

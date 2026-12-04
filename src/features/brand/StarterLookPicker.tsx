@@ -44,7 +44,7 @@ export function StarterLookPicker({
   );
   const footer = (
     <div className="flex items-center justify-between gap-3">
-      <span className="mono-label text-muted" aria-live="polite">
+      <span className="ui-label text-muted" aria-live="polite">
         {look.name} selected
       </span>
       <Button onClick={() => onUse(look)} disabled={busy}>
@@ -159,7 +159,7 @@ function LookGrid({
                 ))}
               </span>
             </span>
-            <span className="px-1 mono-label text-muted">{lookFontsLabel(look)}</span>
+            <span className="px-1 ui-label text-muted">{lookFontsLabel(look)}</span>
           </button>
         );
       })}

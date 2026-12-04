@@ -92,7 +92,7 @@ function Picture({
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-1.5">
           <ImageIcon size={20} aria-hidden="true" />
-          <span className="hidden mono-label md:inline">{label}</span>
+          <span className="hidden ui-label md:inline">{label}</span>
         </div>
       )}
     </div>
@@ -232,13 +232,13 @@ export function IdeaCard({
         </a>
       )}
       {idea.kind === "post" && (
-        <p className="hidden truncate mono-label text-muted md:block">
-          FROM {brand ?? "A COMPETITOR"}
-          {snap?.date && ` · ${(formatShortDate(snap.date) ?? "").toUpperCase()}`}
+        <p className="hidden truncate ui-label text-muted md:block">
+          From {snap?.brand ?? "a competitor"}
+          {snap?.date && ` · ${formatShortDate(snap.date) ?? ""}`}
         </p>
       )}
       {idea.kind === "ai" && (
-        <p className="flex items-center gap-1.5 mono-label text-muted">
+        <p className="flex items-center gap-1.5 ui-label text-muted">
           <AiTag />
           {aiSourceLabel(snap)}
         </p>
@@ -248,7 +248,7 @@ export function IdeaCard({
       {picture && (
         <Picture
           url={imageUrl}
-          label={idea.kind === "post" ? (format ?? "POST").toUpperCase() : "SCREENSHOT"}
+          label={idea.kind === "post" ? (format ?? "Post") : "Screenshot"}
           width={idea.image_width}
           height={idea.image_height}
         />
@@ -279,7 +279,7 @@ export function IdeaCard({
 
       {suggestion && (
         <div className="flex flex-col items-start gap-0.5">
-          <p className="mono-label text-muted">{suggestion.label}</p>
+          <p className="ui-label text-muted">{suggestion.label}</p>
           {suggestion.day && (
             <button
               type="button"

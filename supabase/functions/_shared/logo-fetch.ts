@@ -14,7 +14,9 @@ import {
   pickWordmark,
   rankMarks,
   squareBg,
+  squareColor,
   squareSvg,
+  svgInkColors,
   svgOnSquare,
   svgSafe,
 } from "./logo-pick.ts";
@@ -201,15 +203,24 @@ export async function saveWordmark(
   found: readonly Found[],
   base: string,
   bg: string,
+  /** The brand's text colour: the square when the wordmark barely shows on `bg` (white on white). */
+  alt: string | null = null,
 ): Promise<string | null> {
   const f = pickWordmark(found);
   if (!f) return null;
   let file: { bytes: Uint8Array; type: string; ext: string } | null = null;
   if (f.type === "svg") {
-    const bytes = new TextEncoder().encode(svgOnSquare(new TextDecoder().decode(f.bytes), bg));
+    const text = new TextDecoder().decode(f.bytes);
+    const bytes = new TextEncoder().encode(
+      svgOnSquare(text, squareColor(svgInkColors(text), bg, alt)),
+    );
     if (bytes.byteLength <= LOGO_FILE_MAX) file = { bytes, type: CONTENT_TYPE.svg, ext: "svg" };
   } else {
-    const png = await deadline(wordmarkPngSafely(f.bytes, squareBg(bg), MARK_PX), 10_000, null);
+    const png = await deadline(
+      wordmarkPngSafely(f.bytes, squareBg(bg), MARK_PX, alt),
+      10_000,
+      null,
+    );
     if (png) file = { bytes: png, type: CONTENT_TYPE.png, ext: "png" };
   }
   if (!file) return null;

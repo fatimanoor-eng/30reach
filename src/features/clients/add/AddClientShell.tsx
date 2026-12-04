@@ -84,7 +84,7 @@ export function AddClientShell({
         <div className="px-4 pt-3 pb-2 md:hidden">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <p className="mono-label text-muted">
+              <p className="ui-label text-muted">
                 Add client · Step {step} of {steps.length}
               </p>
               <p className="text-body-sm font-medium">{steps[step - 1]}</p>

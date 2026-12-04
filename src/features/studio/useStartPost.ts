@@ -1,6 +1,6 @@
 // Studio S2: making a new post (19d "Make options", 09 "Make a visual", 19a "Make it"). One Groq call for the
 // words; the 4 options, alt text and "Why this post" are made in code; the post is saved as a draft.
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { useClient, useClientPath } from "../../lib/useClient";
@@ -33,6 +33,8 @@ export function useStartPost() {
   const posts = usePullPosts(pulls.data?.latest?.id);
   const clientLogo = useLogoUrl(client.data?.logo_path);
   const navigate = useNavigate();
+  // The page it was started from (a calendar card…) stays the back link's target on the post (4 Dec).
+  const location = useLocation();
   const path = useClientPath();
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -55,7 +57,7 @@ export function useStartPost() {
           .order("created_at", { ascending: false })
           .limit(1);
         if (data?.[0]) {
-          navigate(path(`/studio/${data[0].id}`), { replace: true });
+          navigate(path(`/studio/${data[0].id}`), { replace: true, state: location.state });
           return;
         }
       }
@@ -101,7 +103,7 @@ export function useStartPost() {
         spec,
         why,
       });
-      navigate(path(`/studio/${row.id}`), { replace: true });
+      navigate(path(`/studio/${row.id}`), { replace: true, state: location.state });
     } catch (e) {
       setState({
         busy: false,

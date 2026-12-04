@@ -111,7 +111,7 @@ function RestoreList({ clients }: { clients: ClientSummary[] }) {
   );
   return (
     <section aria-labelledby="restore-title">
-      <h2 id="restore-title" className="px-2.5 pb-1.5 mono-label text-muted">
+      <h2 id="restore-title" className="px-2.5 pb-1.5 ui-label text-muted">
         Restore an archived client
       </h2>
       <ul aria-label="Archived clients" className="flex flex-col gap-1">

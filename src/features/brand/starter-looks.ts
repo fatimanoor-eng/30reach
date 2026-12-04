@@ -87,7 +87,7 @@ export const STARTER_LOOKS: StarterLook[] = [
 export const starterLook = (id: string | null | undefined) =>
   STARTER_LOOKS.find((l) => l.id === id);
 
-/** 18f mono line: "FRAUNCES · INTER TIGHT" (Bricolage Grotesque → "Bricolage", like Figma). */
+/** 18f font line: "Fraunces · Inter Tight" (Bricolage Grotesque → "Bricolage", like Figma). */
 export function lookFontsLabel(look: StarterLook): string {
   const short = (f: string) =>
     f.replace(" Grotesque", "").replace(" Display", "").replace(/ \d+$/, "");

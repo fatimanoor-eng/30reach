@@ -120,11 +120,7 @@ export function PlanCalendar({
         className="mt-2 grid grid-cols-7 gap-0.5"
       >
         {WEEKDAYS.map((d, i) => (
-          <span
-            key={i}
-            aria-hidden="true"
-            className="pb-1 text-center font-mono text-label text-muted"
-          >
+          <span key={i} aria-hidden="true" className="pb-1 text-center text-small text-muted">
             {d}
           </span>
         ))}

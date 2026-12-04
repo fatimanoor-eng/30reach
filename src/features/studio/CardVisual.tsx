@@ -1,6 +1,7 @@
 import { format } from "date-fns";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
+import { backState } from "../../lib/back-nav";
 import { ModalPresence } from "../../components/ModalPresence";
 import { buttonClass } from "../../components/button-class";
 import { useClient, useClientPath } from "../../lib/useClient";
@@ -18,6 +19,7 @@ import { VisualThumb } from "./VisualThumb";
 export function CardVisual({ cardId }: { cardId: string }) {
   const client = useClient();
   const path = useClientPath();
+  const location = useLocation();
   const short = client.data?.short_name?.trim() || client.data?.name || "";
   const visuals = useCardVisuals(client.data?.id, [cardId]);
   const v = visuals.data?.get(cardId);
@@ -35,6 +37,7 @@ export function CardVisual({ cardId }: { cardId: string }) {
         <div className="flex items-center gap-4">
           <Link
             to={path(`/studio/${v.id}`)}
+            state={backState(location)}
             aria-label="Open the visual in Studio"
             className="shrink-0"
           >
@@ -42,7 +45,7 @@ export function CardVisual({ cardId }: { cardId: string }) {
           </Link>
           <div className="min-w-0 flex-1">
             <p className="text-body-sm">{slidesLabel(v.format, v.spec.slides.length)}</p>
-            <p className="mono-label text-muted">
+            <p className="ui-label text-muted">
               Made in Studio · {format(new Date(v.created_at), "d MMM")}
             </p>
             {/* S4: sent, approved and posted together with this card (one Send for review below). */}
@@ -52,7 +55,11 @@ export function CardVisual({ cardId }: { cardId: string }) {
               </p>
             )}
             <div className="mt-2 flex flex-wrap gap-2">
-              <Link to={path(`/studio/${v.id}`)} className={buttonClass("secondary")}>
+              <Link
+                to={path(`/studio/${v.id}`)}
+                state={backState(location)}
+                className={buttonClass("secondary")}
+              >
                 Edit in Studio
               </Link>
               <button
@@ -76,7 +83,11 @@ export function CardVisual({ cardId }: { cardId: string }) {
               Studio makes 4 options from this card, in {short}’s brand.
             </p>
           </div>
-          <Link to={path(`/studio/new?card=${cardId}`)} className={buttonClass("secondary")}>
+          <Link
+            to={path(`/studio/new?card=${cardId}`)}
+            state={backState(location)}
+            className={buttonClass("secondary")}
+          >
             Make a visual
           </Link>
         </div>

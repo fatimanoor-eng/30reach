@@ -112,7 +112,7 @@ export function formatName(platform: CardPlatform | null | undefined, format: st
   return FORMAT_NAME[format] ?? format;
 }
 
-/** "IG · REEL" / "FB · ALBUM" (mono, uppercased by CSS). Missing parts are left out. */
+/** "IG · Reel" / "FB · Album". Missing parts are left out. */
 export function cardMeta(card: Pick<CalendarCard, "platform" | "format">): string {
   const parts = [
     card.platform ? PLATFORM_SHORT[card.platform] : null,

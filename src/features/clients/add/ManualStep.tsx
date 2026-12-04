@@ -204,7 +204,7 @@ export function ManualStep({
         </div>
 
         <fieldset className="flex flex-col gap-4 border-t border-line pt-5">
-          <legend className="float-left mb-1 mono-label text-muted">
+          <legend className="float-left mb-1 ui-label text-muted">
             Their social accounts · optional
           </legend>
           <div className="grid gap-4 md:grid-cols-2">

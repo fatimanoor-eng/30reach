@@ -1,7 +1,8 @@
 import { format } from "date-fns";
 import { CalendarPlus, ChevronLeft, ChevronRight, Download, History, Pencil } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+import { backState } from "../../lib/back-nav";
 import { Button } from "../../components/Button";
 import { ModalPresence } from "../../components/ModalPresence";
 import { useToast } from "../../components/toast-context";
@@ -55,6 +56,7 @@ export function BlipCanvas({
   const spec = row.spec;
   const navigate = useNavigate();
   const path = useClientPath();
+  const location = useLocation();
   const toast = useToast();
   const urls = useSpecUrls([spec]);
   const versions = useVersions(row.id, true);
@@ -129,7 +131,7 @@ export function BlipCanvas({
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
         <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="mono-label">{label || "Post"}</span>
+          <span className="ui-label">{label || "Post"}</span>
           <StatusPill row={row} />
         </span>
         <button
@@ -236,6 +238,7 @@ export function BlipCanvas({
           {!review.locked && (
             <Link
               to={path(`/studio/${row.id}${chatId ? `?chat=${chatId}` : ""}`)}
+              state={backState(location)}
               className={ghost}
             >
               <Pencil size={16} aria-hidden="true" />

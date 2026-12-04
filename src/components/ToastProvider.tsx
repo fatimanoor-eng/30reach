@@ -81,7 +81,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div className="min-w-0 flex-1">
               <p className="text-body font-medium">{toast.title}</p>
               {toast.detail && (
-                <p className="mt-0.5 font-mono text-label text-sidebar-text">{toast.detail}</p>
+                <p className="mt-0.5 text-small text-sidebar-text">{toast.detail}</p>
               )}
             </div>
             {toast.action && (

@@ -28,7 +28,7 @@ export const TextField = forwardRef<
   const msgId = useId();
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-2 block mono-label text-muted">
+      <label htmlFor={id} className="mb-2 block ui-label text-muted">
         {label}
       </label>
       <div

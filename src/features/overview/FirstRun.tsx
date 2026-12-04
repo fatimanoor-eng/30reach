@@ -49,7 +49,7 @@ export function FirstRun({
   return (
     <div className="mx-auto flex max-w-140 flex-col items-center py-6 text-center md:py-12">
       <BlipIdle className="h-auto w-24 md:w-28" />
-      <p className="mt-6 mono-label text-muted">No data yet</p>
+      <p className="mt-6 ui-label text-muted">No data yet</p>
       <h1 className="mt-4 text-title md:text-display">Run your first pull</h1>
       <p className="mt-4 text-body text-muted">
         30reach hasn’t pulled any competitor posts for {clientName} yet. Pulls only run when you

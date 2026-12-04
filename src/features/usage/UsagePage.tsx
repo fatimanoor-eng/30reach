@@ -134,7 +134,7 @@ function UsageBody({
         />
         <ClientList rows={sorted} top={top} sum={sum} seriesOf={seriesOf} setActive={setActive} />
         {other > 0 && (
-          <p className="mt-3 font-mono text-label text-muted uppercase">
+          <p className="mt-3 text-small text-muted">
             Other: {plural(other, "credit")} (spent outside 30reach)
           </p>
         )}
@@ -156,7 +156,7 @@ function UsageBody({
  * requests (usage_events.actor). Before the 27 Nov fix it wasn't recorded: those show as one row.
  */
 function PeopleCard({ people }: { people: UsagePerson[] }) {
-  const head = "py-2 pr-3 text-left font-mono text-label font-normal text-muted uppercase";
+  const head = "py-2 pr-3 text-left text-small font-normal text-muted";
   const cell = "py-3 pr-3 text-body-sm";
   return (
     <Card title="By person · this billing month">
@@ -246,13 +246,8 @@ function RowMark({ c }: { c: UsageClient }) {
 }
 
 function Tag({ c }: { c: UsageClient }) {
-  if (c.archived_at) return <Chip className="uppercase">Archived</Chip>;
-  if (c.is_demo)
-    return (
-      <Chip tone="flash" className="uppercase">
-        Demo
-      </Chip>
-    );
+  if (c.archived_at) return <Chip>Archived</Chip>;
+  if (c.is_demo) return <Chip tone="flash">Demo</Chip>;
   return null;
 }
 
@@ -268,7 +263,7 @@ function ClientTable({
   setActive,
 }: RowsProps & { active: string | null }) {
   const navigate = useNavigate();
-  const head = "py-2 pr-3 text-left font-mono text-label font-normal text-muted uppercase";
+  const head = "py-2 pr-3 text-left text-small font-normal text-muted";
   const cell = "py-3 pr-3 text-body-sm";
   return (
     <div className="-mx-4 hidden overflow-x-auto px-4 md:-mx-6 md:px-6 xl:block">

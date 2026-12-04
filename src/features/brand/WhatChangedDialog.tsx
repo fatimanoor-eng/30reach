@@ -97,7 +97,7 @@ export function WhatChangedDialog({
 
   const footer = (
     <div className="flex flex-col gap-3 md:flex-row md:items-center">
-      <p className="mono-label text-muted md:mr-auto">Posts already made keep their old look</p>
+      <p className="ui-label text-muted md:mr-auto">Posts already made keep their old look</p>
       <div className="flex gap-2">
         <Button variant="secondary" onClick={() => onApply([])} disabled={busy}>
           Keep everything

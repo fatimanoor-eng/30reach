@@ -31,7 +31,7 @@ export function StatusDot({
 
 /**
  * Calendar post card (Figma component 6904:1938) inside a month-grid day: 3 px platform bar,
- * status dot + "IG · REEL", optional AI tag, title. A button that opens the 09 drawer; the month grid
+ * status dot + "IG · Reel", optional AI tag, title. A button that opens the 09 drawer; the month grid
  * makes it draggable too.
  */
 export const CardTile = forwardRef<
@@ -57,7 +57,7 @@ export const CardTile = forwardRef<
         <span className="flex min-w-0 items-center gap-[3px]">
           <StatusDot status={card.status} />
           <span className="sr-only">{STATUS_LABEL[card.status]}, </span>
-          <span className="truncate mono-label tracking-normal text-muted">{cardMeta(card)}</span>
+          <span className="truncate text-label text-muted">{cardMeta(card)}</span>
           {card.origin === "ai" && (
             <>
               <AiTag className="shrink-0" />

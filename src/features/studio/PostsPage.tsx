@@ -6,7 +6,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ListChecks } from "lucide-react";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
+import { backState } from "../../lib/back-nav";
 import { PageHeader } from "../../app/PageHeader";
 import { editedAgo } from "../calendar/card-time";
 import { Button } from "../../components/Button";
@@ -69,6 +70,7 @@ export function PostsPage() {
   const client = useClient();
   const clientId = client.data?.id;
   const path = useClientPath();
+  const location = useLocation();
   const { user } = useAuth();
   const me = user?.id ?? "";
   const posts = useClientPosts(clientId);
@@ -264,7 +266,7 @@ export function PostsPage() {
               className="group inline-flex min-h-11 shrink-0 items-center md:min-h-7"
             >
               <span
-                className={`inline-flex h-7 items-center rounded-full px-2.5 text-small font-medium whitespace-nowrap md:h-5.5 md:font-mono md:text-label md:font-normal ${
+                className={`inline-flex h-7 items-center rounded-full px-2.5 text-small font-medium whitespace-nowrap md:h-5.5 md:font-normal ${
                   on
                     ? "bg-ink text-white"
                     : "border border-line bg-surface text-ink group-hover:bg-soft md:border-0"
@@ -309,6 +311,7 @@ export function PostsPage() {
                 )}
                 <Link
                   to={path(`/studio/${r.id}`)}
+                  state={backState(location)}
                   className="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3 hover:bg-soft md:gap-4"
                 >
                   <VisualThumb spec={r.spec} className="w-12 shrink-0 overflow-hidden rounded-md" />

@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
 export type Draft = {
   key: string;
   kind: "screenshot" | "link" | "note";
-  /** Mono header: "JUST PASTED" (Figma 14a) for pastes, else "NEW SCREENSHOT" / "NEW LINK" / "NEW NOTE". */
+  /** Header: "Just pasted" (Figma 14a) for pastes, else "New screenshot" / "New link" / "New note". */
   label: string;
   /** Screenshot: compressing → ready (or error). Link / note: always ready. */
   status: "compressing" | "ready" | "error";

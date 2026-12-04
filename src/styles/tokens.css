@@ -141,7 +141,15 @@
   --bento-unit: 8px;
 }
 
-/* Small uppercase mono label: <span class="mono-label">LAST PULLED</span> */
+/* Small label in the body font, sentence case (4 Dec 2026): titles, labels and buttons that used to be mono.
+   <span class="ui-label">Last pulled</span>. Mono stays for numbers, codes, hex values and tiny meta lines. */
+@utility ui-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
+
+/* Small uppercase mono label (numbers, codes, hex, tiny meta only): <span class="mono-label">LAST PULLED</span> */
 @utility mono-label {
   font-family: var(--font-mono);
   font-size: var(--text-label);

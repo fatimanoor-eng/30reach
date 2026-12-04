@@ -159,14 +159,14 @@ export function BlipStart() {
         </ul>
       )}
 
-      <p className="text-center mono-label text-muted">
+      <p className="text-center ui-label text-muted">
         On brand: {short}’s colours, fonts, voice and rules
         {scenes.data !== undefined ? ` · Scenes today ${scenes.data} left` : ""}
       </p>
 
       {(chats.data?.length ?? 0) > 0 && (
         <section aria-labelledby="recent-chats" className="w-full">
-          <h2 id="recent-chats" className="mb-2 mono-label text-muted">
+          <h2 id="recent-chats" className="mb-2 ui-label text-muted">
             Recent
           </h2>
           <ul className="flex flex-col">

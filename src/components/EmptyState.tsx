@@ -22,7 +22,7 @@ export function EmptyState({
       ) : (
         <BlipIdle className="h-auto w-24 md:w-28" />
       )}
-      <p className="mono-label text-muted">{label}</p>
+      <p className="ui-label text-muted">{label}</p>
       <h2 className="text-card">{title}</h2>
       <p className="max-w-96 text-body-sm text-muted">{text}</p>
       {actions && <div className="mt-2 flex flex-wrap justify-center gap-2">{actions}</div>}

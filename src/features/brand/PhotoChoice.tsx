@@ -31,7 +31,7 @@ export function PhotoChoice({
   ];
   return (
     <fieldset className="flex flex-col gap-1">
-      <legend className={`mb-1 mono-label ${dark ? "" : "text-muted"}`}>Photos from</legend>
+      <legend className={`mb-1 ui-label ${dark ? "" : "text-muted"}`}>Photos from</legend>
       {options.map((o) => {
         const checked = value.includes(o.source) && !o.disabled;
         const last = checked && value.filter((v) => v !== o.source).length === 0;

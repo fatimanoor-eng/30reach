@@ -139,7 +139,7 @@ export function ReviewStep({
         <div className="mx-auto flex max-w-280 flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:justify-between md:px-6 xl:px-0">
           <div className="flex items-center gap-3">
             {tabletUp && <BackButton onClick={onBack} disabled={busy} />}
-            <p className="mono-label text-muted">{summaryLine(draft, { short: !tabletUp })}</p>
+            <p className="ui-label text-muted">{summaryLine(draft, { short: !tabletUp })}</p>
           </div>
           {error && (
             <p role="alert" className="text-small text-spark-text">
@@ -252,7 +252,7 @@ function BrandCard({
           onAliases={(v) => set({ aliases: v })}
         />
         <div>
-          <label htmlFor={descId} className="mb-2 block mono-label text-muted">
+          <label htmlFor={descId} className="mb-2 block ui-label text-muted">
             What they do
           </label>
           <textarea
@@ -355,7 +355,7 @@ function RulesCard({ draft, set }: { draft: ReviewDraft; set: (p: Partial<Review
               </div>
               {r.why && <p className="hidden text-small text-muted md:block">{r.why}</p>}
               {r.quote && (
-                <p className="self-start rounded-[6px] bg-bg px-2.5 py-1.5 font-mono text-label text-muted">
+                <p className="self-start rounded-[6px] bg-bg px-2.5 py-1.5 text-small text-muted">
                   “{r.quote}” · from the site
                 </p>
               )}
@@ -471,9 +471,9 @@ function PlatformsCard({
                 </div>
                 {p.source === "website" ? (
                   later ? (
-                    <Chip className="uppercase">Coming later</Chip>
+                    <Chip>Coming later</Chip>
                   ) : (
-                    <Chip className="gap-1 border border-line bg-surface uppercase">
+                    <Chip className="gap-1 border border-line bg-surface">
                       <Lock size={11} aria-hidden="true" />
                       Always on
                     </Chip>
@@ -561,7 +561,7 @@ function CompetitorsCard({
       {rivals.length > 0 && (
         <section aria-labelledby="rivals-title">
           {big.length > 0 && (
-            <h3 id="rivals-title" className="pt-1 pb-1 mono-label text-muted">
+            <h3 id="rivals-title" className="pt-1 pb-1 ui-label text-muted">
               Closest rivals
             </h3>
           )}
@@ -570,7 +570,7 @@ function CompetitorsCard({
       )}
       {big.length > 0 && (
         <section aria-labelledby="big-title" className="mt-3 border-t border-line pt-3">
-          <h3 id="big-title" className="mono-label text-muted">
+          <h3 id="big-title" className="ui-label text-muted">
             Big in your space
           </h3>
           <p className="mt-1 mb-1 text-small text-muted">
@@ -680,7 +680,7 @@ function CompetitorRow({
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
           {c.scanning ? (
-            <span className="font-mono text-label text-muted uppercase">Reading…</span>
+            <span className="text-small text-muted">Reading…</span>
           ) : none ? (
             <span className="text-small text-muted">
               {tabletUp ? "No accounts found" : "None found"} ·{" "}

@@ -26,7 +26,7 @@ export function AuthLayout({ children, busy = false }: { children?: ReactNode; b
           <p className="mt-6 text-hero-sm md:mt-8 xl:text-hero">
             See what the competition posts. Plan what our clients post next.
           </p>
-          <p className="mt-10 hidden mono-label text-sidebar-text md:block xl:mt-12">
+          <p className="mt-10 hidden ui-label text-sidebar-text md:block xl:mt-12">
             30reach · Internal tool · Breakthirty
           </p>
         </div>

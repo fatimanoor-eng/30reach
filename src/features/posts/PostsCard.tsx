@@ -218,8 +218,8 @@ export function PostsCard({
         )}
       </div>
       {footer && (
-        <p className="mt-4 hidden font-mono text-label text-muted md:block">
-          <span className="uppercase">How to read this</span> · {footer(sort, expanded)}
+        <p className="mt-4 hidden text-small text-muted md:block">
+          How to read this · {footer(sort, expanded)}
         </p>
       )}
     </Card>

@@ -64,7 +64,7 @@ export function WhatsNewBar({
       aria-label="What's new since the last pull"
       className="on-dark mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card bg-ink py-3 pr-2 pl-4 text-white"
     >
-      <span className="rounded-sm bg-flash px-1.5 py-0.5 font-mono text-label text-ink uppercase">
+      <span className="rounded-sm bg-flash px-1.5 py-0.5 text-small text-ink">
         New since {formatShortDate(previousStartedAt)}
       </span>
       {/* One line per subject (3 Dec): "You: …" apart from "Competitors: …". */}

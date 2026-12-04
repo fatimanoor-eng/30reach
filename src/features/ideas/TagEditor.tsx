@@ -68,7 +68,7 @@ export function TagEditor({
             }}
             aria-label="New tag"
             placeholder="tag"
-            className="my-2.5 h-6 w-28 rounded-full border border-ink bg-surface px-2 font-mono text-label outline-none md:my-0.5"
+            className="my-2.5 h-6 w-28 rounded-full border border-ink bg-surface px-2 text-small outline-none md:my-0.5"
           />
         ) : (
           <button
@@ -78,7 +78,7 @@ export function TagEditor({
             // buttons below (a click on Save would otherwise land on empty space).
             className="inline-flex min-h-11 w-28 items-center md:min-h-7"
           >
-            <span className="inline-flex h-5.5 items-center rounded-full bg-surface px-2 font-mono text-label text-muted hover:text-ink">
+            <span className="inline-flex h-5.5 items-center rounded-full bg-surface px-2 text-small text-muted hover:text-ink">
               + tag
             </span>
           </button>

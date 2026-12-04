@@ -171,7 +171,7 @@ function ConfirmCost({ preview: base }: { preview: PullStartResponse }) {
         {extra && (
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="mono-label text-muted">Period</span>
+              <span className="ui-label text-muted">Period</span>
               <SegmentedControl<"30" | "90">
                 label="Period"
                 value={String(days) as "30" | "90"}

@@ -60,7 +60,7 @@ export function MorePage() {
           <Avatar initials={me.initials} tone="user" size="lg" />
           <div className="min-w-0 flex-1">
             <p className="text-body font-medium">{me.name}</p>
-            <p className="truncate font-mono text-small text-muted">{me.email}</p>
+            <p className="truncate text-small text-muted">{me.email}</p>
           </div>
           <button
             type="button"

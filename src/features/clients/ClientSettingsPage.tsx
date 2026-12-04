@@ -116,7 +116,7 @@ function newRuleId() {
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1 border-t border-line py-3 first:border-t-0 md:flex-row md:gap-4">
-      <dt className="mono-label text-muted md:w-36 md:shrink-0 md:pt-0.5">{label}</dt>
+      <dt className="ui-label text-muted md:w-36 md:shrink-0 md:pt-0.5">{label}</dt>
       <dd className="min-w-0 text-body-sm break-words">{children}</dd>
     </div>
   );
@@ -220,12 +220,12 @@ function PlatformsCard({ clientId }: { clientId: string }) {
                   <p className="truncate text-small text-muted">{r.meta}</p>
                 </div>
                 {r.kind === "always" ? (
-                  <Chip className="gap-1 uppercase">
+                  <Chip className="gap-1">
                     <Lock size={11} aria-hidden="true" />
                     Always on
                   </Chip>
                 ) : r.kind === "later" ? (
-                  <Chip className="uppercase">Coming later</Chip>
+                  <Chip>Coming later</Chip>
                 ) : (
                   <Switch
                     checked={r.on}
@@ -303,7 +303,7 @@ function RulesCard({
 
       <div className="mb-4">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="mono-label text-muted">Regulated topics</p>
+          <p className="ui-label text-muted">Regulated topics</p>
           <button
             type="button"
             onClick={() => setEditingTopics((e) => !e)}
@@ -352,7 +352,7 @@ function RulesCard({
       </div>
 
       <div className="mb-4">
-        <p className="mb-2 mono-label text-muted">Checks</p>
+        <p className="mb-2 ui-label text-muted">Checks</p>
         <ul className="flex flex-wrap gap-x-4 gap-y-1">
           {(Object.keys(CHECK_LABEL) as CheckKind[]).map((k) => (
             <li key={k} className={`text-body-sm ${checks[k] ? "" : "text-muted"}`}>
@@ -363,7 +363,7 @@ function RulesCard({
         <p className="mt-1 text-small text-muted">Decided by the regulated topics.</p>
       </div>
 
-      <p className="mb-2 mono-label text-muted">Rules</p>
+      <p className="mb-2 ui-label text-muted">Rules</p>
       <ul className="flex flex-col">
         {rules.map((r) =>
           editingRule === r.id ? (
@@ -400,7 +400,7 @@ function RulesCard({
               </div>
               {r.why && <p className="text-small text-muted">{r.why}</p>}
               {r.source === "blip" && r.quote ? (
-                <p className="mt-1 self-start rounded-[6px] bg-bg px-2.5 py-1.5 font-mono text-label text-muted">
+                <p className="mt-1 self-start rounded-[6px] bg-bg px-2.5 py-1.5 text-small text-muted">
                   “{r.quote}” · from the site
                 </p>
               ) : r.source === "team" ? (
@@ -465,7 +465,7 @@ function CalendarCard({
           .sort((a, b) => a.label.localeCompare(b.label))}
       />
       <div className="mt-4 flex flex-col gap-0.5">
-        <p className="mono-label text-muted">Marketing</p>
+        <p className="ui-label text-muted">Marketing</p>
         <p className="text-body-sm">
           {client.country === "US"
             ? "US dates (Black Friday, Giving Tuesday…)"

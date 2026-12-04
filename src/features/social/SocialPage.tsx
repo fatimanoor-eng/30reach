@@ -405,7 +405,7 @@ function SocialSkeleton() {
  */
 function YouTubeSource() {
   return (
-    <p className="mt-6 font-mono text-label text-muted">
+    <p className="mt-6 text-small text-muted">
       Data from YouTube ·{" "}
       <a
         href="https://www.youtube.com/t/terms"
