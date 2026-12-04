@@ -13,6 +13,7 @@ import {
 import type { Platform } from "../../lib/platforms";
 import type { ClientSummary } from "../../lib/client-path";
 import { callFunction } from "../../lib/pulls/api";
+import { isSiteTaken } from "../../lib/site-match";
 import { supabase } from "../../lib/supabase";
 import { compressImage, imageExtension } from "../ideas/compress-image";
 
@@ -165,6 +166,24 @@ export function useSetPlatform(clientId: string | undefined) {
 }
 
 /** Archive (16b) or restore (16c). Archived clients keep all their data. */
+/**
+ * Duplicate clients (4 Dec 2026): the client that uses this website right now, from the database (not the
+ * list this browser loaded a while ago). Archived ones count, the Demo client doesn't. `exceptId`: the
+ * client being edited. Null when it's free, or when the check itself failed (the database's unique rule
+ * still refuses a duplicate at Create / Save).
+ */
+export async function clientForSite(
+  website: string,
+  exceptId?: string,
+): Promise<Pick<ClientSummary, "id" | "slug" | "name" | "archived_at"> | null> {
+  const { data, error } = await supabase.rpc("client_for_site", {
+    p_url: website,
+    p_except: exceptId ?? null,
+  });
+  if (error) return null;
+  return ((data ?? []) as Pick<ClientSummary, "id" | "slug" | "name" | "archived_at">[])[0] ?? null;
+}
+
 export async function setArchived(clientId: string, archived: boolean, userId: string | null) {
   const { error } = await supabase
     .from("clients")
@@ -327,7 +346,8 @@ export async function createClient(input: NewClient, userId: string | null) {
       })
       .select("id, slug, name")
       .single();
-    if (error?.code === "23505") continue;
+    // A slug someone just took: try the next one. The website rule (one client per site) isn't retried.
+    if (error?.code === "23505" && !isSiteTaken(error)) continue;
     if (error || !data) throw error ?? new Error("insert_failed");
     const client = data as { id: string; slug: string; name: string };
     const { error: platformsError } = await supabase

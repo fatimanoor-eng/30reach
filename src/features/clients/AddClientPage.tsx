@@ -9,7 +9,9 @@ import { useCurrentUser } from "../../lib/auth/useCurrentUser";
 import { clientPath } from "../../lib/client-path";
 import { firstNameFrom, initialsFor } from "../../lib/client-rules";
 import { plural } from "../../lib/format";
-import { createClient, invalidateClient } from "./clients-api";
+import { clientForSite, createClient, invalidateClient } from "./clients-api";
+import { isSiteTaken } from "../../lib/site-match";
+import type { ClientOwner } from "./DuplicateNotes";
 import type { CompetitorDraft } from "./add/add-client-rules";
 import type { CompetitorActions } from "./add/ReviewStep";
 import { createScannedClient } from "./add/add-client-api";
@@ -66,6 +68,8 @@ export function AddClientPage() {
   const [leaving, setLeaving] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  // Duplicate clients (4 Dec 2026): Create refused because someone added this website a moment ago.
+  const [createTaken, setCreateTaken] = useState<ClientOwner | null>(null);
 
   useEffect(() => saveFlow(state), [state]);
   const update = (patch: Partial<FlowState> | ((s: FlowState) => Partial<FlowState>)) =>
@@ -116,6 +120,7 @@ export function AddClientPage() {
     if (!d) return;
     setCreating(true);
     setCreateError(null);
+    setCreateTaken(null);
     try {
       const competitors = competitorRowsForCreate(d, parseAccount);
       const client = await createScannedClient(
@@ -157,8 +162,12 @@ export function AddClientPage() {
         step: "first-pull",
         created: { ...client, competitors: competitors.length, platforms: platformsOn(d) },
       });
-    } catch {
-      setCreateError("Couldn’t create the client. Nothing was saved; please try again.");
+    } catch (e) {
+      const owner = isSiteTaken(e) ? await clientForSite(d.website) : null;
+      if (owner) {
+        setCreateTaken(owner);
+        invalidateClient(queryClient);
+      } else setCreateError("Couldn’t create the client. Nothing was saved; please try again.");
     } finally {
       setCreating(false);
     }
@@ -307,6 +316,7 @@ export function AddClientPage() {
           onCreate={() => void create()}
           busy={creating}
           error={createError}
+          taken={createTaken}
           unresolved={state.unresolved ?? []}
         />
       ) : null;

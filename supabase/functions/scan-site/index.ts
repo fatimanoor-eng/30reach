@@ -16,6 +16,7 @@
 //   200 { status: "ok", credits, name, website, accounts[], logoPath, logoUrl } · { status: "not_found", credits }
 //   400 { error: "bad_url" } · 409 { error: "low_credits", remaining } (client: < 20 left; accounts: < 2; find: < 4)
 //   429 { error: "rate_limited", retryAfter } · 502 { error: "credits_unavailable" }
+//   409 { error: "site_taken", client: {id, slug, name, archived_at} } (client mode: another client uses it; free)
 // POST { mode: "brand", clientId, step } → Find the brand (B2), one step at a time: see brand.ts.
 // POST { mode: "logo", clientId, firecrawl? } → "Fetch logo again" (logo fix): see logo.ts. Free (site, then the
 //                                  kept profile picture); firecrawl: true = one Firecrawl page (~1 credit).
@@ -90,6 +91,15 @@ export default {
     const actor = userIdOf(ctx);
     // One id per Add client run (Slice 17f): creating the client claims these usage rows.
     const scanId = isUuid(body.scanId) ? body.scanId : null;
+
+    // Duplicate clients (4 Dec 2026): a website another client already uses (archived ones too; not the Demo
+    // client) is refused before any credits are spent. The database's unique rule refuses it at Create anyway.
+    if (mode === "client") {
+      const { data: owner, error: ownerError } = await admin.rpc("client_for_site", { p_url: url });
+      if (ownerError) return json({ error: "failed", at: "site_check" }, 500);
+      const taken = (owner ?? [])[0];
+      if (taken) return json({ error: "site_taken", client: taken }, 409);
+    }
 
     // Never start blind: the whole Add client run needs ~15–18 credits (Discovery 2.0, so 20 to start);
     // one competitor page needs 1; finding a brand by name about 3.

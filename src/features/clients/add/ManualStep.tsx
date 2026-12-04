@@ -1,6 +1,5 @@
 import { useState, type ReactNode, useEffect } from "react";
 import { BackButton } from "./BackButton";
-import { Link } from "react-router";
 import { BlipError } from "../../../components/blip/BlipPoses";
 import { Button } from "../../../components/Button";
 import {
@@ -12,8 +11,11 @@ import {
 } from "../../../components/icons/BrandIcons";
 import { SelectField } from "../../../components/SelectField";
 import { TextField } from "../../../components/TextField";
-import { clientPath } from "../../../lib/client-path";
-import { ArchivedSiteNote } from "./ArchivedSiteNote";
+import { isSiteTaken, nameKey, similarClient, siteOwner } from "../../../lib/site-match";
+import { useQueryClient } from "@tanstack/react-query";
+import { clientForSite, invalidateClient } from "../clients-api";
+import { SimilarNameNote, SiteTakenNote, type ClientOwner } from "../DuplicateNotes";
+import { clearFlow } from "./add-client-state";
 import { normaliseWebsite, siteHost } from "../../../lib/client-rules";
 import { COUNTRIES, countryName } from "../../../lib/countries";
 import type { Platform } from "../../../lib/platforms";
@@ -36,6 +38,10 @@ const FIELDS: { key: Key; label: string; icon: ReactNode }[] = [
  * be read (Blip/Error, "We couldn't read {site}", nothing charged — or 1 credit for an error page — and
  * Try again). Name + website required, country defaults to United States, their accounts optional
  * (format checks only). Continue creates the client and opens its Overview.
+ *
+ * Duplicate clients (4 Dec 2026): a website another client uses blocks (Open / Restore it); a name like
+ * another client's (different website) asks "Is this the same?" until Continue anyway. If someone adds the
+ * same website a moment earlier, the database refuses it and this says who.
  */
 export function ManualStep({
   initialWebsite,
@@ -82,11 +88,16 @@ export function ManualStep({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const queryClient = useQueryClient();
   const host = siteHost(website);
-  // Only an active client's site blocks; an archived one's offers Restore (UI fixes, 25 Nov).
-  const owners = host ? (clients.data ?? []).filter((c) => siteHost(c.website) === host) : [];
-  const takenBy = owners.find((c) => !c.archived_at);
-  const archivedOwner = takenBy ? undefined : owners.find((c) => c.archived_at);
+  // Refused by the database at Continue: someone added this website a moment ago.
+  const [fresh, setFresh] = useState<{ host: string; owner: ClientOwner } | null>(null);
+  const takenBy: ClientOwner | null =
+    siteOwner(clients.data ?? [], website) ?? (fresh && fresh.host === host ? fresh.owner : null);
+  const similar = similarClient(name, website, clients.data ?? []);
+  // "Continue anyway" for this name (a different name asks again).
+  const [sameOk, setSameOk] = useState<string | null>(null);
+  const askSame = similar && sameOk !== nameKey(name) ? similar : null;
   const parsed = Object.fromEntries(
     FIELDS.map((f) => [f.key, parseAccount(f.key, accounts[f.key])]),
   ) as Record<Key, ReturnType<typeof parseAccount>>;
@@ -105,7 +116,7 @@ export function ManualStep({
   async function submit() {
     setTried(true);
     setError(null);
-    if (nameError || websiteError || takenBy || accountErrors) return;
+    if (nameError || websiteError || takenBy || askSame || accountErrors) return;
     setBusy(true);
     try {
       await onSubmit({
@@ -115,8 +126,14 @@ export function ManualStep({
         industry: industry.trim() || null,
         accounts: Object.fromEntries(FIELDS.map((f) => [f.key, parsed[f.key].value])),
       });
-    } catch {
+    } catch (e) {
       setBusy(false);
+      const owner = isSiteTaken(e) && host ? await clientForSite(`https://${host}`) : null;
+      if (owner && host) {
+        setFresh({ host, owner });
+        invalidateClient(queryClient);
+        return;
+      }
       setError("Couldn’t add the client. Nothing was saved; please try again.");
     }
   }
@@ -174,17 +191,16 @@ export function ManualStep({
             message={takenBy ? undefined : tried && websiteError ? websiteError : undefined}
           />
         </div>
-        {takenBy && (
-          <p role="alert" className="-mt-3 text-small text-spark-text">
-            {takenBy.name} already uses {host} ·{" "}
-            <Link to={clientPath(takenBy.slug, "/overview")} className="font-medium underline">
-              Open it
-            </Link>
-          </p>
-        )}
-        {archivedOwner && host && (
-          <ArchivedSiteNote client={archivedOwner} host={host} className="-mt-3" />
-        )}
+        {takenBy && host ? (
+          <SiteTakenNote client={takenBy} host={host} onLeave={clearFlow} className="-mt-3" />
+        ) : askSame ? (
+          <SimilarNameNote
+            client={askSame}
+            onContinue={() => setSameOk(nameKey(name))}
+            onLeave={clearFlow}
+            className="-mt-2"
+          />
+        ) : null}
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label="Country"

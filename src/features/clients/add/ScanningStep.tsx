@@ -21,7 +21,9 @@ import {
   scanSite,
   suggestCompetitors,
 } from "./add-client-api";
-import type { FlowState } from "./add-client-state";
+import { clearFlow, type FlowState } from "./add-client-state";
+import { siteHost } from "../../../lib/client-rules";
+import { SiteTakenNote, type ClientOwner } from "../DuplicateNotes";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,6 +75,8 @@ export function ScanningStep({
   const [searching, setSearching] = useState(false);
   const [finished, setFinished] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Duplicate clients (4 Dec 2026): scan-site found another client with this website (nothing spent).
+  const [taken, setTaken] = useState<ClientOwner | null>(null);
   // Audit 1 Dec: suggest-competitors failed (not "found none"). Try again re-runs that step only.
   const [suggestFailed, setSuggestFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -95,6 +99,7 @@ export function ScanningStep({
         if (isFailure(r)) {
           if (r.kind === "unreadable")
             return onUnreadable({ reason: r.reason, credits: r.credits });
+          if (r.kind === "site_taken") return setTaken(r.client);
           setProblem(
             r.kind === "low_credits"
               ? `Not enough Firecrawl credits for a scan (needs about 20; ${r.remaining} left). Add the client by hand instead.`
@@ -228,7 +233,22 @@ export function ScanningStep({
         </p>
       )}
 
-      {problem ? (
+      {taken ? (
+        <div className="mt-6 w-full rounded-card border border-line bg-surface p-5 text-left">
+          <SiteTakenNote
+            client={taken}
+            host={siteHost(state.website) ?? state.website}
+            onLeave={clearFlow}
+            className="text-body-sm"
+          />
+          <p className="mt-2 text-small text-muted">Nothing was charged.</p>
+          <div className="mt-4 flex justify-end">
+            <Button variant="secondary" onClick={onCancelled}>
+              Use another website
+            </Button>
+          </div>
+        </div>
+      ) : problem ? (
         <div
           role="alert"
           className="mt-6 w-full rounded-card border border-line bg-surface p-5 text-left"
@@ -296,7 +316,7 @@ export function ScanningStep({
         {onBack ? <BackButton onClick={onBack} /> : <span />}
         <div className="flex items-center gap-4">
           <p className="mono-label text-muted">{plural(state.credits, "credit")} used so far</p>
-          {!problem && !suggestFailed && !finished && (
+          {!problem && !taken && !suggestFailed && !finished && (
             <Button variant="secondary" onClick={() => setConfirmCancel(true)}>
               Cancel
             </Button>

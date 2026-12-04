@@ -1,13 +1,17 @@
 // Slice 17d: Add client from a website. Calls scan-site / suggest-competitors and creates the client.
 import { callFunction } from "../../../lib/pulls/api";
 import { slugify, uniqueSlug } from "../../../lib/client-rules";
+import { isSiteTaken } from "../../../lib/site-match";
 import { supabase } from "../../../lib/supabase";
+import type { ClientOwner } from "../DuplicateNotes";
 import type { FoundAccount, SiteScan, Suggestion } from "./add-client-rules";
 
 export type ScanFailure =
   | { kind: "unreadable"; credits: number; reason: "no_answer" | "error_page" }
   | { kind: "low_credits"; remaining: number }
   | { kind: "rate_limited"; retryAfter: number }
+  /** Duplicate clients (4 Dec 2026): another client uses this website (nothing was spent). */
+  | { kind: "site_taken"; client: ClientOwner }
   | { kind: "failed" };
 
 /** 15b → 15c: the client's own site (1 credit; 0 when it doesn't answer). */
@@ -141,6 +145,8 @@ export async function suggestCompetitors(
 function failure(status: number, data: Record<string, unknown> | null): ScanFailure {
   if (status === 409 && data?.error === "low_credits")
     return { kind: "low_credits", remaining: Number(data.remaining) || 0 };
+  if (status === 409 && data?.error === "site_taken" && data.client)
+    return { kind: "site_taken", client: data.client as ClientOwner };
   if (status === 429) return { kind: "rate_limited", retryAfter: Number(data?.retryAfter) || 30 };
   return { kind: "failed" };
 }
@@ -215,7 +221,8 @@ export async function createScannedClient(
       })
       .select("id, slug, name")
       .single();
-    if (error?.code === "23505") continue;
+    // A slug someone just took: try the next one. The website rule (one client per site) isn't retried.
+    if (error?.code === "23505" && !isSiteTaken(error)) continue;
     if (error || !data) throw error ?? new Error("insert_failed");
     const client = data as { id: string; slug: string; name: string };
     const undo = async (e: unknown) => {

@@ -11,7 +11,9 @@ import { ClientMark } from "../../app/ClientMark";
 import { normaliseWebsite, siteHost } from "../../lib/client-rules";
 import { COUNTRIES, countryName, LANGUAGES, languageName } from "../../lib/countries";
 import { useClients } from "../../lib/useClient";
-import { type ClientDetails, uploadLogo, useUpdateClient } from "./clients-api";
+import { isSiteTaken, siteOwner } from "../../lib/site-match";
+import { clientForSite, type ClientDetails, uploadLogo, useUpdateClient } from "./clients-api";
+import { SiteTakenNote, type ClientOwner } from "./DuplicateNotes";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -19,6 +21,9 @@ const HEX = /^#[0-9a-f]{6}$/i;
  * Edit brand (16 "Edit brand" / M19): the Add client Review fields (15d) — name, what they do, website,
  * country, language, industry, logo, brand colour. The slug (URL) stays the same after a rename. A logo
  * is compressed before it's stored (CLAUDE.md rule 8). Drawer from 768 px, full screen on phones.
+ *
+ * Duplicate clients (4 Dec 2026): a website another client uses is refused, like Add client (Open / Restore
+ * it; the Demo client doesn't count). The database's unique rule refuses it too if the list was stale.
  */
 export function EditBrandDrawer({
   client,
@@ -49,8 +54,11 @@ export function EditBrandDrawer({
 
   const host = siteHost(website);
   const websiteError = website.trim() && !host ? "That doesn’t look like a website address." : null;
-  const takenBy =
-    host && clients.data?.find((c) => c.id !== client.id && siteHost(c.website) === host);
+  // Refused by the database at Save (another client took it since this list loaded).
+  const [fresh, setFresh] = useState<{ host: string; owner: ClientOwner } | null>(null);
+  const takenBy: ClientOwner | null =
+    siteOwner(clients.data ?? [], website, client.id) ??
+    (fresh && fresh.host === host ? fresh.owner : null);
   const colorError =
     color.trim() && !HEX.test(color.trim()) ? "Use a hex colour like #C8493F." : null;
   const canSave = !!name.trim() && !websiteError && !takenBy && !colorError && !busy;
@@ -76,6 +84,9 @@ export function EditBrandDrawer({
       onClose();
     } catch (e) {
       setBusy(false);
+      const owner =
+        isSiteTaken(e) && host ? await clientForSite(`https://${host}`, client.id) : null;
+      if (owner && host) return setFresh({ host, owner });
       setError(
         e instanceof Error && e.message === "too_big"
           ? "That SVG is over 200 KB. Try a smaller file or a PNG."
@@ -188,8 +199,11 @@ export function EditBrandDrawer({
           placeholder="example.com"
           inputMode="url"
           tone={websiteError || takenBy ? "error" : "default"}
-          message={websiteError ?? (takenBy ? `${takenBy.name} already uses ${host}.` : undefined)}
+          message={websiteError ?? undefined}
         />
+        {takenBy && host && !websiteError && (
+          <SiteTakenNote client={takenBy} host={host} className="-mt-3" />
+        )}
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label="Country"

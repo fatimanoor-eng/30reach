@@ -1,7 +1,7 @@
 import { NameFields } from "../../../components/NameFields";
 import { Lock, Plus } from "lucide-react";
 import { BackButton } from "./BackButton";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { ClientMark } from "../../../app/ClientMark";
 import { BlipIdle } from "../../../components/blip/BlipPoses";
 import { Button } from "../../../components/Button";
@@ -15,6 +15,11 @@ import { COUNTRIES, countryName, LANGUAGES, languageName } from "../../../lib/co
 import { MQ_TABLET_UP, useMediaQuery } from "../../../lib/useMediaQuery";
 import { RuleForm } from "../RuleForm";
 import { uploadLogo } from "../clients-api";
+import { SimilarNameNote, SiteTakenNote, type ClientOwner } from "../DuplicateNotes";
+import { nameKey, similarClient } from "../../../lib/site-match";
+import { siteHost } from "../../../lib/client-rules";
+import { useClients } from "../../../lib/useClient";
+import { clearFlow } from "./add-client-state";
 import { ACCOUNT_PLACEHOLDER, parseAccount } from "./account-input";
 import {
   accountLabel,
@@ -47,9 +52,12 @@ export function ReviewStep({
   onCreate,
   busy,
   error,
+  taken = null,
   competitorActions,
   unresolved = [],
 }: {
+  /** Duplicate clients (4 Dec 2026): the database refused Create, this client has the website. */
+  taken?: ClientOwner | null;
   /** Fix 2 Dec: competitors the team named whose website wasn't found. */
   unresolved?: string[];
   draft: ReviewDraft;
@@ -65,8 +73,30 @@ export function ReviewStep({
   const errors = reviewErrors(draft, parseAccount);
   const set = (patch: Partial<ReviewDraft>) => onChange({ ...draft, ...patch });
   const host = draft.website.replace(/^https?:\/\/(www\.)?/, "");
+  // Duplicate clients: a client with a name like this one (another website) → "Is this the same?".
+  const clients = useClients();
+  const similar = similarClient(draft.name, draft.website, clients.data ?? []);
+  const [sameOk, setSameOk] = useState<string | null>(null);
+  const askSame = similar && sameOk !== nameKey(draft.name) ? similar : null;
 
-  const brand = <BrandCard draft={draft} set={set} host={host} tried={tried} />;
+  const brand = (
+    <BrandCard
+      draft={draft}
+      set={set}
+      host={host}
+      tried={tried}
+      nameNote={
+        askSame ? (
+          <SimilarNameNote
+            client={askSame}
+            onContinue={() => setSameOk(nameKey(draft.name))}
+            onLeave={clearFlow}
+            className="mt-3"
+          />
+        ) : null
+      }
+    />
+  );
   const rules = <RulesCard draft={draft} set={set} />;
   const platforms = <PlatformsCard draft={draft} set={set} tried={tried} />;
   const competitors = (
@@ -112,25 +142,34 @@ export function ReviewStep({
             {tabletUp && <BackButton onClick={onBack} disabled={busy} />}
             <p className="ui-label text-muted">{summaryLine(draft, { short: !tabletUp })}</p>
           </div>
-          {error && (
+          {taken ? (
+            <SiteTakenNote
+              client={taken}
+              host={siteHost(draft.website) ?? host}
+              onLeave={clearFlow}
+            />
+          ) : error ? (
             <p role="alert" className="text-small text-spark-text">
               {error}
             </p>
-          )}
-          {tried && errors.length > 0 && !error && (
+          ) : tried && errors.length > 0 ? (
             <p role="alert" className="text-small text-spark-text">
               Fix the fields marked in red first.
             </p>
-          )}
+          ) : tried && askSame ? (
+            <p role="alert" className="text-small text-spark-text">
+              Check the note under the name first.
+            </p>
+          ) : null}
           <div className="flex items-center gap-2">
             {/* Phones: Back bottom-left of the bar, Create on the right. */}
             {!tabletUp && <BackButton onClick={onBack} disabled={busy} />}
             <Button
               className="flex-1 md:flex-none"
-              disabled={busy}
+              disabled={busy || !!taken}
               onClick={() => {
                 setTried(true);
-                if (errors.length === 0) onCreate();
+                if (errors.length === 0 && !askSame) onCreate();
               }}
             >
               {busy ? "Creating…" : "Create client"}
@@ -147,11 +186,13 @@ function BrandCard({
   set,
   host,
   tried,
+  nameNote,
 }: {
   draft: ReviewDraft;
   set: (p: Partial<ReviewDraft>) => void;
   host: string;
   tried: boolean;
+  nameNote?: ReactNode;
 }) {
   const fileId = useId();
   const descId = useId();
@@ -214,6 +255,7 @@ function BrandCard({
           message={tried && !draft.name.trim() ? "A name is needed." : undefined}
         />
       </div>
+      {nameNote}
       {logoError && <p className="mt-2 text-small text-spark-text">{logoError}</p>}
       <div className="mt-4 flex flex-col gap-4">
         <NameFields

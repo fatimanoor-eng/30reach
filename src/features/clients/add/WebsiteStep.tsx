@@ -1,10 +1,12 @@
 import { Globe } from "lucide-react";
 import { useId, useState } from "react";
-import { Link } from "react-router";
 import { BlipIdle } from "../../../components/blip/BlipPoses";
 import { Button } from "../../../components/Button";
-import { clientPath } from "../../../lib/client-path";
-import { ArchivedSiteNote } from "./ArchivedSiteNote";
+import { useQueryClient } from "@tanstack/react-query";
+import { siteOwner } from "../../../lib/site-match";
+import { clientForSite, invalidateClient } from "../clients-api";
+import { SiteTakenNote, type ClientOwner } from "../DuplicateNotes";
+import { clearFlow } from "./add-client-state";
 import { DISCOVERY_COST } from "./add-client-rules";
 import { KnownCompetitorsField } from "./KnownCompetitorsField";
 import { siteHost } from "../../../lib/client-rules";
@@ -16,6 +18,10 @@ import { useCredits } from "../../../lib/useCredits";
  * 15b / M14 Website: one big field (focused, URL keyboard; Enter / Go = Scan), the cost up front
  * ("ABOUT 15–18 FIRECRAWL CREDITS · 772 LEFT"; Discovery 2.0, was 10–12), and "No website? Add the details by hand". Invalid text
  * or a website another client uses never costs anything.
+ *
+ * Duplicate clients (4 Dec 2026): a website another client uses blocks, active ("Open {client}") or archived
+ * ("Restore {client}"); the Demo client doesn't count. Checked as you type against the loaded list, then
+ * again in the database when you press Scan (someone may have just added it), before any credits.
  */
 export function WebsiteStep({
   initial,
@@ -36,12 +42,28 @@ export function WebsiteStep({
   const credits = useCredits();
   const fieldId = useId();
   const msgId = useId();
+  const queryClient = useQueryClient();
   const host = siteHost(value);
-  // Only an active client's site blocks; an archived one's offers Restore (UI fixes, 25 Nov).
-  const owners = host ? (clients.data ?? []).filter((c) => siteHost(c.website) === host) : [];
-  const takenBy = owners.find((c) => !c.archived_at);
-  const archivedOwner = takenBy ? undefined : owners.find((c) => c.archived_at);
+  // What the database said at the last Scan press (the loaded list can be a few minutes old).
+  const [fresh, setFresh] = useState<{ host: string; owner: ClientOwner } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const takenBy: ClientOwner | null =
+    siteOwner(clients.data ?? [], value) ?? (fresh && fresh.host === host ? fresh.owner : null);
   const invalid = value.trim() && !host;
+
+  async function scan() {
+    setTried(true);
+    if (!host || takenBy || checking) return;
+    setChecking(true);
+    const owner = await clientForSite(`https://${host}`);
+    setChecking(false);
+    if (owner) {
+      setFresh({ host, owner });
+      invalidateClient(queryClient);
+      return;
+    }
+    onScan(`https://${host}`, known.trim());
+  }
   const left =
     credits.status === "ready" ? ` · ${formatNumber(credits.credits.remaining)} left` : "";
 
@@ -58,8 +80,7 @@ export function WebsiteStep({
         className="mt-6 flex w-full flex-col gap-3 md:flex-row"
         onSubmit={(e) => {
           e.preventDefault();
-          setTried(true);
-          if (host && !takenBy) onScan(`https://${host}`, known.trim());
+          void scan();
         }}
       >
         <label htmlFor={fieldId} className="sr-only">
@@ -89,35 +110,30 @@ export function WebsiteStep({
         </div>
         <Button
           type="submit"
-          disabled={!value.trim() || !!takenBy}
+          disabled={!value.trim() || !!takenBy || checking}
           className="min-h-13 md:min-h-13"
         >
           Scan website
         </Button>
       </form>
-      {(tried && invalid) || takenBy ? (
+      {takenBy && host ? (
+        <SiteTakenNote
+          id={msgId}
+          client={takenBy}
+          host={host}
+          onLeave={clearFlow}
+          className="mt-2 w-full text-left"
+        />
+      ) : tried && invalid ? (
         <p id={msgId} role="alert" className="mt-2 w-full text-left text-small text-spark-text">
-          {takenBy ? (
-            <>
-              {takenBy.name} already uses {host} ·{" "}
-              <Link to={clientPath(takenBy.slug, "/overview")} className="font-medium underline">
-                Open it
-              </Link>
-            </>
-          ) : (
-            "That doesn’t look like a website address."
-          )}
+          That doesn’t look like a website address.
         </p>
-      ) : archivedOwner && host ? (
-        <ArchivedSiteNote client={archivedOwner} host={host} className="mt-2 w-full text-left" />
       ) : null}
       <KnownCompetitorsField
         className="mt-5"
         value={known}
         onChange={setKnown}
-        onEnter={() => {
-          if (host && !takenBy) onScan(`https://${host}`, known.trim());
-        }}
+        onEnter={() => void scan()}
       />
       <p className="mt-4 mono-label text-muted">
         {DISCOVERY_COST}

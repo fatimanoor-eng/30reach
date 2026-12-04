@@ -95,14 +95,22 @@ export function uniqueSlug(base: string, taken: readonly string[]): string {
   for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-/** The site's host without www, for "already used by" checks: "https://www.AcmeHealth.com/x" → "acmehealth.com". */
+/**
+ * The site's host without www, for "already used by" checks: "https://www.AcmeHealth.com/x" → "acmehealth.com".
+ * The database's public.site_host() does the same (its unique rule on clients relies on it): keep them in step
+ * (site-match.test.ts lists the shared cases).
+ */
 export function siteHost(input: string | null | undefined): string | null {
   const raw = input?.trim();
   if (!raw) return null;
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
-    if (!/^https?:$/.test(url.protocol) || !url.hostname.includes(".")) return null;
-    return url.hostname.toLowerCase().replace(/^www\./, "");
+    const host = url.hostname
+      .toLowerCase()
+      .replace(/\.$/, "")
+      .replace(/^www\./, "");
+    if (!/^https?:$/.test(url.protocol) || !host.includes(".")) return null;
+    return host;
   } catch {
     return null;
   }
