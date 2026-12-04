@@ -380,6 +380,10 @@ test("19m Studio opens as a conversation: greeting, composer, smart starts, rece
   // 12 scenes made today (stub): 10,000 − 2,076 units → 45 left.
   await expect(page.getByText(/Scenes today 45 left/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Holiday eating, no guilt/ })).toBeVisible();
+  // 4 Dec: Recent chats have the same ⋯ menu (Rename, Delete), always visible.
+  await expect(
+    page.getByRole("button", { name: "Actions for Holiday eating, no guilt" }),
+  ).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`studio-blip-start-${info.project.name}.png`, {
@@ -745,16 +749,22 @@ test("chat history: the history icon lists this client's chats, opens another, N
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(drawer).toHaveScreenshot(`studio-chat-history-${info.project.name}.png`);
 
-  // 3 Dec: Rename inline (Enter saves, Escape cancels) and Delete with a confirm; its posts stay.
-  await drawer.getByRole("button", { name: "Rename Heart Month carousel" }).click();
-  const name = drawer.getByRole("textbox", { name: "Chat name" });
+  // 4 Dec: each chat's ⋯ menu, always visible: Rename (a small dialog) and Delete (a confirm; posts stay).
+  const menu = drawer.getByRole("button", { name: "Actions for Heart Month carousel" });
+  await expect(menu).toBeVisible();
+  await menu.click();
+  await drawer.getByRole("button", { name: "Rename", exact: true }).click();
+  const rename = page.getByRole("dialog", { name: "Rename chat" });
+  const name = rename.getByRole("textbox", { name: "Chat name" });
   await expect(name).toHaveValue("Heart Month carousel");
   await name.fill("Heart Month, final");
   await name.press("Enter");
+  await expect(rename).toBeHidden();
   await expect(list.getByRole("link", { name: /Heart Month, final/ })).toBeVisible();
   expect(s.chats.find((c) => c.id === CHAT_ID(3))).toMatchObject({ title: "Heart Month, final" });
   if (isPhone(page)) await tapTargetsOk(page);
-  await drawer.getByRole("button", { name: "Delete Heart Month, final" }).click();
+  await drawer.getByRole("button", { name: "Actions for Heart Month, final" }).click();
+  await drawer.getByRole("button", { name: "Delete", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Delete this chat?" });
   await expect(confirm.getByText("The posts it made stay in Studio.")).toBeVisible();
   await confirm.getByRole("button", { name: "Delete chat" }).click();
@@ -1384,6 +1394,95 @@ test("review flow (3 Dec): the reviewer's screen, In the feed, comments, Request
   await expect(
     page.getByRole("link", { name: /Myth vs fact.*Changes requested · Fatima/ }),
   ).toBeVisible();
+});
+
+test("Posts (4 Dec): the author deletes (a review is cancelled), a posted post is archived", async ({
+  page,
+}) => {
+  const s = await setup(page);
+  await reviewStubs(page, s);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  const base = s.visuals[0] as Record<string, unknown>;
+  Object.assign(base, { title: "Draft post", created_by: ME });
+  s.visuals.push(
+    { ...base, id: "v-r", title: "In review post", status: "in_review" } as never,
+    { ...base, id: "v-p", title: "Posted post", status: "posted", archived_at: null } as never,
+    { ...base, id: "v-o", title: "Ryan’s draft", created_by: RYAN } as never,
+  );
+  const calls: { fn: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/rest/v1/rpc/delete_visual", (r) => {
+    const body = r.request().postDataJSON() as { p_visual: string };
+    calls.push({ fn: "delete_visual", body });
+    const i = s.visuals.findIndex((v) => v.id === body.p_visual);
+    const told = (s.visuals[i] as unknown as { status: string }).status === "in_review" ? 1 : 0;
+    s.visuals.splice(i, 1);
+    return r.fulfill(json(told));
+  });
+  await page.route("**/rest/v1/rpc/archive_visual", (r) => {
+    const body = r.request().postDataJSON() as { p_visual: string; p_archived: boolean };
+    calls.push({ fn: "archive_visual", body });
+    Object.assign(
+      s.visuals.find((v) => v.id === body.p_visual)!,
+      {
+        archived_at: body.p_archived ? NOW.toISOString() : null,
+      },
+    );
+    return r.fulfill({ status: 204, body: "" });
+  });
+
+  // Drafts: your own has Delete; someone else's has no menu.
+  await ready(page, "/studio/posts?filter=drafts");
+  await expect(page.getByRole("button", { name: "Actions for Ryan’s draft" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Actions for Draft post" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const del = page.getByRole("dialog", { name: "Delete “Draft post”?" });
+  await expect(del.getByText("This can’t be undone.")).toBeVisible();
+  await del.getByRole("button", { name: "Delete post" }).click();
+  await expect(page.getByRole("link", { name: /Draft post/ })).toHaveCount(0);
+  expect(calls.at(-1)).toEqual({ fn: "delete_visual", body: { p_visual: "v-1" } });
+
+  // In review: the confirm says it cancels the review; the people asked are told.
+  await page
+    .getByRole("group", { name: "Show" })
+    .getByRole("button", { name: /In review/ })
+    .click();
+  await page.getByRole("button", { name: "Actions for In review post" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const cancel = page.getByRole("dialog", { name: "Delete “In review post”?" });
+  await expect(cancel.getByText(/This cancels the review/)).toBeVisible();
+  await cancel.getByRole("button", { name: "Delete post" }).click();
+  await expect(
+    page.getByRole("status").getByText("Review cancelled · 1 person told"),
+  ).toBeVisible();
+
+  // Posted: no Delete, Archive instead; then it's only under Archived, where Unarchive brings it back.
+  await page
+    .getByRole("group", { name: "Show" })
+    .getByRole("button", { name: /Posted/ })
+    .click();
+  await page.getByRole("button", { name: "Actions for Posted post" }).click();
+  await expect(page.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Archive “Posted post”?" })
+    .getByRole("button", { name: "Archive" })
+    .click();
+  await expect(page.getByRole("link", { name: /Posted post/ })).toHaveCount(0);
+  const archived = page
+    .getByRole("group", { name: "Show" })
+    .getByRole("button", { name: "Archived · 1" });
+  await archived.click();
+  await expect(page.getByRole("link", { name: /Posted post/ })).toBeVisible();
+  if (isPhone(page)) await tapTargetsOk(page);
+  await page.getByRole("button", { name: "Actions for Posted post" }).click();
+  await page.getByRole("button", { name: "Unarchive" }).click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toEqual({
+      fn: "archive_visual",
+      body: { p_visual: "v-p", p_archived: false },
+    });
 });
 
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({
