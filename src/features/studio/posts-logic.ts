@@ -78,3 +78,49 @@ export function filters(rows: readonly Row[], reviews: readonly ClientReview[], 
 }
 
 export const isFilter = (s: string | null): s is PostsFilter => !!s && s in FILTER_LABEL;
+
+// ───────────────────────────────────────────── Select mode (4 Dec)
+
+type BulkRow = Pick<VisualRow, "id" | "status" | "created_by" | "archived_at">;
+
+/** What a post can do in Select mode: posted → archive; the author's other posts → delete; else nothing. */
+export function bulkAction(r: BulkRow, me: string): "delete" | "archive" | null {
+  if (r.archived_at) return null;
+  if (r.status === "posted") return "archive";
+  return r.created_by === me ? "delete" : null;
+}
+
+/** The selected posts, split: what's deleted, what's archived (posted ones are never deleted). */
+export function bulkPlan<R extends BulkRow>(rows: readonly R[], me: string) {
+  return {
+    del: rows.filter((r) => bulkAction(r, me) === "delete"),
+    arch: rows.filter((r) => bulkAction(r, me) === "archive"),
+  };
+}
+
+const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * The confirm (4 Dec): "Delete 4 drafts and archive 2 posted ones?". Deleting posts in review or approved
+ * cancels their review (the people asked are told), so the line says so.
+ */
+export function bulkConfirm(plan: { del: readonly BulkRow[]; arch: readonly BulkRow[] }) {
+  const { del, arch } = plan;
+  const reviewing = del.filter((r) => r.status === "in_review" || r.status === "approved").length;
+  const allDrafts = del.every((r) => r.status === "draft" || r.status === "changes_requested");
+  const deleting = n(del.length, allDrafts ? "draft" : "post", allDrafts ? "drafts" : "posts");
+  const archiving = n(arch.length, "posted one", "posted ones");
+  const title = del.length
+    ? `Delete ${deleting}${arch.length ? ` and archive ${archiving}` : ""}?`
+    : `Archive ${n(arch.length, "posted post", "posted posts")}?`;
+  const lines = [
+    reviewing
+      ? `${reviewing === 1 ? "1 is" : `${reviewing} are`} in review: the review is cancelled and the people asked are told.`
+      : "",
+    del.length ? "Deleting can’t be undone." : "",
+    arch.length ? "Archived posts stay under Archived." : "",
+  ].filter(Boolean);
+  const action =
+    del.length && arch.length ? "Delete and archive" : del.length ? "Delete" : "Archive";
+  return { title, description: lines.join(" "), action };
+}

@@ -1485,6 +1485,69 @@ test("Posts (4 Dec): the author deletes (a review is cancelled), a posted post i
     });
 });
 
+test("Posts Select mode (4 Dec): tick several, Select all, one confirm that sums it up", async ({
+  page,
+}) => {
+  const s = await setup(page);
+  await reviewStubs(page, s);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  const base = s.visuals[0] as Record<string, unknown>;
+  Object.assign(base, { title: "Draft one", created_by: ME });
+  s.visuals.push(
+    { ...base, id: "v-2", title: "Draft two" } as never,
+    { ...base, id: "v-r", title: "In review post", status: "in_review" } as never,
+    { ...base, id: "v-p", title: "Posted post", status: "posted", archived_at: null } as never,
+    { ...base, id: "v-o", title: "Ryan’s draft", created_by: RYAN } as never,
+  );
+  const calls: string[] = [];
+  await page.route("**/rest/v1/rpc/delete_visual", (r) => {
+    const { p_visual } = r.request().postDataJSON() as { p_visual: string };
+    calls.push(`delete:${p_visual}`);
+    const i = s.visuals.findIndex((v) => v.id === p_visual);
+    const told = (s.visuals[i] as unknown as { status: string }).status === "in_review" ? 1 : 0;
+    s.visuals.splice(i, 1);
+    return r.fulfill(json(told));
+  });
+  await page.route("**/rest/v1/rpc/archive_visual", (r) => {
+    const { p_visual } = r.request().postDataJSON() as { p_visual: string };
+    calls.push(`archive:${p_visual}`);
+    Object.assign(
+      s.visuals.find((v) => v.id === p_visual)!,
+      { archived_at: NOW.toISOString() },
+    );
+    return r.fulfill({ status: 204, body: "" });
+  });
+
+  await ready(page, "/studio/posts?filter=drafts");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  // Someone else's draft can't be ticked; Select all takes what this filter shows that you can change.
+  await expect(page.getByRole("checkbox", { name: "Select Ryan’s draft" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Select all (2)" }).click();
+  await expect(page.getByText("2 selected")).toBeVisible();
+  // Other filters add to the selection: the posted one, then the one in review.
+  const show = page.getByRole("group", { name: "Show" });
+  await show.getByRole("button", { name: /Posted/ }).click();
+  await page.getByRole("checkbox", { name: "Select Posted post" }).check();
+  await show.getByRole("button", { name: /In review/ }).click();
+  await page.getByRole("checkbox", { name: "Select In review post" }).check();
+  await expect(page.getByText("4 selected")).toBeVisible();
+  if (isPhone(page)) await tapTargetsOk(page);
+  await page
+    .getByRole("toolbar", { name: "Selected posts" })
+    .getByRole("button", { name: "Delete and archive" })
+    .click();
+  const confirm = page.getByRole("dialog", { name: "Delete 3 posts and archive 1 posted one?" });
+  await expect(confirm.getByText(/1 is in review: the review is cancelled/)).toBeVisible();
+  await confirm.getByRole("button", { name: "Delete and archive" }).click();
+  await expect(page.getByRole("status").getByText("Deleted 3 · archived 1")).toBeVisible();
+  await expect(
+    page.getByRole("status").getByText("Review cancelled · 1 person told"),
+  ).toBeVisible();
+  expect(calls.sort()).toEqual(["archive:v-p", "delete:v-1", "delete:v-2", "delete:v-r"]);
+  await expect(page.getByRole("toolbar", { name: "Selected posts" })).toHaveCount(0);
+});
+
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({
   page,
 }) => {

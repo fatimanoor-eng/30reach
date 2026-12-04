@@ -11,7 +11,11 @@ import {
   measure,
   pickBrandLogos,
   pickMark,
+  pickWordmark,
+  squareBg,
   squareSvg,
+  strongMarks,
+  svgOnSquare,
   svgSafe,
   svgSize,
 } from "./logo-pick.ts";
@@ -182,5 +186,34 @@ describe("ranking", () => {
     expect(pickBrandLogos([touch, wordmark], 1)).toEqual([wordmark]);
     expect(pickBrandLogos([touch], 3)).toEqual([touch]);
     expect(pickBrandLogos([tiny, banner], 3)).toEqual([]);
+  });
+});
+
+describe("the client's avatar (4 Dec): a big square icon, else Instagram, else the wordmark on a square", () => {
+  it("a 32 px favicon is never enough on its own; 128 px squares and SVGs are", () => {
+    const tiny = found({ type: "png", width: 32, height: 32 });
+    const small = found({ type: "png", width: 96, height: 96 });
+    const big = found({ type: "png", width: 180, height: 180 });
+    const svg = found({ type: "svg", width: 24, height: 24 });
+    const wide = found({ type: "png", width: 300, height: 200, kind: "logo" });
+    expect(strongMarks([tiny, small, wide])).toEqual([]);
+    expect(strongMarks([tiny, big, svg]).map((f) => f.width)).toEqual([24, 180]);
+  });
+  it("the wordmark: the site's own wide logo, SVG first", () => {
+    const pngLogo = found({ type: "png", width: 400, height: 80, kind: "logo" });
+    const svgLogo = found({ type: "svg", width: 200, height: 40, kind: "logo" });
+    const icon = found({ type: "png", width: 400, height: 80 });
+    expect(pickWordmark([pngLogo, svgLogo, icon])).toBe(svgLogo);
+    expect(pickWordmark([icon])).toBeNull();
+  });
+  it("an SVG wordmark on a padded square of the brand's background", () => {
+    const out = svgOnSquare(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 40"><path d="M0 0"/></svg>',
+      "#f4f1ea",
+    );
+    expect(out).toContain('viewBox="-32 -112 264 264"');
+    expect(out).toContain('<rect x="-32" y="-112" width="264" height="264" fill="#F4F1EA"/>');
+    expect(out).toContain("<path");
+    expect(squareBg("red")).toBe("#FFFFFF");
   });
 });

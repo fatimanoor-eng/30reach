@@ -41,8 +41,8 @@ import {
 import { domainStem, looksLikeBrandSite, normName } from "../_shared/discovery-logic.ts";
 // Never import logo-image.ts directly (26 Nov outage): logo-safe loads it lazily and cannot throw.
 import { signedLogoUrlSafely } from "../_shared/logo-safe.ts";
-import { pageCandidates } from "../_shared/logo-pick.ts";
-import { measureCandidates, saveMark } from "../_shared/logo-fetch.ts";
+import { pageCandidates, squareBg, strongMarks } from "../_shared/logo-pick.ts";
+import { measureCandidates, saveMark, saveWordmark } from "../_shared/logo-fetch.ts";
 import { fetchLogoAgain } from "./logo.ts";
 import { writeDesignDna } from "./dna.ts";
 import { cleanResults, isNotCompetitor } from "../_shared/site-logic.ts";
@@ -256,12 +256,21 @@ export default {
         };
     if (!profile.description) profile.description = s(meta.description)?.slice(0, 400) ?? "";
 
-    // Logo fix (2 Dec): the best square mark from every source on the page (0 extra credits).
-    const logoPath = await saveMark(
-      admin,
-      await measureCandidates(pageCandidates(page, url!)),
-      `scans/${crypto.randomUUID()}`,
-    );
+    // Logo fix (2 Dec): the best square mark from every source on the page (0 extra credits). 4 Dec: only a
+    // square icon of 128 px or more (or an SVG); else their wordmark on a padded square of the site's
+    // background colour; else the best small icon. (Fetch logo again also tries their Instagram picture.)
+    const marks = await measureCandidates(pageCandidates(page, url!));
+    const markBase = `scans/${crypto.randomUUID()}`;
+    const siteBg = (branding.colors as Record<string, unknown> | undefined)?.background;
+    const logoPath =
+      (await saveMark(admin, strongMarks(marks), markBase)) ??
+      (await saveWordmark(
+        admin,
+        marks,
+        markBase,
+        squareBg(typeof siteBg === "string" ? siteBg : null),
+      )) ??
+      (await saveMark(admin, marks, markBase));
     const logoUrl = logoPath
       ? ((await admin.storage.from("client-logos").createSignedUrl(logoPath, 3600)).data
           ?.signedUrl ?? null)

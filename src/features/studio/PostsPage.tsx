@@ -2,11 +2,15 @@
 // list). /studio/posts: every Studio post of this client, filtered: Waiting for me · In review · Approved ·
 // Posted · Drafts, with counts. "Waiting for me" first when it has posts. 4 Dec: each row's ⋯ menu deletes
 // (the author; drafts, changes requested, in review, approved) or archives (posted); Archived filter last.
+// Select mode: checkboxes, Select all (this filter), then Delete / Archive for all of them, same rules.
 import { useQueryClient } from "@tanstack/react-query";
+import { ListChecks } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { editedAgo } from "../calendar/card-time";
+import { Button } from "../../components/Button";
+import { Checkbox } from "../../components/Checkbox";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { ModalPresence } from "../../components/ModalPresence";
@@ -16,7 +20,15 @@ import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useAuth } from "../../lib/auth/auth-context";
 import { useClient, useClientPath } from "../../lib/useClient";
-import { filters, inFilter, isFilter, type PostsFilter } from "./posts-logic";
+import {
+  bulkAction,
+  bulkConfirm,
+  bulkPlan,
+  filters,
+  inFilter,
+  isFilter,
+  type PostsFilter,
+} from "./posts-logic";
 import { archiveVisual, deleteVisual, useClientPosts, useClientReviews } from "./review-api";
 import type { VisualRow } from "./studio-api";
 import { statusLine } from "./review-logic";
@@ -50,6 +62,10 @@ export function PostsPage() {
     null,
   );
   const [busy, setBusy] = useState(false);
+  // Select mode (4 Dec): several posts at once, the same rules as one.
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const client = useClient();
   const clientId = client.data?.id;
   const path = useClientPath();
@@ -146,10 +162,84 @@ export function PostsPage() {
   const asked = params.get("filter");
   const tab: PostsFilter = isFilter(asked) ? asked : first;
   const shown = rows.filter((r) => inFilter(tab, r, list, me));
+  const selectable = shown.filter((r) => bulkAction(r, me));
+  const chosen = rows.filter((r) => picked.has(r.id) && bulkAction(r, me));
+  const plan = bulkPlan(chosen, me);
+  const summary = bulkConfirm(plan);
+  const toggle = (id: string) =>
+    setPicked((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+  async function runBulk() {
+    setBusy(true);
+    let deleted = 0;
+    let archived = 0;
+    let told = 0;
+    let failed = 0;
+    for (const r of plan.del) {
+      try {
+        told += await deleteVisual(r.id);
+        deleted++;
+      } catch {
+        failed++;
+      }
+    }
+    for (const r of plan.arch) {
+      try {
+        await archiveVisual(r.id, true);
+        archived++;
+      } catch {
+        failed++;
+      }
+    }
+    refresh();
+    setBusy(false);
+    setBulkOpen(false);
+    stopSelecting();
+    const done = [
+      deleted ? `Deleted ${deleted}` : "",
+      archived ? `${deleted ? "archived" : "Archived"} ${archived}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const detail = [
+      told ? `Review cancelled · ${told === 1 ? "1 person" : `${told} people`} told` : "",
+      failed ? `${failed} couldn’t be changed. Try again.` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    toast.show({
+      title: done || "Nothing was changed",
+      ...(detail ? { detail } : {}),
+      pose: failed && !deleted && !archived ? "error" : "success",
+    });
+  }
 
   return (
     <>
-      {header}
+      <PageHeader
+        title="Posts"
+        crumbs={["Studio", "Posts"]}
+        description={short ? `Everything made for ${short} in Studio, and where it is.` : undefined}
+        actions={
+          rows.some((r) => bulkAction(r, me)) && !selecting ? (
+            <Button
+              variant="secondary"
+              icon={<ListChecks size={16} aria-hidden="true" />}
+              onClick={() => setSelecting(true)}
+            >
+              Select
+            </Button>
+          ) : undefined
+        }
+      />
       <div
         role="group"
         aria-label="Show"
@@ -205,6 +295,18 @@ export function PostsPage() {
                 key={r.id}
                 className="flex items-center gap-1 border-t border-line first:border-t-0"
               >
+                {selecting && (
+                  <span className="inline-flex size-11 shrink-0 items-center justify-center">
+                    {bulkAction(r, me) ? (
+                      <Checkbox
+                        checked={picked.has(r.id)}
+                        onChange={() => toggle(r.id)}
+                        aria-label={`Select ${r.title || "Untitled post"}`}
+                        size="lg"
+                      />
+                    ) : null}
+                  </span>
+                )}
                 <Link
                   to={path(`/studio/${r.id}`)}
                   className="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3 hover:bg-soft md:gap-4"
@@ -220,10 +322,12 @@ export function PostsPage() {
                     </span>
                   </span>
                 </Link>
-                <MoreMenu
-                  label={`Actions for ${r.title || "Untitled post"}`}
-                  items={actionsFor(r)}
-                />
+                {!selecting && (
+                  <MoreMenu
+                    label={`Actions for ${r.title || "Untitled post"}`}
+                    items={actionsFor(r)}
+                  />
+                )}
               </li>
             );
           })}
@@ -231,6 +335,55 @@ export function PostsPage() {
       ) : (
         <EmptyState label="Posts" title={EMPTY[tab].title} text={EMPTY[tab].text} />
       )}
+      {selecting && (
+        <div className="sticky bottom-24 z-30 mt-4 md:bottom-4">
+          <div
+            role="toolbar"
+            aria-label="Selected posts"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card border border-line bg-surface px-4 py-3 shadow-lg"
+          >
+            <p className="text-body-sm font-medium" aria-live="polite">
+              {chosen.length === 0
+                ? "Select posts"
+                : chosen.length === 1
+                  ? "1 selected"
+                  : `${chosen.length} selected`}
+            </p>
+            {selectable.some((r) => !picked.has(r.id)) && (
+              <button
+                type="button"
+                onClick={() => setPicked((s) => new Set([...s, ...selectable.map((r) => r.id)]))}
+                className="min-h-11 text-small font-medium text-blue hover:underline md:min-h-0"
+              >
+                Select all ({selectable.length})
+              </button>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              <Button variant="secondary" onClick={stopSelecting}>
+                Cancel
+              </Button>
+              <Button
+                variant={plan.del.length ? "danger" : "primary"}
+                disabled={chosen.length === 0}
+                onClick={() => setBulkOpen(true)}
+              >
+                {summary.action}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      <ModalPresence open={bulkOpen}>
+        <ConfirmDialog
+          open={bulkOpen}
+          onClose={() => !busy && setBulkOpen(false)}
+          title={summary.title}
+          description={summary.description}
+          confirmLabel={busy ? "Working…" : summary.action}
+          busy={busy}
+          onConfirm={() => void runBulk()}
+        />
+      </ModalPresence>
       <ModalPresence open={!!confirm}>
         <ConfirmDialog
           open={!!confirm}

@@ -32,4 +32,9 @@ describe("fetchLogoMessage (logo fix 2)", () => {
       detail: "Upload one instead. · 1 credit used",
     });
   });
+  it("no big icon and no Instagram picture: their wordmark on a square (4 Dec)", () => {
+    expect(
+      fetchLogoMessage({ status: "ok", mark: true, from: "wordmark", logos: 0, credits: 0 }),
+    ).toEqual({ title: "Found their logo", detail: "Mark: their wordmark on a square" });
+  });
 });

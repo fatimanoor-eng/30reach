@@ -316,6 +316,68 @@ export function pickMark<T extends Found>(found: readonly T[]): T | null {
   return rankMarks(found)[0] ?? null;
 }
 
+/** 4 Dec: a site icon makes the client's avatar on its own only from this size (a 32 px favicon doesn't). */
+export const MARK_MIN_PX = 128;
+
+/**
+ * The client's own marks worth an avatar (4 Dec): square and at least 128 px, or an SVG (sharp at any size).
+ * Without one, the avatar is their Instagram picture, else their wordmark on a square (see logo.ts).
+ */
+export function strongMarks<T extends Found>(found: readonly T[]): T[] {
+  return rankMarks(found).filter(
+    (f) =>
+      aspectOf(f) <= SQUARE && (f.type === "svg" || Math.min(f.width, f.height) >= MARK_MIN_PX),
+  );
+}
+
+/** The site's wordmark: its own logo that's wider than a square (SVG first, then the widest). */
+export function pickWordmark<T extends Found>(found: readonly T[]): T | null {
+  return (
+    found
+      .filter(
+        (f) =>
+          f.kind === "logo" &&
+          usable(f) &&
+          f.type !== "ico" &&
+          f.type !== "webp" &&
+          aspectOf(f) > SQUARE &&
+          aspectOf(f) <= MAX_LOGO_ASPECT,
+      )
+      .sort(
+        (a, b) => Number(b.type === "svg") - Number(a.type === "svg") || b.width - a.width,
+      )[0] ?? null
+  );
+}
+
+/** A hex colour for a square's background, or white. */
+export const squareBg = (hex: string | null | undefined) =>
+  hex && /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex.toUpperCase() : "#FFFFFF";
+
+/**
+ * An SVG wordmark centred on a padded square in `bg` (4 Dec): the viewBox grows to a square with `pad` of
+ * the width on each side, and a rectangle of the brand's background colour fills it.
+ */
+export function svgOnSquare(text: string, bg: string, pad = 0.16): string {
+  const root = /<svg\b[^>]*>/i.exec(text)?.[0];
+  const size = svgSize(text);
+  if (!root || !size) return text;
+  const a = attrs(root);
+  const vb = (a.viewbox ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const [x, y, w, h] =
+    vb.length === 4 && vb.every(Number.isFinite) ? vb : [0, 0, size.width, size.height];
+  const side = Math.max(w, h) * (1 + 2 * pad);
+  const [bx, by] = [x - (side - w) / 2, y - (side - h) / 2].map((n) => +n.toFixed(3));
+  const s = +side.toFixed(3);
+  const cleaned = root
+    .replace(/\s(viewBox|width|height|class|style)\s*=\s*("[^"]*"|'[^']*')/gi, "")
+    .replace(/<svg\b/i, `<svg viewBox="${bx} ${by} ${s} ${s}" width="512" height="512"`);
+  const rect = `<rect x="${bx}" y="${by}" width="${s}" height="${s}" fill="${squareBg(bg)}"/>`;
+  return text.replace(root, cleaned + rect);
+}
+
 /** An SVG padded to a square (its viewBox grows around the drawing), so round avatars never crop it. */
 export function squareSvg(text: string): string {
   const root = /<svg\b[^>]*>/i.exec(text)?.[0];

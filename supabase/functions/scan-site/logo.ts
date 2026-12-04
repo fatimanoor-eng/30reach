@@ -1,8 +1,9 @@
 // "Fetch logo again" (logo fix, 2 Dec 2026; Brand page and Client settings). Three tiers, cheapest first:
 //   1. site      the homepage with a plain fetch (0 credits): its icon / og / header-logo tags and the usual
 //                icon paths.
-//   2. profile   no mark from the site (a bot wall, e.g. RetailMeNot): the Instagram / TikTok profile picture
-//                the brand scan kept (client-logos/{client}/profile-{platform}.png; 0 credits).
+//   2. profile   no square icon of 128 px or more on the site (a 32 px favicon, a bot wall): the Instagram /
+//                TikTok profile picture the brand scan kept (client-logos/{client}/profile-{platform}.png).
+//                Without one, their wordmark on a padded square in the brand's background colour (4 Dec).
 //   3. firecrawl only when the team presses "Try with Firecrawl" after 1–2 found nothing (body.firecrawl;
 //                ~1 credit, logged to usage_events like any scan).
 // Updates the client's mark (clients.logo_path) and adds the site's logos to the brand's logos where there's
@@ -20,6 +21,7 @@ import {
   homepageHtml,
   measureCandidates,
   saveMark,
+  saveWordmark,
 } from "../_shared/logo-fetch.ts";
 import {
   allCandidates,
@@ -29,6 +31,8 @@ import {
   htmlCandidates,
   pageCandidates,
   pickBrandLogos,
+  squareBg,
+  strongMarks,
 } from "../_shared/logo-pick.ts";
 import {
   FirecrawlRateLimited,
@@ -121,15 +125,28 @@ export async function fetchLogoAgain(
     }
     step(`measured(${found.length})`);
 
-    // The mark (avatar): from the page, else (free tiers only) the kept profile picture.
-    let markPath = await saveMark(admin, found, `${clientId}/logo-${Date.now()}`);
-    let from: "site" | "firecrawl" | "instagram" | "tiktok" | null = markPath ? source : null;
-    if (!markPath && !paid) {
+    // The mark (avatar), 4 Dec: a square icon of at least 128 px (or an SVG) from the page; else the Instagram
+    // (then TikTok) picture the brand scan kept; else their wordmark on a padded square in the brand's
+    // background colour; else (last resort) the best small icon, as before.
+    const base = `${clientId}/logo-${Date.now()}`;
+    let markPath = await saveMark(admin, strongMarks(found), base);
+    let from: "site" | "firecrawl" | "instagram" | "tiktok" | "wordmark" | null = markPath
+      ? source
+      : null;
+    if (!markPath) {
       const kept = await keptProfilePicture(admin, clientId);
       if (kept) {
         markPath = kept.path;
         from = kept.platform;
       }
+    }
+    if (!markPath) {
+      markPath = await saveWordmark(admin, found, base, await brandBackground(admin, clientId));
+      if (markPath) from = "wordmark";
+    }
+    if (!markPath) {
+      markPath = await saveMark(admin, found, base);
+      if (markPath) from = source;
     }
     step("mark");
     if (markPath) {
@@ -164,6 +181,21 @@ export async function fetchLogoAgain(
     step("failed");
     log({ paid, error: (e as Error)?.message ?? String(e) });
     return json({ error: "failed", at: steps.at(-2) ?? "start" }, 500);
+  }
+}
+
+/** The brand's background colour (its palette's "bg"), for the wordmark square; white without one. */
+async function brandBackground(admin: SupabaseClient, clientId: string): Promise<string> {
+  try {
+    const { data } = await admin
+      .from("brands")
+      .select("palette")
+      .eq("client_id", clientId)
+      .maybeSingle();
+    const palette = (data?.palette ?? []) as { role?: string; hex?: string }[];
+    return squareBg(palette.find((p) => p.role === "bg")?.hex);
+  } catch {
+    return squareBg(null);
   }
 }
 

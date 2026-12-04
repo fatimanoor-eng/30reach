@@ -110,3 +110,18 @@ export async function sceneSafely(
     return null;
   }
 }
+
+/** wordmarkPng, but never throws: null = no wordmark square. */
+export async function wordmarkPngSafely(
+  bytes: Uint8Array,
+  bgHex: string,
+  px?: number,
+): Promise<Uint8Array | null> {
+  try {
+    const tools = await loadLogoTools();
+    return tools ? await tools.wordmarkPng(bytes, bgHex, px) : null;
+  } catch (e) {
+    console.error(`wordmark skipped: ${(e as Error)?.message ?? e}`);
+    return null;
+  }
+}

@@ -359,8 +359,11 @@ export function useResetDemo() {
 export type FetchLogoResult = {
   status: "ok" | "not_found";
   mark: boolean;
-  /** Where the mark came from: the website, a Firecrawl read, or the kept Instagram / TikTok picture. */
-  from?: "site" | "firecrawl" | "instagram" | "tiktok" | null;
+  /**
+   * Where the mark came from: the website (a square icon ≥ 128 px), a Firecrawl read, the kept Instagram /
+   * TikTok picture, or (4 Dec) their wordmark on a square in the brand's background colour.
+   */
+  from?: "site" | "firecrawl" | "instagram" | "tiktok" | "wordmark" | null;
   logos: number;
   full?: boolean;
   credits?: number;
@@ -399,7 +402,9 @@ export function fetchLogoMessage(r: FetchLogoResult): { title: string; detail?: 
   const markLine =
     r.from === "instagram" || r.from === "tiktok"
       ? `Mark from their ${r.from === "instagram" ? "Instagram" : "TikTok"} picture`
-      : "Mark updated";
+      : r.from === "wordmark"
+        ? "Mark: their wordmark on a square"
+        : "Mark updated";
   const spent = r.credits ? ` · ${r.credits} credit${r.credits === 1 ? "" : "s"} used` : "";
   if (r.mark && r.logos)
     return { title: "Found their logo", detail: `${markLine} · ${added} added${spent}` };

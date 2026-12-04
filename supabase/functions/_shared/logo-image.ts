@@ -49,6 +49,34 @@ export async function squarePng(
   }
 }
 
+/**
+ * 4 Dec: a wordmark (wider than square) centred on a `px` square of the brand's background colour, with room
+ * around it (≤ 76% wide, ≤ 50% tall). Null when it can't be read (SVG / WebP / ICO are handled elsewhere).
+ */
+export async function wordmarkPng(
+  bytes: Uint8Array,
+  bgHex: string,
+  px = 256,
+): Promise<Uint8Array | null> {
+  try {
+    const decoded = await decode(bytes);
+    const img = (Array.isArray(decoded) ? decoded[0] : decoded) as Image | undefined;
+    if (!img || !img.width || !img.height) return null;
+    const hex = /^#[0-9A-Fa-f]{6}$/.test(bgHex) ? bgHex : "#FFFFFF";
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const square = new Image(px, px);
+    square.fill(Image.rgbaToColor(r, g, b, 255));
+    const ratio = Math.min((px * 0.76) / img.width, (px * 0.5) / img.height);
+    const w = Math.max(1, Math.round(img.width * ratio));
+    const h = Math.max(1, Math.round(img.height * ratio));
+    img.resize(w, h);
+    square.composite(img, Math.floor((px - w) / 2), Math.floor((px - h) / 2));
+    return await square.encode(3);
+  } catch {
+    return null;
+  }
+}
+
 /** The first candidate that works, saved at `path` in client-logos. Null when none does. */
 export async function saveLogo(
   admin: SupabaseClient,

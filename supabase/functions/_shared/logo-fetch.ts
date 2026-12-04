@@ -11,11 +11,14 @@ import {
   type Found,
   icoLargestPng,
   measure,
+  pickWordmark,
   rankMarks,
+  squareBg,
   squareSvg,
+  svgOnSquare,
   svgSafe,
 } from "./logo-pick.ts";
-import { squarePngSafely } from "./logo-safe.ts";
+import { squarePngSafely, wordmarkPngSafely } from "./logo-safe.ts";
 import type { SupabaseClient } from "./server.ts";
 
 /** = the client-logos bucket limit. */
@@ -187,6 +190,34 @@ export async function saveMark(
     if (!error) return path;
   }
   return null;
+}
+
+/**
+ * 4 Dec: no big square icon and no Instagram picture → the site's wordmark centred on a padded square in the
+ * brand's background colour, stored at `{base}.{ext}` in client-logos. Returns the path, or null.
+ */
+export async function saveWordmark(
+  admin: SupabaseClient,
+  found: readonly Found[],
+  base: string,
+  bg: string,
+): Promise<string | null> {
+  const f = pickWordmark(found);
+  if (!f) return null;
+  let file: { bytes: Uint8Array; type: string; ext: string } | null = null;
+  if (f.type === "svg") {
+    const bytes = new TextEncoder().encode(svgOnSquare(new TextDecoder().decode(f.bytes), bg));
+    if (bytes.byteLength <= LOGO_FILE_MAX) file = { bytes, type: CONTENT_TYPE.svg, ext: "svg" };
+  } else {
+    const png = await deadline(wordmarkPngSafely(f.bytes, squareBg(bg), MARK_PX), 10_000, null);
+    if (png) file = { bytes: png, type: CONTENT_TYPE.png, ext: "png" };
+  }
+  if (!file) return null;
+  const path = `${base}.${file.ext}`;
+  const { error } = await admin.storage
+    .from("client-logos")
+    .upload(path, file.bytes, { contentType: file.type, upsert: true });
+  return error ? null : path;
 }
 
 /** A brand logo as delivered (ICO → its PNG), or null when it's too big to keep. */

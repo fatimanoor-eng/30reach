@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type ClientReview, filters, inFilter, waitingForMe } from "./posts-logic";
+import {
+  bulkAction,
+  bulkConfirm,
+  bulkPlan,
+  type ClientReview,
+  filters,
+  inFilter,
+  waitingForMe,
+} from "./posts-logic";
 
 const ME = "u-me";
 const row = (id: string, status: string, o: Record<string, unknown> = {}) =>
@@ -79,5 +87,33 @@ describe("Posts view filters (review flow)", () => {
     expect(f.list.at(-1)).toMatchObject({ id: "archived", count: 1 });
     expect(f.list.find((x) => x.id === "posted")?.count).toBe(1);
     expect(filters([row("b", "posted")], [], ME).list.map((x) => x.id)).not.toContain("archived");
+  });
+  it("Select mode: posted ones only archive; your own others delete; the confirm sums it up", () => {
+    const rows = [
+      row("d1", "draft", { created_by: ME }),
+      row("d2", "changes_requested", { created_by: ME }),
+      row("p1", "posted"),
+      row("o1", "draft"), // someone else's: can't be selected
+      row("a1", "posted", { archived_at: "x" }),
+    ];
+    expect(rows.map((r) => bulkAction(r, ME))).toEqual(["delete", "delete", "archive", null, null]);
+    const plan = bulkPlan(rows, ME);
+    expect(bulkConfirm(plan)).toEqual({
+      title: "Delete 2 drafts and archive 1 posted one?",
+      description: "Deleting can’t be undone. Archived posts stay under Archived.",
+      action: "Delete and archive",
+    });
+    const review = bulkConfirm(
+      bulkPlan(
+        [row("r1", "in_review", { created_by: ME }), row("d1", "draft", { created_by: ME })],
+        ME,
+      ),
+    );
+    expect(review.title).toBe("Delete 2 posts?");
+    expect(review.description).toMatch(/^1 is in review: the review is cancelled/);
+    expect(bulkConfirm(bulkPlan([row("p1", "posted"), row("p2", "posted")], ME))).toMatchObject({
+      title: "Archive 2 posted posts?",
+      action: "Archive",
+    });
   });
 });
