@@ -522,7 +522,7 @@ test("Discovery 2.0 review: Big in your space unticked with followers; ticking r
   await expect
     .poll(() => calls.scans.some((b) => (b as { url: string }).url === "https://harryanddavid.com"))
     .toBe(true);
-  await expect(page.getByText("5 COMPETITORS · 2 PLATFORMS · FIRST PULL IS NEXT")).toBeVisible();
+  await expect(page.getByText("5 competitors · 2 platforms · first pull is next")).toBeVisible();
 
   // Smart add by name: Blip finds the site, accounts and logo.
   await page.getByRole("button", { name: "Add another competitor" }).click();
@@ -531,7 +531,7 @@ test("Discovery 2.0 review: Big in your space unticked with followers; ticking r
   await page.getByRole("button", { name: "Find" }).click();
   await expect(rivals.getByText("Worth a Penny")).toBeVisible();
   expect(calls.scans.at(-1)).toMatchObject({ mode: "find", name: "Worth a Penny" });
-  await expect(page.getByText("6 COMPETITORS · 2 PLATFORMS · FIRST PULL IS NEXT")).toBeVisible();
+  await expect(page.getByText("6 competitors · 2 platforms · first pull is next")).toBeVisible();
 
   // The look-alike note: soft, never blocking.
   await rivals.getByRole("button", { name: "add" }).click();

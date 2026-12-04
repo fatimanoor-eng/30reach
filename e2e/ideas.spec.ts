@@ -504,13 +504,13 @@ test("ideas — board like Figma 14b / M09", async ({ page }, info) => {
   if (isDesktop(page)) {
     await expect(page.getByText("tiktok.com/@creator")).toBeVisible();
     await expect(page.getByText("instagram.com/p/…")).toBeVisible();
-    await expect(page.getByText("FATIMA · 2 DAYS AGO")).toBeVisible();
+    await expect(page.getByText("Fatima · 2 DAYS AGO")).toBeVisible();
     await expect(page.getByText("SAVED FROM OVERVIEW")).toBeVisible();
-    await expect(page.getByText("FROM HERS · 12 NOV")).toBeVisible();
+    await expect(page.getByText("From Hers · 12 Nov")).toBeVisible();
     await expect(page.getByText("18.4K likes · 1.1K comments")).toBeVisible();
-    await expect(page.getByText("BLIP · TODAY").filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("Blip · TODAY").filter({ visible: true })).toBeVisible();
   } else {
-    await expect(page.getByText("FATIMA · 2D")).toBeVisible();
+    await expect(page.getByText("Fatima · 2D")).toBeVisible();
     await expect(page.getByText("FROM HERS", { exact: true })).toBeVisible();
     await tapTargetsOk(page);
   }
@@ -645,7 +645,7 @@ test("ideas — paste a screenshot, compress, add a note and tag, save (14a)", a
   await open(page);
   await pasteImage(page);
   const draft = page.getByRole("article", { name: "Unsaved screenshot" });
-  await expect(draft.getByText("JUST PASTED")).toBeVisible();
+  await expect(draft.getByText("Just pasted")).toBeVisible();
   await expect(
     page.getByText("Screenshot pasted from clipboard. Add a note and save."),
   ).toBeVisible();
@@ -827,7 +827,7 @@ test("ideas — choose from photos (M09 sheet)", async ({ page }, info) => {
     await chooser
   ).setFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(png) });
   const draft = page.getByRole("article", { name: "Unsaved screenshot" });
-  await expect(draft.getByText("NEW SCREENSHOT")).toBeVisible();
+  await expect(draft.getByText("New screenshot")).toBeVisible();
   // Compressing a big image can take a few seconds when every test runs in parallel.
   await expect(draft.getByRole("img", { name: "Screenshot to save" })).toBeVisible({
     timeout: 15_000,
@@ -897,7 +897,7 @@ test("idea detail — 14c full image, note, tags, comments", async ({ page }, in
   await open(page);
   const drawer = await openDetail(page);
   await expect(page).toHaveURL(/[?&]idea=i1(&|$)/);
-  await expect(drawer.getByText("SCREENSHOT  ·  FATIMA  ·  2 DAYS AGO")).toBeVisible();
+  await expect(drawer.getByText("SCREENSHOT  ·  Fatima  ·  2 DAYS AGO")).toBeVisible();
   // The full image: not cropped.
   const img = drawer.locator('img[src*="i1.webp"]');
   await expect(img).toBeVisible();

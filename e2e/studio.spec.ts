@@ -689,12 +689,11 @@ test("live-test fixes: every photo and scene, upload, readable picker, inspirati
   expect(String(s.turns[0].body.inspiration)).toMatch(/^data:image\/jpeg;base64,/);
   await expect.poll(() => s.visuals.length).toBe(1);
 
-  // 7) Edit by hand from the chat: Back to chat.
+  // 7) Edit by hand from the chat: ‹ Chat (4 Dec: the back link names where you came from).
   await ready(page, `/studio/v-1?chat=${CHAT_ID(1)}`);
-  await expect(page.getByRole("link", { name: "Back to chat" })).toHaveAttribute(
-    "href",
-    new RegExp(`/studio/chat/${CHAT_ID(1)}$`),
-  );
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "Chat", exact: true }),
+  ).toHaveAttribute("href", new RegExp(`/studio/chat/${CHAT_ID(1)}$`));
 });
 
 test("chat history: the history icon lists this client's chats, opens another, New chat", async ({
@@ -1548,6 +1547,36 @@ test("Posts Select mode (4 Dec): tick several, Select all, one confirm that sums
   await expect(page.getByRole("toolbar", { name: "Selected posts" })).toHaveCount(0);
 });
 
+test("back navigation (4 Dec): ‹ Posts returns to the same filter; the browser back too", async ({
+  page,
+}) => {
+  const s = await setup(page);
+  await reviewStubs(page, s);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  Object.assign(s.visuals[0], { title: "Draft one", created_by: ME, card_id: "k1" });
+
+  await ready(page, "/studio/posts?filter=drafts");
+  await page.getByRole("link", { name: /Draft one/ }).click();
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  const back = page.getByRole("link", { name: "Posts", exact: true }).filter({ visible: true });
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page).toHaveURL(/\/studio\/posts\?filter=drafts$/);
+
+  // The browser's back button does the same.
+  await page.getByRole("link", { name: /Draft one/ }).click();
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/studio\/posts\?filter=drafts$/);
+
+  // Opened without a page to return to (a reload, a pasted link): back to Studio.
+  await ready(page, "/studio/v-1");
+  await expect(
+    page.getByRole("link", { name: "Studio", exact: true }).filter({ visible: true }),
+  ).toHaveAttribute("href", /\/studio$/);
+});
+
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({
   page,
 }) => {
@@ -1563,6 +1592,11 @@ test("09 a card without a visual: Make a visual opens the maker; a draft opens a
   // A TikTok video gets a 9:16 cover: one slide, no strip.
   await expect(page.getByText(/TikTok video cover · Fri 4 Dec/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Add a slide" })).toHaveCount(0);
+  // 4 Dec: back names the calendar, and returns to the same card.
+  const back = page.getByRole("main").getByRole("link", { name: "Calendar", exact: true });
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page).toHaveURL(/\/calendar\?date=2026-12-04&card=k2$/);
 
   // Making a visual from the same card again opens the draft (no second Groq call).
   await page.goto(appUrl("/studio/new?card=k2"));

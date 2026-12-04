@@ -712,7 +712,7 @@ test("calendar — idea panel lists ideas not planned yet (08)", async ({ page }
   await setup(page);
   await open(page);
   const panel = page.getByRole("complementary", { name: "Idea board" });
-  await expect(panel.getByText("FROM Hers · 12 NOV", { exact: false })).toBeVisible();
+  await expect(panel.getByText("From Hers · 12 Nov", { exact: false })).toBeVisible();
   await expect(panel.getByText("Behind the scenes with an OBU clinician")).toBeVisible();
   await expect(panel.getByText("“Dry January” check-in carousel")).toBeVisible();
   await expect(panel.getByText("Myth vs fact mini-series")).toHaveCount(0); // already planned

@@ -53,21 +53,21 @@ test("opening /dev/test-pull only previews — nothing spends credits until conf
 
   await page.goto(appUrl("/dev/test-pull"));
   await expect(page.getByText("4 credits (2 pages × 2)")).toBeVisible();
-  await expect(page.getByText("@hims")).toBeVisible(); // defaults to Hims Instagram
+  await expect(page.getByText("@hers")).toBeVisible(); // defaults to the first competitor, Instagram
 
   const run = page.getByRole("button", { name: "Run test pull (up to 4 credits)" });
   await expect(run).toBeEnabled();
   await run.click();
   await expect(
-    page.getByRole("dialog", { name: /Run a test pull for Hims on Instagram/ }),
+    page.getByRole("dialog", { name: /Run a test pull for Hers on Instagram/ }),
   ).toBeVisible();
 
-  // Every call so far was a preview of Hims Instagram — no pull was started.
+  // Every call so far was a preview of Hers Instagram — no pull was started.
   expect(startBodies.length).toBeGreaterThan(0);
   for (const body of startBodies) {
     expect(body).toMatchObject({
       preview: true,
-      test: { competitorId: "c-hims", platform: "instagram" },
+      test: { competitorId: "c-hers", platform: "instagram" },
     });
   }
   await page.getByRole("button", { name: "Cancel" }).click();
