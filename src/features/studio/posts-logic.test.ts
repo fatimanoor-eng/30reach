@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  groupVersions,
   bulkAction,
   bulkConfirm,
   bulkPlan,
@@ -115,5 +116,22 @@ describe("Posts view filters (review flow)", () => {
       title: "Archive 2 posted posts?",
       action: "Archive",
     });
+  });
+});
+
+describe("groupVersions", () => {
+  it("puts versions under their original, in list order; orphans stay rows", () => {
+    const rows = [
+      { id: "v2", parent_id: "o" },
+      { id: "o", parent_id: null },
+      { id: "x" },
+      { id: "v1", parent_id: "o" },
+      { id: "lone", parent_id: "gone" },
+    ];
+    expect(groupVersions(rows).map((g) => [g.row.id, g.versions.map((v) => v.id)])).toEqual([
+      ["o", ["v2", "v1"]],
+      ["x", []],
+      ["lone", []],
+    ]);
   });
 });

@@ -26,6 +26,7 @@ const FUNCTIONS = [
   "suggest-names", // 27 Nov: short names backfill
   "make-options", // Studio S2
   "design-chat", // Design with Blip (2 Dec)
+  "shorten-text", // S6: versions for other platforms (4 Dec)
 ];
 const cases = [
   ["no token (publishable key only)", { apikey: KEY }],

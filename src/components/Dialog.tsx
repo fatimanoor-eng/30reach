@@ -32,7 +32,7 @@ export function Dialog({
       {...modal}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
-      className={`m-auto w-[calc(100%-2rem)] rounded-dialog bg-surface text-ink shadow-xl ${size === "lg" ? "max-w-130" : "max-w-110"}`}
+      className={`m-auto w-[calc(100%-2rem)] rounded-dialog bg-surface text-ink shadow-xl ${size === "xl" ? "max-w-205" : size === "lg" ? "max-w-130" : "max-w-110"}`}
     >
       <div className={`flex flex-col gap-3 p-7 ${center ? "text-center" : ""}`}>
         {illustration && (

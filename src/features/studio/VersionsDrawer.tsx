@@ -15,7 +15,7 @@ function dayLabel(d: Date): string {
 }
 
 /**
- * 19i Versions: every option pick, edit (merged per person within 5 minutes) and restore, newest first,
+ * 19i History (was "Versions"; renamed 4 Dec 2026 so "versions" means other platforms): every option pick, edit (merged per person within 5 minutes) and restore, newest first,
  * by day. Restore saves that version again as the newest one, so the current version stays in the list.
  */
 export function VersionsDrawer({
@@ -40,9 +40,9 @@ export function VersionsDrawer({
   }
 
   return (
-    <Drawer open={open} onClose={onClose} title="Versions" backLabel="Post">
+    <Drawer open={open} onClose={onClose} title="History" backLabel="Post">
       {versions.isError ? (
-        <LoadError title="Couldn’t load the versions" onRetry={() => void versions.refetch()} />
+        <LoadError title="Couldn’t load the history" onRetry={() => void versions.refetch()} />
       ) : versions.isPending ? (
         <div aria-busy="true" aria-label="Loading versions" className="flex flex-col gap-3">
           <SkeletonCard className="h-16" />

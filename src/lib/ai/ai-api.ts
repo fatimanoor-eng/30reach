@@ -230,3 +230,8 @@ export const suggestCaption = (
 // ───────────────────────────── suggest-names (27 Nov: short names backfill, once per client)
 export const suggestNames = (clientId: string) =>
   call<{ status: "ok" | "done_before"; updated?: number }>("suggest-names", { clientId });
+
+// ───────────────────────────── shorten-text (S6: versions for other platforms)
+/** Lines that no longer fit a re-flowed version, shortened by Blip; null = keep that line as it is. */
+export const shortenText = (clientId: string, lines: { text: string; max: number }[]) =>
+  call<{ lines: (string | null)[] }>("shorten-text", { clientId, lines });

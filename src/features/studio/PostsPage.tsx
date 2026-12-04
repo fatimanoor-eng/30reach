@@ -4,8 +4,8 @@
 // (the author; drafts, changes requested, in review, approved) or archives (posted); Archived filter last.
 // Select mode: checkboxes, Select all (this filter), then Delete / Archive for all of them, same rules.
 import { useQueryClient } from "@tanstack/react-query";
-import { ListChecks } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, ListChecks } from "lucide-react";
+import { Fragment, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { backState } from "../../lib/back-nav";
 import { PageHeader } from "../../app/PageHeader";
@@ -29,6 +29,7 @@ import {
   inFilter,
   isFilter,
   type PostsFilter,
+  groupVersions,
 } from "./posts-logic";
 import { archiveVisual, deleteVisual, useClientPosts, useClientReviews } from "./review-api";
 import type { VisualRow } from "./studio-api";
@@ -36,6 +37,9 @@ import { statusLine } from "./review-logic";
 import { StatusPillView } from "./StudioReview";
 import { useNames } from "./use-review";
 import { VisualThumb } from "./VisualThumb";
+import { PlatformVersionsDialog } from "./PlatformVersionsDialog";
+import { targetFor, targetOf } from "./versions-logic";
+import { hasSlides } from "./visual-spec";
 
 const EMPTY: Record<PostsFilter, { title: string; text: string }> = {
   waiting: {
@@ -67,6 +71,9 @@ export function PostsPage() {
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
+  // S6: versions for other platforms: "3 versions" opens them under the original; ⋯ Make versions.
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const [versionsFor, setVersionsFor] = useState<VisualRow | null>(null);
   const client = useClient();
   const clientId = client.data?.id;
   const path = useClientPath();
@@ -106,7 +113,12 @@ export function PostsPage() {
     );
 
   const rows = posts.data;
-  const actionsFor = (r: VisualRow): MoreMenuItem[] =>
+  const makeVersionsItem = (r: VisualRow): MoreMenuItem => ({
+    label: "Make versions…",
+    onSelect: () => setVersionsFor(rows.find((x) => x.id === r.parent_id) ?? r),
+  });
+  const actionsFor = (r: VisualRow): MoreMenuItem[] => [makeVersionsItem(r), ...moreFor(r)];
+  const moreFor = (r: VisualRow): MoreMenuItem[] =>
     r.status === "posted"
       ? [
           r.archived_at
@@ -224,6 +236,82 @@ export function PostsPage() {
     });
   }
 
+  /** One post's row: thumbnail, title, status; a version says its platform; an original opens its versions. */
+  function rowItem(
+    r: VisualRow,
+    o: { nested?: boolean; versions?: number; open?: boolean; onToggle?: () => void } = {},
+  ) {
+    const mine = list.filter((x) => x.visual_id === r.id);
+    const line = statusLine(r.status, {
+      reviews: mine,
+      names,
+      approvedBy: r.approved_by,
+      approvedAt: r.approved_at,
+      changesBy: r.changes_by,
+    });
+    const t = r.parent_id ? targetOf(r) : null;
+    const versionOf = r.parent_id
+      ? `${t ? targetFor(t, hasSlides(r.format)).label : "Platform"} version`
+      : null;
+    return (
+      <li
+        key={r.id}
+        className={`flex items-center gap-1 border-t border-line first:border-t-0 ${o.nested ? "pl-6 md:pl-10" : ""}`}
+      >
+        {selecting && (
+          <span className="inline-flex size-11 shrink-0 items-center justify-center">
+            {bulkAction(r, me) ? (
+              <Checkbox
+                checked={picked.has(r.id)}
+                onChange={() => toggle(r.id)}
+                aria-label={`Select ${r.title || "Untitled post"}`}
+                size="lg"
+              />
+            ) : null}
+          </span>
+        )}
+        <Link
+          to={path(`/studio/${r.id}`)}
+          state={backState(location)}
+          className="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3 hover:bg-soft md:gap-4"
+        >
+          <VisualThumb
+            spec={r.spec}
+            className={`${o.nested ? "w-10" : "w-12"} shrink-0 overflow-hidden rounded-md`}
+          />
+          <span className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-4">
+            <span className="min-w-0 md:flex-1">
+              <span className="block truncate text-body">{r.title || "Untitled post"}</span>
+              {versionOf && <span className="block ui-label text-muted">{versionOf}</span>}
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+              <StatusPillView status={r.status} line={line} />
+              <span className="mono-label text-muted">{editedAgo(r.updated_at)}</span>
+            </span>
+          </span>
+        </Link>
+        {!!o.versions && (
+          <button
+            type="button"
+            aria-expanded={o.open}
+            onClick={o.onToggle}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-control px-2 text-small text-muted hover:bg-soft hover:text-ink"
+          >
+            {o.versions} {o.versions === 1 ? "version" : "versions"}
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className={`transition-transform ${o.open ? "rotate-180" : ""}`}
+            />
+          </button>
+        )}
+        {!selecting && (
+          <MoreMenu label={`Actions for ${r.title || "Untitled post"}`} items={actionsFor(r)} />
+        )}
+      </li>
+    );
+  }
+
   return (
     <>
       <PageHeader
@@ -283,55 +371,23 @@ export function PostsPage() {
           aria-label={pills.find((f) => f.id === tab)?.label}
           className="rounded-card border border-line bg-surface px-4"
         >
-          {shown.map((r) => {
-            const mine = list.filter((x) => x.visual_id === r.id);
-            const line = statusLine(r.status, {
-              reviews: mine,
-              names,
-              approvedBy: r.approved_by,
-              approvedAt: r.approved_at,
-              changesBy: r.changes_by,
-            });
+          {groupVersions(shown).map(({ row, versions }) => {
+            const open = openGroups.has(row.id);
             return (
-              <li
-                key={r.id}
-                className="flex items-center gap-1 border-t border-line first:border-t-0"
-              >
-                {selecting && (
-                  <span className="inline-flex size-11 shrink-0 items-center justify-center">
-                    {bulkAction(r, me) ? (
-                      <Checkbox
-                        checked={picked.has(r.id)}
-                        onChange={() => toggle(r.id)}
-                        aria-label={`Select ${r.title || "Untitled post"}`}
-                        size="lg"
-                      />
-                    ) : null}
-                  </span>
-                )}
-                <Link
-                  to={path(`/studio/${r.id}`)}
-                  state={backState(location)}
-                  className="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3 hover:bg-soft md:gap-4"
-                >
-                  <VisualThumb spec={r.spec} className="w-12 shrink-0 overflow-hidden rounded-md" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-4">
-                    <span className="min-w-0 truncate text-body md:flex-1">
-                      {r.title || "Untitled post"}
-                    </span>
-                    <span className="flex flex-wrap items-center gap-2">
-                      <StatusPillView status={r.status} line={line} />
-                      <span className="mono-label text-muted">{editedAgo(r.updated_at)}</span>
-                    </span>
-                  </span>
-                </Link>
-                {!selecting && (
-                  <MoreMenu
-                    label={`Actions for ${r.title || "Untitled post"}`}
-                    items={actionsFor(r)}
-                  />
-                )}
-              </li>
+              <Fragment key={row.id}>
+                {rowItem(row, {
+                  versions: versions.length,
+                  open,
+                  onToggle: () =>
+                    setOpenGroups((s) => {
+                      const next = new Set(s);
+                      if (open) next.delete(row.id);
+                      else next.add(row.id);
+                      return next;
+                    }),
+                })}
+                {open && versions.map((v) => rowItem(v, { nested: true }))}
+              </Fragment>
             );
           })}
         </ul>
@@ -376,6 +432,17 @@ export function PostsPage() {
           </div>
         </div>
       )}
+      <ModalPresence open={!!versionsFor}>
+        {versionsFor && (
+          <PlatformVersionsDialog
+            open={!!versionsFor}
+            onClose={() => setVersionsFor(null)}
+            original={versionsFor}
+            made={rows.filter((x) => x.parent_id === versionsFor.id)}
+            onMade={() => setOpenGroups((s) => new Set([...s, versionsFor.id]))}
+          />
+        )}
+      </ModalPresence>
       <ModalPresence open={bulkOpen}>
         <ConfirmDialog
           open={bulkOpen}

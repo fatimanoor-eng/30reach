@@ -25,8 +25,9 @@ export type ModalProps = {
   align?: "start" | "center";
   /** Blip size: "sm" 64 px (confirm pattern), "lg" 112 px (status cards). Default: lg if centred, else sm. */
   illustrationSize?: "sm" | "lg";
-  /** Dialog width: "md" (440 px, confirm) or "lg" (520 px, 05b pulling card). Sheets are always full width. */
-  size?: "md" | "lg";
+  /** Dialog width: "md" (440 px, confirm), "lg" (520 px, 05b pulling card) or "xl" (820 px, 19l versions
+   * for other platforms). Sheets are always full width. */
+  size?: "md" | "lg" | "xl";
   /** Shown at the start of the button row on tablet/desktop (e.g. "Credits used so far · 71"). */
   footer?: ReactNode;
 };

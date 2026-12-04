@@ -34,6 +34,10 @@ import {
 } from "./studio-api";
 import { toVisual } from "./visual-spec";
 import { VersionsDrawer } from "./VersionsDrawer";
+import { SegmentedControl } from "../../components/SegmentedControl";
+import { FeedPreview } from "./FeedPreview";
+import { MakeVersionsLink } from "./PostVersions";
+import { useVersionFamily } from "./versions-api";
 import { VisualThumb } from "./VisualThumb";
 
 const day = (iso: string) => new Date(`${iso}T12:00:00`);
@@ -66,6 +70,8 @@ export function BlipCanvas({
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [pickCard, setPickCard] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [view, setView] = useState<"post" | "feed">("post");
+  const family = useVersionFamily(row, spec);
   const at = Math.min(slide, spec.slides.length - 1);
   const last = spec.slides.length - 1;
   // Live test (3 Dec): swipe between a carousel's slides on phones (the arrows and strip still work).
@@ -140,17 +146,37 @@ export function BlipCanvas({
           className="inline-flex min-h-11 items-center gap-1.5 text-body-sm text-muted hover:text-ink md:min-h-8"
         >
           <History size={14} aria-hidden="true" />
-          Versions
+          History
         </button>
       </div>
 
-      <div {...(last > 0 ? swipe : {})} className="touch-pan-y">
-        <VisualSvg
-          visual={toVisual(spec, at, urls.data)}
-          className="w-full overflow-hidden rounded-tile"
+      {/* 19c: the post, or the post in its platform's feed with the card's caption. */}
+      <SegmentedControl<"post" | "feed">
+        label="Show"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "post", label: "Post" },
+          { value: "feed", label: "In the feed" },
+        ]}
+        className="self-start"
+      />
+      {view === "feed" ? (
+        <FeedPreview
+          spec={spec}
+          caption={card.data?.caption}
+          platform={row.platform ?? card.data?.platform}
+          format={row.format}
         />
-      </div>
-      {spec.slides.length > 1 && (
+      ) : (
+        <div {...(last > 0 ? swipe : {})} className="touch-pan-y">
+          <VisualSvg
+            visual={toVisual(spec, at, urls.data)}
+            className="w-full overflow-hidden rounded-tile"
+          />
+        </div>
+      )}
+      {view === "post" && spec.slides.length > 1 && (
         <div className="flex items-center justify-center gap-3">
           <button
             type="button"
@@ -175,7 +201,7 @@ export function BlipCanvas({
           </button>
         </div>
       )}
-      {spec.slides.length > 1 && (
+      {view === "post" && spec.slides.length > 1 && (
         // The slide strip: every slide, the one shown ringed (19n carousel).
         <ol
           aria-label="Slides"
@@ -197,6 +223,14 @@ export function BlipCanvas({
         </ol>
       )}
 
+      {/* 19l: versions for other platforms (not for the person reviewing it). */}
+      {!review.reviewer && (
+        <MakeVersionsLink
+          original={family.original}
+          versions={family.versions}
+          className="self-start"
+        />
+      )}
       <ReviewNote row={row} />
       <ChecksList rows={checkRows.rows} onRetry={checkRows.retry} />
 

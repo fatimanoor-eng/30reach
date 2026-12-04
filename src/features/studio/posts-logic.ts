@@ -124,3 +124,21 @@ export function bulkConfirm(plan: { del: readonly BulkRow[]; arch: readonly Bulk
     del.length && arch.length ? "Delete and archive" : del.length ? "Delete" : "Archive";
   return { title, description: lines.join(" "), action };
 }
+
+/**
+ * S6 (4 Dec 2026): versions for other platforms sit under their original when both are in the list (the
+ * original keeps its place; "3 versions" opens them). A version whose original isn't in this filter stays a
+ * row of its own (it says which platform it's for).
+ */
+export function groupVersions<R extends { id: string; parent_id?: string | null }>(
+  rows: readonly R[],
+): { row: R; versions: R[] }[] {
+  const ids = new Set(rows.map((r) => r.id));
+  const under = new Map<string, R[]>();
+  for (const r of rows)
+    if (r.parent_id && ids.has(r.parent_id))
+      under.set(r.parent_id, [...(under.get(r.parent_id) ?? []), r]);
+  return rows
+    .filter((r) => !(r.parent_id && ids.has(r.parent_id)))
+    .map((row) => ({ row, versions: under.get(row.id) ?? [] }));
+}

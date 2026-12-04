@@ -163,6 +163,8 @@ async function setup(page: Page) {
     if (req.method() === "GET") {
       let list = visuals.map(withCard);
       if (p("id")) list = list.filter((v) => v.id === p("id")!.slice(3));
+      if (p("parent_id"))
+        list = list.filter((v) => (v as Visual).parent_id === p("parent_id")!.slice(3));
       if (p("origin_card_id"))
         list = list.filter((v) => v.origin_card_id === p("origin_card_id")!.slice(3));
       if (p("card_id")) {
@@ -309,7 +311,16 @@ async function setup(page: Page) {
     v.checks = result;
     return r.fulfill(json(result));
   });
-  return { saves, visuals, optionsCalls: () => optionsCalls, chats, messages, turns, answers };
+  return {
+    saves,
+    visuals,
+    cards,
+    optionsCalls: () => optionsCalls,
+    chats,
+    messages,
+    turns,
+    answers,
+  };
 }
 
 async function settle(page: Page) {
@@ -580,6 +591,11 @@ test("live test (3 Dec): a carousel request makes 2 real carousels; strip, swipe
   }
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
+  // The slide click can leave the sheet scrolled anywhere: start the screenshot from the top.
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll<HTMLElement>('[role="dialog"], [role="dialog"] *'))
+      if (el.scrollHeight > el.clientHeight) el.scrollTop = 0;
+  });
   await expect(page).toHaveScreenshot(`studio-carousel-${info.project.name}.png`);
 
   // Download offers the ZIP and the PDF.
@@ -876,8 +892,8 @@ test("19b / M28 making a post: options, edit, versions, attach to card", async (
   }
 
   // Versions (19i): newest first, Restore saves the old one again.
-  await page.getByRole("button", { name: "Versions" }).click();
-  const drawer = page.getByRole("dialog", { name: "Versions" });
+  await page.getByRole("button", { name: "History" }).click();
+  const drawer = page.getByRole("dialog", { name: "History" });
   await expect(drawer.getByText("Blip made 4 options")).toBeVisible();
   await expect(drawer.getByText("Fatima picked option 2")).toBeVisible();
   await expect(drawer.getByText("Current", { exact: true })).toBeVisible();
@@ -1575,6 +1591,173 @@ test("back navigation (4 Dec): ‹ Posts returns to the same filter; the browser
   await expect(
     page.getByRole("link", { name: "Studio", exact: true }).filter({ visible: true }),
   ).toHaveAttribute("href", /\/studio$/);
+});
+
+test("S6 (19l, 19c): versions for other platforms, Update versions, In the feed, Posts groups them", async ({
+  page,
+}, info) => {
+  test.slow(); // one long journey through the maker, Posts and three feeds
+  const s = await setup(page);
+  await reviewStubs(page, s);
+  await ready(page, "/studio/new?card=k1");
+  await expect(page).toHaveURL(/\/studio\/v-1$/);
+  Object.assign(s.visuals[0], { title: "Myth vs fact", created_by: ME, card_id: "k1" });
+  const made: { p_visual: string; p_versions: Record<string, unknown>[] }[] = [];
+  await page.route("**/rest/v1/rpc/make_versions", (r) => {
+    const body = r.request().postDataJSON() as (typeof made)[number];
+    made.push(body);
+    const ids = body.p_versions.map((v) => {
+      const id = `v-${s.visuals.length + 1}`;
+      const cardId = `kv-${id}`;
+      s.cards.push(
+        card(cardId, "2026-12-03", "Myth vs fact", { platform: v.platform, format: v.card_format }),
+      );
+      s.visuals.push({
+        ...(s.visuals[0] as Record<string, unknown>),
+        id,
+        parent_id: "v-1",
+        platform: v.platform,
+        format: v.format,
+        spec: v.spec,
+        card_id: cardId,
+        status: "draft",
+      } as never);
+      return id;
+    });
+    return r.fulfill(json(ids));
+  });
+  const shorten: Record<string, unknown>[] = [];
+  await page.route("**/functions/v1/shorten-text", (r) => {
+    const body = r.request().postDataJSON() as { lines: { text: string }[] };
+    shorten.push(body);
+    return r.fulfill(json({ lines: body.lines.map(() => "Myth vs fact: a shortcut") }));
+  });
+  const phone = isPhone(page);
+  const toCheckStep = async () => {
+    if (!phone) return;
+    await page.getByRole("button", { name: "Use this one" }).click();
+    await page.getByRole("button", { name: "Next: check" }).click();
+  };
+
+  // 1) From the maker: "Make versions for TikTok, LinkedIn and Stories" (TikTok and LinkedIn ticked).
+  await ready(page, "/studio/v-1");
+  await toCheckStep();
+  await page
+    .getByRole("button", { name: "Make versions for TikTok, LinkedIn and Stories" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Make versions for other platforms" });
+  await expect(dialog.getByText("Each version gets its own card on the same day.")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Instagram" })).toBeDisabled();
+  await expect(dialog.getByText("4:5 · Carousel · Original")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "TikTok cover" })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "LinkedIn" })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "X" })).not.toBeChecked();
+  await expect(dialog.getByText("16:9", { exact: true })).toBeVisible();
+  await settle(page);
+  await expect(dialog).toHaveScreenshot(`s6-versions-dialog-${info.project.name}.png`);
+  await dialog.getByRole("button", { name: "Make 2 versions" }).click();
+  await expect(page.getByText("Made 2 versions")).toBeVisible();
+  expect(made[0].p_visual).toBe("v-1");
+  expect(made[0].p_versions.map((v) => [v.platform, v.format, v.card_format])).toEqual([
+    ["tiktok", "cover", "video"],
+    ["linkedin", "document", "document"],
+  ]);
+  const specs = made[0].p_versions.map((v) => v.spec as { size: string; slides: unknown[] });
+  expect(specs.map((x) => x.size)).toEqual(["9:16", "doc"]);
+  expect(specs[0].slides).toHaveLength(1); // a cover: the first slide
+  expect(shorten).toHaveLength(0); // everything fitted: no AI
+
+  // 2) The original lists them.
+  const list = page.getByRole("region", { name: "2 versions for other platforms" });
+  await expect(list.getByRole("link", { name: /TikTok cover/ })).toBeVisible();
+  await expect(list.getByRole("link", { name: /LinkedIn/ })).toBeVisible();
+
+  // 3) The original changes → Update versions re-flows both (an ordinary edit each).
+  if (phone) await page.getByRole("button", { name: "Back" }).click();
+  await page
+    .getByRole("textbox", { name: "Headline" })
+    .fill("Myth vs fact: GLP-1 is not a shortcut");
+  if (phone) await page.getByRole("button", { name: "Next: check" }).click();
+  await expect(list.getByText("The original changed since 2 versions were made.")).toBeVisible();
+  await list.getByRole("button", { name: "Update versions" }).click();
+  await expect(page.getByText("Updated 2 versions")).toBeVisible();
+  const updates = s.saves.filter((x) => x.note === "updated it from the original");
+  expect(updates).toHaveLength(2);
+  await expect(list.getByText(/The original changed/)).toHaveCount(0);
+  if (!phone) await expect(list).toHaveScreenshot(`s6-maker-versions-${info.project.name}.png`);
+
+  // 4) A version: "Version of Myth vs fact", In the feed as TikTok.
+  await list.getByRole("link", { name: /TikTok cover/ }).click();
+  await expect(page).toHaveURL(/\/studio\/v-2$/);
+  await expect(page.getByRole("link", { name: "Version of Myth vs fact" }).first()).toBeVisible();
+  if (phone) await page.getByRole("button", { name: "Use this one" }).click();
+  await page.getByRole("radio", { name: "In the feed" }).click();
+  const tiktok = page.getByRole("figure", { name: "In the feed: TikTok" });
+  await expect(tiktok).toBeVisible();
+  await expect(tiktok.getByText("Three myths about GLP-1")).toBeVisible();
+  await settle(page);
+  // The phone tab bar, Ask Blip and toasts float over the page: not part of the mock.
+  await page.addStyleTag({ content: ".fixed { visibility: hidden !important; }" });
+  await expect(tiktok).toHaveScreenshot(`s6-feed-tiktok-${info.project.name}.png`, {});
+
+  // 5) Posts: the original says "2 versions" and opens them; ⋯ Make versions for X and a Story, where a
+  //    headline that no longer fits is shortened by Blip.
+  const original = s.visuals[0] as Record<string, unknown> & {
+    spec: { slides: { headline: string }[] };
+  };
+  original.spec.slides[0].headline = Array(12)
+    .fill("A much longer headline about the myth")
+    .join(" ");
+  await ready(page, "/studio/posts?filter=drafts");
+  const group = page.getByRole("button", { name: "2 versions" });
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await group.click();
+  await expect(page.getByText("TikTok cover version")).toBeVisible();
+  await expect(page.getByText("LinkedIn version")).toBeVisible();
+  await settle(page);
+  await expect(page.getByRole("main")).toHaveScreenshot(
+    `s6-posts-versions-${info.project.name}.png`,
+    {
+      mask: [page.locator(".mono-label")],
+    },
+  );
+  await page.getByRole("button", { name: "Actions for Myth vs fact" }).first().click();
+  await page.getByRole("button", { name: "Make versions…" }).click();
+  await expect(dialog.getByText("4:5 · Carousel · Original")).toBeVisible();
+  await expect(dialog.getByText("9:16 · Made")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "TikTok cover" })).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: "X" }).check();
+  await dialog.getByRole("checkbox", { name: "Story" }).check();
+  await dialog.getByRole("button", { name: "Make 2 versions" }).click();
+  await expect(page.getByText("Made 2 versions")).toBeVisible();
+  expect(shorten.length).toBeGreaterThan(0);
+  const xSpec = made[1].p_versions[1].spec as { size: string; slides: { headline: string }[] };
+  expect(made[1].p_versions.map((v) => [v.platform, v.format])).toEqual([
+    ["instagram", "story"],
+    ["x", "post"],
+  ]);
+  expect(xSpec.size).toBe("16:9");
+  expect(xSpec.slides[0].headline).toBe("Myth vs fact: a shortcut");
+  await expect(page.getByRole("button", { name: "4 versions" })).toBeVisible();
+
+  // 6) The Story's feed: progress bars, a reply bar, no caption.
+  await ready(page, "/studio/v-4");
+  if (phone) await page.getByRole("button", { name: "Use this one" }).click();
+  await page.getByRole("radio", { name: "In the feed" }).click();
+  const story = page.getByRole("figure", { name: "In the feed: Story" });
+  await expect(story.getByText("Send message")).toBeVisible();
+  // …and the LinkedIn one: the caption above the picture.
+  await ready(page, "/studio/v-3");
+  if (phone) await page.getByRole("button", { name: "Use this one" }).click();
+  await page.getByRole("radio", { name: "In the feed" }).click();
+  const linkedin = page.getByRole("figure", { name: "In the feed: LinkedIn" });
+  await expect(linkedin.getByText("Three myths about GLP-1")).toBeVisible();
+  await settle(page);
+  // The phone tab bar, Ask Blip and toasts float over the page: not part of the mock.
+  await page.addStyleTag({ content: ".fixed { visibility: hidden !important; }" });
+  await expect(linkedin).toHaveScreenshot(`s6-feed-linkedin-${info.project.name}.png`, {});
+  await noSidewaysScroll(page);
+  if (phone) await tapTargetsOk(page);
 });
 
 test("09 a card without a visual: Make a visual opens the maker; a draft opens again", async ({

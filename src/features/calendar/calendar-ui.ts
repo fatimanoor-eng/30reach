@@ -82,7 +82,8 @@ export const PLATFORM_SHORT: Record<CardPlatform, string> = {
 
 /** Formats each platform supports (the same names the pulls use). */
 export const FORMATS: Record<CardPlatform, string[]> = {
-  instagram: ["reel", "carousel", "image"],
+  // S6 (4 Dec 2026): "story" (Story versions made in Studio get a Story card).
+  instagram: ["reel", "carousel", "image", "story"],
   tiktok: ["video", "carousel"],
   // Slice 15c: LinkedIn's formats as the pulls name them ("article" is shown as "Link").
   linkedin: ["text", "image", "document", "video", "article", "poll"],
@@ -103,6 +104,7 @@ export const FORMAT_NAME: Record<string, string> = {
   article: "Link",
   poll: "Poll",
   short: "Short",
+  story: "Story",
 };
 
 /** A format's name on a platform: Facebook's multi-image posts are albums ("Album"). */

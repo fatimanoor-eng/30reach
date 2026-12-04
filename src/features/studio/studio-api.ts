@@ -19,6 +19,8 @@ export type VisualRow = {
   origin_card_id: string | null;
   card_id: string | null;
   idea_id: string | null;
+  /** S6: a version made for another platform: the original post (null for an original). */
+  parent_id?: string | null;
   title: string;
   platform: string | null;
   format: VisualFormat;

@@ -49,6 +49,21 @@ test("Studio templates: 6 layouts × 3 styles, every size, PNG matches the size"
   expect(png.subarray(1, 4).toString()).toBe("PNG");
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1920]);
 
+  // 16:9 (S6, X): every layout fits the wide size; the PNG is 1600 × 900.
+  await page.getByRole("radio", { name: "16:9" }).click();
+  await expect(page.getByText(/Wide 16:9 · 1600 × 900/)).toBeVisible();
+  await expect(page.getByText("doesn’t fit")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Statement" })).toHaveScreenshot(
+    `studio-templates-wide-${info.project.name}.png`,
+  );
+  const [wide] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "PNG" }).first().click(),
+  ]);
+  expect(wide.suggestedFilename()).toBe("cover-light-16x9.png");
+  const widePng = readFileSync((await wide.path())!);
+  expect([widePng.readUInt32BE(16), widePng.readUInt32BE(20)]).toEqual([1600, 900]);
+
   // Editing the headline re-fits every tile.
   await page
     .getByRole("textbox", { name: "Headline" })

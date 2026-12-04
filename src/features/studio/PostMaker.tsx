@@ -31,6 +31,9 @@ import {
 } from "./StudioReview";
 import { useChecksRows, useReview } from "./use-review";
 import { DownloadDialog } from "./DownloadDialog";
+import { FeedPreview } from "./FeedPreview";
+import { MakeVersionsLink, VersionOfLine, VersionsCard } from "./PostVersions";
+import { useVersionFamily } from "./versions-api";
 import { ReviewScreen } from "./ReviewScreen";
 import { BackLink } from "../../components/BackLink";
 import type { Back } from "../../lib/back-nav";
@@ -145,6 +148,10 @@ function Maker({ row }: { row: VisualRow }) {
     turn: 0,
   });
   const [versionsOpen, setVersionsOpen] = useState(false);
+  // 19c: "Post | In the feed" above the canvas (the author sees what reviewers see).
+  const [view, setView] = useState<"post" | "feed">("post");
+  // S6: versions for other platforms (an original lists them; a version links to its original).
+  const family = useVersionFamily(row, spec);
   const [pickCard, setPickCard] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   // Phones: an approved or posted post (or a comment link) opens on the Check step, where its actions are.
@@ -406,6 +413,34 @@ function Maker({ row }: { row: VisualRow }) {
     />
   );
 
+  // 19c: the post in its platform's feed, with the card's caption (what reviewers see).
+  const feed = (
+    <FeedPreview
+      spec={spec}
+      caption={card.data?.caption}
+      platform={row.platform ?? card.data?.platform}
+      format={row.format}
+    />
+  );
+  const viewToggle = (
+    <SegmentedControl<"post" | "feed">
+      label="Show"
+      value={view}
+      onChange={setView}
+      options={[
+        { value: "post", label: "Post" },
+        { value: "feed", label: "In the feed" },
+      ]}
+    />
+  );
+  // S6: an original lists its versions; a version links to its original. Not while it's locked (posted).
+  const versionsCard = family.original && !family.isVersion && (
+    <VersionsCard original={family.original} versions={family.versions} />
+  );
+  const makeVersions = !locked && (
+    <MakeVersionsLink original={family.original} versions={family.versions} />
+  );
+
   // ─────────────────────────────── phones: 3 steps (M28a–c)
   if (!tabletUp)
     return (
@@ -429,10 +464,11 @@ function Maker({ row }: { row: VisualRow }) {
             onClick={() => setVersionsOpen(true)}
             className="min-h-11 text-body-sm text-muted"
           >
-            Versions
+            History
           </button>
         </div>
         <h1 className="text-title">{row.title}</h1>
+        {family.isVersion && <VersionOfLine original={family.original} />}
         <p className="mt-1 ui-label text-muted">
           {meta} ·{" "}
           <SaveText
@@ -466,8 +502,9 @@ function Maker({ row }: { row: VisualRow }) {
         )}
         {step === 2 && (
           <div className="flex flex-col gap-4">
-            <div className="mx-auto w-full max-w-65">{preview}</div>
-            {spec.slides.length > 1 && (
+            <div className="flex justify-center">{viewToggle}</div>
+            {view === "feed" ? feed : <div className="mx-auto w-full max-w-65">{preview}</div>}
+            {view === "post" && spec.slides.length > 1 && (
               <div className="flex justify-center gap-1" role="group" aria-label="Slides">
                 {spec.slides.map((_, i) => (
                   <button
@@ -520,6 +557,8 @@ function Maker({ row }: { row: VisualRow }) {
             {row.status !== "changes_requested" && <ReviewNote row={row} />}
             <div className="rounded-card border border-line bg-surface p-4">{checksBlock}</div>
             {reviewActions}
+            {versionsCard}
+            {makeVersions && <div className="flex justify-center">{makeVersions}</div>}
             {commentsCard}
           </div>
         )}
@@ -537,6 +576,12 @@ function Maker({ row }: { row: VisualRow }) {
         crumbs={["Studio"]}
         subline={
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-body-sm text-muted">
+            {family.isVersion && (
+              <>
+                <VersionOfLine original={family.original} />
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>{meta}</span>
             <StatusPill
               row={row}
@@ -559,7 +604,7 @@ function Maker({ row }: { row: VisualRow }) {
         actions={
           <div className="flex items-center gap-2">
             <Button variant="text" onClick={() => setVersionsOpen(true)}>
-              Versions
+              History
             </Button>
             {reviewActions}
           </div>
@@ -570,13 +615,15 @@ function Maker({ row }: { row: VisualRow }) {
         <div className="flex flex-col gap-4 md:order-2 xl:order-1">
           {why}
           {optionsCard}
+          {versionsCard}
         </div>
 
         <section
           aria-label="Preview"
           className="rounded-card bg-soft p-4 md:order-1 md:col-span-2 md:p-6 xl:order-2 xl:col-span-1"
         >
-          <div className="mb-4 flex justify-end">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            {viewToggle}
             <SegmentedControl<SizeId>
               label="Size"
               value={spec.size}
@@ -585,12 +632,16 @@ function Maker({ row }: { row: VisualRow }) {
                 { value: "4:5", label: "4:5" },
                 { value: "1:1", label: "1:1" },
                 { value: "9:16", label: "9:16" },
+                // S6: the wide size, for X.
+                ...(row.platform === "x" || spec.size === "16:9"
+                  ? [{ value: "16:9" as const, label: "16:9" }]
+                  : []),
                 ...(row.format === "document" ? [{ value: "doc" as const, label: "Doc" }] : []),
               ]}
             />
           </div>
-          {preview}
-          {hasSlides(row.format) && (
+          {view === "feed" ? feed : preview}
+          {view === "post" && hasSlides(row.format) && (
             <SlideStrip
               spec={spec}
               at={at}
@@ -605,6 +656,8 @@ function Maker({ row }: { row: VisualRow }) {
               }}
             />
           )}
+          {/* 19l: under the canvas. */}
+          {makeVersions && <div className="mt-4 flex justify-center">{makeVersions}</div>}
         </section>
 
         <section

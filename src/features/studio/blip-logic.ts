@@ -119,11 +119,14 @@ export type Check = { id: "read" | "contrast" | "colour"; label: string; ok: boo
 
 /**
  * The canvas checks Studio can work out itself (S3 adds voice and health claims): text big enough to read
- * (≥ 24 px at full size, nothing cut), words AA on the background, and an asked-for colour that isn't one
+ * (≥ 24 px at full size for a post 1080 px across its shorter side; in proportion for others, so the wide 16:9
+ * for X is judged like the rest; nothing cut), words AA on the background, and an asked-for colour that isn't one
  * of the brand's (allowed, flagged so a reviewer notices).
  */
 export function canvasChecks(spec: VisualSpec, drawings: readonly Drawing[]): Check[] {
-  const read = drawings.every((d) => d.fits && d.smallestText >= 24);
+  const read = drawings.every(
+    (d) => d.fits && (d.smallestText * 1080) / Math.min(d.width, d.height) >= 24,
+  );
   const c = styleColours(spec.brand.palette, spec.style, spec.bg);
   const contrast = contrastOk(c.fg, c.bg);
   const brandColours = new Set(spec.brand.palette.map((p) => p.hex.toUpperCase()));

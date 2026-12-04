@@ -9,7 +9,7 @@ import { BackLink } from "../../components/BackLink";
 import { useClientPath } from "../../lib/useClient";
 import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
 import { CardComments } from "../comments/CardComments";
-import { FeedMock } from "./FeedMock";
+import { FeedPreview } from "./FeedPreview";
 import { ApproveButton, RequestChangesButton, ReviewNote, StatusPill } from "./StudioReview";
 import type { VisualRow } from "./studio-api";
 import type { VisualSpec } from "./visual-spec";
@@ -65,7 +65,7 @@ export function ReviewScreen({
       <h2 id="review-feed" className="mb-4 ui-label text-muted">
         In the feed
       </h2>
-      <FeedMock spec={spec} caption={caption} />
+      <FeedPreview spec={spec} caption={caption} platform={row.platform} format={row.format} />
     </section>
   );
   const checksCard = <div className="rounded-card border border-line bg-surface p-5">{checks}</div>;

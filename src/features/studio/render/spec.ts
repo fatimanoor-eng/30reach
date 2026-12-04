@@ -10,11 +10,12 @@ import {
   type Swatch,
 } from "../../brand/brand-rules";
 
-export type SizeId = "4:5" | "1:1" | "9:16" | "doc";
+export type SizeId = "4:5" | "1:1" | "9:16" | "16:9" | "doc";
 export const SIZES: Record<SizeId, { w: number; h: number; label: string }> = {
   "4:5": { w: 1080, h: 1350, label: "Portrait 4:5" },
   "1:1": { w: 1080, h: 1080, label: "Square 1:1" },
   "9:16": { w: 1080, h: 1920, label: "Story 9:16" },
+  "16:9": { w: 1600, h: 900, label: "Wide 16:9" },
   doc: { w: 1200, h: 1500, label: "LinkedIn document" },
 };
 
