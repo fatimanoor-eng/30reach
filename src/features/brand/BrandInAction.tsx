@@ -1,9 +1,7 @@
-// Brand in action (18c; M26 compact). Live review test (3 Dec 2026): real posts instead of samples. The
-// client's own recent posts (pulled as "You" on Refresh), best first, plus approved / posted Studio posts.
-// Neither yet: a calm empty state. No Figma frame for the real-posts version yet (Figma catch-up).
+// Brand in action (18c; 18i row, 4 Dec 2026). Real posts: the client's own recent posts (pulled as "You" on
+// Refresh), best first, plus approved / posted Studio posts. Neither yet: a calm empty state.
 import { Link } from "react-router";
 import { BlipIdle } from "../../components/blip/BlipPoses";
-import { Card } from "../../components/Card";
 import { Bone } from "../../components/Skeleton";
 import { formatCompact } from "../../lib/format";
 import { PLATFORM_NAME } from "../../lib/platforms";
@@ -15,17 +13,12 @@ import { useClientPosts } from "../studio/review-api";
 import type { VisualRow } from "../studio/studio-api";
 import { VisualThumb } from "../studio/VisualThumb";
 import { inActionTiles, type InActionTile } from "./brand-rules";
+import { Tile as TileBox } from "./BrandTile";
 
 type Tile = InActionTile<OverviewPost, VisualRow>;
 
-export function BrandInAction({
-  brandName,
-  compact = false,
-}: {
-  brandName: string;
-  /** M26: two tiles. */
-  compact?: boolean;
-}) {
+/** 18i (4 Dec): one row of the brand's real posts, best first (scrolls sideways on phones). */
+export function BrandInAction({ brandName }: { brandName: string }) {
   const client = useClient();
   const clientId = client.data?.id;
   const path = useClientPath();
@@ -36,7 +29,7 @@ export function BrandInAction({
   const self = brands.data?.find((c) => c.is_self);
   const studio = useClientPosts(clientId);
   const own = self ? (posts.data ?? []).filter((p) => p.competitor_id === self.id) : [];
-  const tiles = inActionTiles(own, studio.data ?? [], compact ? 2 : 5);
+  const tiles = inActionTiles(own, studio.data ?? [], 5);
   const thumbs = useThumbnails(
     tiles.flatMap((t) =>
       t.kind === "own" && t.post.thumbnail_path ? [t.post.thumbnail_path] : [],
@@ -44,15 +37,17 @@ export function BrandInAction({
   );
   const loading =
     pulls.isPending || (!!latest && posts.isPending) || brands.isPending || studio.isPending;
+  const box =
+    "relative block aspect-[4/5] w-40 shrink-0 snap-start overflow-hidden rounded-control border border-line md:w-auto";
 
-  const tile = (t: Tile, className: string) => {
+  const tile = (t: Tile) => {
     if (t.kind === "studio")
       return (
         <Link
           key={t.row.id}
           to={path(`/studio/${t.row.id}`)}
           aria-label={`Studio post: ${t.row.title} (${t.row.status === "posted" ? "posted" : "approved"})`}
-          className={`relative block overflow-hidden ${className}`}
+          className={box}
         >
           <VisualThumb spec={t.row.spec} className="size-full" />
           <Label>{t.row.status === "posted" ? "Studio · posted" : "Studio · approved"}</Label>
@@ -68,7 +63,7 @@ export function BrandInAction({
         target="_blank"
         rel="noreferrer"
         aria-label={`${brandName} on ${PLATFORM_NAME[p.platform]}${likes ? `, ${likes}` : ""} (opens the post)`}
-        className={`relative block overflow-hidden bg-soft ${className}`}
+        className={`${box} bg-soft`}
       >
         {src ? (
           <img src={src} alt="" loading="lazy" className="size-full object-cover" />
@@ -82,49 +77,28 @@ export function BrandInAction({
     );
   };
 
-  const body = loading ? (
-    <div aria-busy="true" aria-label="Loading posts" className="grid grid-cols-2 gap-2.5">
-      <Bone className="col-span-2 aspect-[4/5] rounded-control" />
-      {!compact && <Bone className="aspect-[4/5] rounded-control" />}
-      {!compact && <Bone className="aspect-[4/5] rounded-control" />}
-    </div>
-  ) : tiles.length === 0 ? (
-    <div className="flex flex-col items-center gap-2 rounded-control bg-soft/60 px-4 py-8 text-center">
-      <BlipIdle still className="h-auto w-10" />
-      <p className="text-body-sm font-medium">No posts to show yet</p>
-      <p className="max-w-64 text-small text-muted">
-        {brandName}’s own posts show here after a Refresh, and Studio posts once they’re approved.
-      </p>
-    </div>
-  ) : compact ? (
-    <div className="grid grid-cols-2 gap-2.5">
-      {tiles.map((t) => tile(t, "aspect-[4/5] rounded-control border border-line"))}
-    </div>
-  ) : (
-    <div className="flex flex-col gap-3">
-      {tile(tiles[0], "aspect-[4/5] w-full rounded-control border border-line")}
-      {tiles.length > 1 && (
-        <div className="grid grid-cols-2 gap-3">
-          {tiles.slice(1).map((t) => tile(t, "aspect-[4/5] rounded-control border border-line"))}
-        </div>
-      )}
-    </div>
-  );
-
-  if (compact) return <Card title="Brand in action">{body}</Card>;
+  const row =
+    "relative -mx-5 flex snap-x [scrollbar-width:none] gap-3 overflow-x-auto px-5 pb-1 md:mx-0 md:grid md:grid-cols-5 md:overflow-visible md:px-0";
   return (
-    <div className="flex flex-col gap-4">
-      <Card title="Brand in action">
-        <p className="-mt-3 mb-4 text-small text-muted">
-          {brandName}’s best recent posts, and Studio posts once they’re approved.
-        </p>
-        {body}
-      </Card>
-      <div className="flex items-center gap-3 rounded-card bg-soft/60 px-5 py-4">
-        <BlipIdle still className="h-auto w-7 shrink-0" />
-        <p className="text-body-sm">I write in this voice and check these rules on every post.</p>
-      </div>
-    </div>
+    <TileBox label="Brand in action" className="md:col-span-2">
+      {loading ? (
+        <div aria-busy="true" aria-label="Loading posts" className={row}>
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Bone key={i} className="aspect-[4/5] w-40 shrink-0 md:w-auto" />
+          ))}
+        </div>
+      ) : tiles.length === 0 ? (
+        <div className="flex items-center gap-3 rounded-control bg-soft/60 px-4 py-6">
+          <BlipIdle still className="h-auto w-8 shrink-0" />
+          <p className="text-body-sm text-muted">
+            {brandName}’s own posts show here after a Refresh, and Studio posts once they’re
+            approved.
+          </p>
+        </div>
+      ) : (
+        <div className={row}>{tiles.map(tile)}</div>
+      )}
+    </TileBox>
   );
 }
 

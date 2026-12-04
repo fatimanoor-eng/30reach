@@ -187,7 +187,7 @@ export function CheckActions({
       <button
         type="button"
         onClick={onFix}
-        className="inline-flex min-h-11 items-center text-body-sm text-muted hover:text-ink hover:underline md:min-h-8"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center text-body-sm text-muted hover:text-ink hover:underline md:min-h-8 md:min-w-0"
       >
         Fix
       </button>

@@ -1,9 +1,6 @@
 import { FetchLogoButton } from "../clients/FetchLogoButton";
-import { type PillarStat, pillarLines } from "./look-rules";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
-import { Button } from "../../components/Button";
-import type { ContentRule } from "../../lib/client-rules";
 import { plural } from "../../lib/format";
 import { ImageCompressionError } from "../ideas/compress-image";
 import {
@@ -14,162 +11,8 @@ import {
   useAssetUrls,
   useRemoveAsset,
 } from "./brand-api";
-import type { Brand } from "./brand-rules";
-import { RuleMeta } from "./BrandEditors";
 
-/** Section bodies, shared by the desktop cards (18c) and the phone section pages (M26). */
-
-/**
- * The pillars; with B4's stats (18c) each also shows its share of competitors' top posts (a bar) and the
- * format that wins there. `stale`: the pillars changed since the stats were made.
- */
-export function PillarsBody({
-  brand,
-  onEdit,
-  stats,
-  stale = false,
-  onUpdate,
-  updating = false,
-  noPosts = false,
-}: {
-  brand: Brand;
-  onEdit: () => void;
-  stats?: PillarStat[];
-  stale?: boolean;
-  onUpdate?: () => void;
-  updating?: boolean;
-  /** 2 Dec order change: no Instagram account, so there are no posts to read pillars from. */
-  noPosts?: boolean;
-}) {
-  if (!brand.pillars.length)
-    return (
-      <Empty
-        text={
-          noPosts
-            ? "They don’t post on Instagram yet, so Blip can’t read pillars from posts. Add the 3 to 5 topics they’ll post about; Studio suggests posts for each."
-            : "No pillars yet. Add the 3 to 5 topics they post about; Studio suggests posts for each."
-        }
-        action="Add pillars"
-        onAction={onEdit}
-      />
-    );
-  const showStats = !!stats?.length && !stale;
-  return (
-    <div className="flex flex-col gap-3">
-      <ul>
-        {brand.pillars.map((p) => {
-          const stat = showStats ? stats!.find((x) => x.id === p.id) : undefined;
-          const lines = pillarLines(stat);
-          return (
-            <li
-              key={p.id}
-              className="grid gap-x-6 gap-y-2 border-t border-line py-3 first:border-t-0 first:pt-0 md:grid-cols-[minmax(0,1fr)_14rem_10rem] md:items-center"
-            >
-              <div className="min-w-0">
-                <p className="text-body font-medium">{p.name}</p>
-                {p.description && <p className="text-small text-muted">{p.description}</p>}
-              </div>
-              {stat && (
-                <>
-                  <div className="flex flex-col gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="block h-1.5 w-35 overflow-hidden rounded-full bg-soft"
-                    >
-                      <span
-                        className="block h-full rounded-full bg-ink"
-                        style={{ width: `${stat.share}%` }}
-                      />
-                    </span>
-                    <span className="mono-label text-muted">{lines.share}</span>
-                  </div>
-                  <span className="mono-label">{lines.wins ?? "No clear winner"}</span>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {stale && onUpdate && (
-        <p className="text-small text-muted">
-          The pillars changed since Blip compared them with competitors.{" "}
-          <button
-            type="button"
-            onClick={onUpdate}
-            disabled={updating}
-            className="min-h-11 font-medium text-ink underline disabled:opacity-40 md:min-h-0"
-          >
-            {updating ? "Updating…" : "Update"}
-          </button>
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function VoiceBody({ brand, onEdit }: { brand: Brand; onEdit: () => void }) {
-  const v = brand.voice;
-  if (!v.description?.trim())
-    return (
-      <Empty
-        text="No voice yet. Studio needs it to write posts that sound like them."
-        action="Add the voice"
-        onAction={onEdit}
-      />
-    );
-  return (
-    <div className="flex flex-col gap-5">
-      <p className="text-body md:text-card md:font-normal">{v.description}</p>
-      {(!!v.use?.length || !!v.avoid?.length) && (
-        <dl className="grid gap-4 md:grid-cols-2">
-          <div>
-            <dt className="mb-1 mono-label text-muted">Words we use</dt>
-            <dd className="text-body">{v.use?.length ? v.use.join(", ") : "—"}</dd>
-          </div>
-          <div>
-            <dt className="mb-1 mono-label text-muted">Words we avoid</dt>
-            <dd className="text-body">{v.avoid?.length ? v.avoid.join(", ") : "—"}</dd>
-          </div>
-        </dl>
-      )}
-      {v.sample && (
-        <figure className="border-l-2 border-ink pl-4">
-          <figcaption className="mb-1 mono-label text-muted">Sounds like</figcaption>
-          <blockquote className="text-body md:text-card md:font-normal">“{v.sample}”</blockquote>
-        </figure>
-      )}
-    </div>
-  );
-}
-
-export function RulesBody({
-  rules,
-  website,
-  onAdd,
-}: {
-  rules: ContentRule[];
-  website: string | null;
-  onAdd: () => void;
-}) {
-  if (!rules.length)
-    return (
-      <Empty
-        text="No rules yet. Add what posts must never say."
-        action="Add rule"
-        onAction={onAdd}
-      />
-    );
-  return (
-    <ul>
-      {rules.map((r) => (
-        <li key={r.id} className="border-t border-line py-3 first:border-t-0 first:pt-0">
-          <p className="text-body font-medium">{r.rule}</p>
-          <RuleMeta rule={r} website={website} />
-        </li>
-      ))}
-    </ul>
-  );
-}
+/** Photos & assets (18c; the 18i drawer): every photo with remove, upload, logos and Fetch logo again. */
 
 /** Photos & assets: their own images (Studio uses these first), upload and remove; logos are counted. */
 export function AssetsBody({
@@ -325,17 +168,6 @@ export function UploadPhotos({
           {state.error}
         </p>
       )}
-    </div>
-  );
-}
-
-function Empty({ text, action, onAction }: { text: string; action: string; onAction: () => void }) {
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <p className="text-body-sm text-muted">{text}</p>
-      <Button variant="secondary" onClick={onAction}>
-        {action}
-      </Button>
     </div>
   );
 }

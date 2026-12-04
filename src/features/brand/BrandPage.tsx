@@ -1,21 +1,20 @@
-import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
+import { buttonClass } from "../../components/button-class";
 import { useCompetitors } from "../../lib/useCompetitors";
 import { useClientPath } from "../../lib/useClient";
 import { usePullPosts, useSavedPulls } from "../overview/useOverviewData";
 import { LookError, useMakeLook, usePullLook } from "./look-api";
 import { statsOutOfDate } from "./look-rules";
-import { type LookState, NextToCompetitors, SeeTheirPosts } from "./NextToCompetitors";
+import type { LookState } from "./NextToCompetitors";
 import { PageHeader } from "../../app/PageHeader";
-import { Card } from "../../components/Card";
 import { Drawer } from "../../components/Drawer";
 import { LoadError } from "../../components/LoadError";
 import { ModalPresence } from "../../components/ModalPresence";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useToast } from "../../components/toast-context";
-import { formatShortDate, plural } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { useClient } from "../../lib/useClient";
-import { MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
 import { useClientDetails, useLogoUrl, usePlatformRows } from "../clients/clients-api";
 import {
   type SaveBrandInput,
@@ -43,12 +42,9 @@ import {
   isSetUp,
   openProblems,
   partsToConfirm,
-  pillarsSummary,
-  scanFoundLine,
   type Voice,
-  voiceSummary,
 } from "./brand-rules";
-import { CheckActions, ConfirmBar, ProblemsBar, RescanBar, ScanStatus } from "./BrandCheck";
+import { ConfirmBar, ProblemsBar, RescanBar, ScanStatus } from "./BrandCheck";
 import { BrandHistoryDrawer } from "./BrandHistoryDrawer";
 import { WhatChangedDialog } from "./WhatChangedDialog";
 import { Button } from "../../components/Button";
@@ -58,7 +54,15 @@ import { EditPillarsDrawer, EditRulesDrawer, EditVoiceDrawer } from "./BrandEdit
 import { BrandHero } from "./BrandHero";
 import { TheirWebsite } from "./TheirWebsite";
 import { BrandInAction } from "./BrandInAction";
-import { AssetsBody, PillarsBody, RulesBody, UploadPhotos, VoiceBody } from "./BrandSections";
+import { AssetsBody, UploadPhotos } from "./BrandSections";
+import {
+  CompetitorsTile,
+  DnaTile,
+  PhotosTile,
+  PillarsTile,
+  RulesTile,
+  VoiceTile,
+} from "./BrandTiles";
 import { BrandSetup } from "./BrandSetup";
 import { EditLookDrawer } from "./EditLookDrawer";
 import { starterLook } from "./starter-looks";
@@ -69,7 +73,7 @@ import { DesignDnaBody } from "./DesignDnaBody";
 import { useDesignDna, useWriteDesignDna } from "./dna-api";
 
 type Editor = "look" | "voice" | "pillars" | "rules" | "rules-new" | null;
-type Section = "competitors" | "pillars" | "voice" | "assets" | "rules" | "dna" | null;
+type Section = "assets" | "dna" | null;
 
 /**
  * Brand (B1 + B2; Figma 18a–18g, M26). Not set up → two ways in (18a): Find the brand (the scan, 18b) or a
@@ -92,7 +96,6 @@ export function BrandPage() {
   const writeDna = useWriteDesignDna(clientId);
   const save = useSaveBrand(clientId);
   const toast = useToast();
-  const tabletUp = useMediaQuery(MQ_TABLET_UP);
   const [picker, setPicker] = useState(false);
   const [pickError, setPickError] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
@@ -317,17 +320,15 @@ export function BrandPage() {
     });
   }
 
-  const checkAction = (part: BrandPart, onFix: () => void, fallback: ReactNode) =>
-    askToConfirm(b, part) ? (
-      <CheckActions
-        onFix={onFix}
-        onConfirm={() => void confirm([part], part)}
-        busy={confirming === part || confirming === "all"}
-        canConfirm={part !== "voice" || hasVoice(b)}
-      />
-    ) : (
-      fallback
-    );
+  /** After a scan: Fix / Looks right on the tile until that part is confirmed (18d). */
+  const checkFor = (part: BrandPart) =>
+    askToConfirm(b, part)
+      ? {
+          onConfirm: () => void confirm([part], part),
+          busy: confirming === part || confirming === "all",
+          canConfirm: part !== "voice" || hasVoice(b),
+        }
+      : null;
 
   const pickLook = (lookId: Parameters<typeof starterLook>[0]) => {
     const look = starterLook(lookId);
@@ -355,7 +356,7 @@ export function BrandPage() {
         title="Brand"
         description={
           setUp
-            ? sourceLine(b)
+            ? undefined
             : "Studio and Blip use the brand for every post. Pick how to start; you can change it any time."
         }
         actions={
@@ -372,6 +373,9 @@ export function BrandPage() {
               >
                 {scanHere ? "Scanning…" : "Scan again"}
               </Button>
+              <Link to={path("/studio")} className={buttonClass("primary")}>
+                Make a post
+              </Link>
             </div>
           ) : undefined
         }
@@ -430,200 +434,68 @@ export function BrandPage() {
               error={photosError}
             />
           )}
-          <BrandHero
-            brand={b}
-            name={name}
-            description={d.description}
-            logoUrl={logoUrl}
-            onEditLook={() => setEditor("look")}
-            confirm={
-              askToConfirm(b, "look")
-                ? {
-                    onConfirm: () => void confirm(["look"], "look"),
-                    busy: confirming === "look" || confirming === "all",
-                  }
-                : undefined
-            }
-          />
-          {screenshot && <TheirWebsite shot={screenshot} website={d.website} />}
-
-          {tabletUp ? (
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:gap-6">
-              <div className="flex min-w-0 flex-1 flex-col gap-4">
-                {/* 2 Dec: what the brand IS first (Voice, Photos & assets, Rules); what depends on a pull
-                    or on their posts (Content pillars, Next to competitors) at the end. */}
-                <Card
-                  title="Voice"
-                  action={checkAction(
-                    "voice",
-                    () => setEditor("voice"),
-                    <EditLink onClick={() => setEditor("voice")} />,
-                  )}
-                >
-                  <Lead>
-                    {b.source === "scan"
-                      ? "Written by Blip from their site and posts."
-                      : "How they sound. Blip writes posts in this voice."}
-                  </Lead>
-                  <VoiceBody brand={b} onEdit={() => setEditor("voice")} />
-                </Card>
-                <Card
-                  title="Photos & assets"
-                  action={<UploadPhotos clientId={clientId!} count={photos.length} />}
-                >
-                  <Lead>Their own images. Studio uses these first.</Lead>
-                  <AssetsBody
-                    clientId={clientId!}
-                    photos={photos}
-                    logoCount={logos.length}
-                    problem={photosNote}
-                  />
-                </Card>
-                <Card
-                  title="Rules"
-                  action={checkAction(
-                    "rules",
-                    () => setEditor("rules"),
-                    <button
-                      type="button"
-                      onClick={() => setEditor("rules-new")}
-                      className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:min-h-8"
-                    >
-                      Add rule
-                    </button>,
-                  )}
-                >
-                  <Lead>Posts never say these. Health checks use them too.</Lead>
-                  <RulesBody
-                    rules={d.content_rules}
-                    website={d.website}
-                    onAdd={() => setEditor("rules-new")}
-                  />
-                </Card>
-                <Card
-                  title="Design DNA"
-                  action={
-                    dna.data ? (
-                      <button
-                        type="button"
-                        onClick={() => writeDna.mutate()}
-                        disabled={writeDna.isPending}
-                        className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline disabled:opacity-40 md:min-h-8"
-                      >
-                        {writeDna.isPending ? "Writing…" : "Write again"}
-                      </button>
-                    ) : undefined
-                  }
-                >
-                  <Lead>The design rules Studio follows, read from their homepage.</Lead>
-                  <DesignDnaBody
-                    dna={dna.data}
-                    brand={b}
-                    onWrite={() => writeDna.mutate()}
-                    writing={writeDna.isPending}
-                    error={writeDna.error}
-                  />
-                </Card>
-                <Card
-                  title="Content pillars"
-                  action={checkAction(
-                    "pillars",
-                    () => setEditor("pillars"),
-                    <EditLink onClick={() => setEditor("pillars")} />,
-                  )}
-                >
-                  <Lead>
-                    {look.data?.pillars.length && !lookStale
-                      ? `What ${shortName} talks about, and what works for competitors in each.`
-                      : "What they talk about. Studio suggests posts for each."}
-                  </Lead>
-                  <PillarsBody
-                    brand={b}
-                    onEdit={() => setEditor("pillars")}
-                    stats={look.data?.pillars}
-                    stale={lookStale}
-                    onUpdate={() => redoLook(["pillars"])}
-                    updating={makeLook.isPending}
-                    noPosts={!instagram}
-                  />
-                </Card>
-                <Card
-                  title="Next to competitors"
-                  action={
-                    lookState.kind === "no_pull" ? undefined : (
-                      <SeeTheirPosts to={path("/instagram")} />
-                    )
-                  }
-                >
-                  {lookState.kind !== "no_pull" && (
-                    <Lead>
-                      How everyone in {shortName}’s space looks, from their top posts this month.
-                    </Lead>
-                  )}
-                  <NextToCompetitors
-                    state={lookState}
-                    brand={b}
-                    shortName={shortName}
-                    clientLogoUrl={logoUrl}
-                    competitors={competitors.data ?? []}
-                    onRetry={() => redoLook()}
-                  />
-                </Card>
-              </div>
-              <aside
-                aria-label="Brand in action"
-                className="xl:sticky xl:top-6 xl:w-90 xl:shrink-0"
-              >
-                <BrandInAction brandName={shortName} />
-              </aside>
+          {/* 18i (4 Dec): a bento grid that shows the brand. Phones stack the tiles in the same order. */}
+          <div className="grid gap-4 md:grid-cols-2 md:gap-5 xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
+            <div className="md:col-span-2">
+              <BrandHero
+                brand={b}
+                name={name}
+                description={d.description}
+                logoUrl={logoUrl}
+                onEditLook={() => setEditor("look")}
+                confirm={
+                  askToConfirm(b, "look")
+                    ? {
+                        onConfirm: () => void confirm(["look"], "look"),
+                        busy: confirming === "look" || confirming === "all",
+                      }
+                    : undefined
+                }
+              />
             </div>
-          ) : (
-            <>
-              <ul className="flex flex-col gap-3">
-                <SectionRow
-                  title="Voice"
-                  text={voiceSummary(b.voice)}
-                  onOpen={() => setSection("voice")}
-                />
-                <SectionRow
-                  title="Photos & assets"
-                  text={`${plural(photos.length, "photo")} · ${plural(logos.length, "logo")}`}
-                  onOpen={() => setSection("assets")}
-                />
-                <SectionRow
-                  title="Rules"
-                  text={
-                    d.content_rules.length ? plural(d.content_rules.length, "rule") : "None yet"
-                  }
-                  onOpen={() => setSection("rules")}
-                />
-                <SectionRow
-                  title="Design DNA"
-                  text={dna.data?.summary ?? "Not written yet"}
-                  onOpen={() => setSection("dna")}
-                />
-                <SectionRow
-                  title="Content pillars"
-                  text={pillarsSummary(b.pillars)}
-                  onOpen={() => setSection("pillars")}
-                />
-                <SectionRow
-                  title="Next to competitors"
-                  text={
-                    lookState.kind === "ready"
-                      ? (lookState.look.note ?? "How everyone in their space looks")
-                      : lookState.kind === "no_pull"
-                        ? "After the first Refresh"
-                        : lookState.kind === "making"
-                          ? "Blip’s looking at their top posts…"
-                          : "Couldn’t compare right now"
-                  }
-                  onOpen={() => setSection("competitors")}
-                />
-              </ul>
-              <BrandInAction brandName={shortName} compact />
-            </>
-          )}
+            <VoiceTile brand={b} onEdit={() => setEditor("voice")} check={checkFor("voice")} />
+            <RulesTile
+              rules={d.content_rules}
+              onEdit={() => setEditor("rules")}
+              onAdd={() => setEditor("rules-new")}
+              check={checkFor("rules")}
+            />
+            <DnaTile
+              dna={dna.data}
+              brand={b}
+              brandName={shortName}
+              slug={client.data?.slug}
+              onOpen={() => setSection("dna")}
+              onWrite={() => writeDna.mutate()}
+              writing={writeDna.isPending}
+              error={writeDna.error}
+            />
+            <PillarsTile
+              brand={b}
+              onEdit={() => setEditor("pillars")}
+              check={checkFor("pillars")}
+              stats={look.data?.pillars}
+              stale={lookStale}
+              onUpdate={() => redoLook(["pillars"])}
+              updating={makeLook.isPending}
+              noPosts={!instagram}
+            />
+            <PhotosTile
+              photos={photos}
+              onOpen={() => setSection("assets")}
+              problem={photosNote}
+              upload={<UploadPhotos clientId={clientId!} count={0} label="Upload photos" />}
+            />
+            <CompetitorsTile
+              state={lookState}
+              brand={b}
+              shortName={shortName}
+              competitors={competitors.data ?? []}
+              onRetry={() => redoLook()}
+              seeTheirPosts={path("/instagram")}
+            />
+            <BrandInAction brandName={shortName} />
+          </div>
         </div>
       )}
 
@@ -680,80 +552,27 @@ export function BrandPage() {
         />
       </ModalPresence>
 
-      {/* Phone section pages (M26): the same content as the desktop cards, full screen. */}
+      {/* 18i: what doesn't fit a tile (the whole Design DNA and their website; every photo and logo). */}
       {setUp && (
         <ModalPresence open={section !== null}>
           <SectionPage
             section={section}
             onClose={() => setSection(null)}
             action={
-              section === "competitors" ? (
-                <SeeTheirPosts to={path("/instagram")} />
-              ) : section === "dna" ? (
-                dna.data ? (
-                  <button
-                    type="button"
-                    onClick={() => writeDna.mutate()}
-                    disabled={writeDna.isPending}
-                    className="inline-flex min-h-11 w-full items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium disabled:opacity-40"
-                  >
-                    {writeDna.isPending ? "Writing…" : "Write again"}
-                  </button>
-                ) : null
-              ) : section === "assets" ? (
-                <UploadPhotos clientId={clientId!} count={photos.length} variant="button" />
-              ) : section && askToConfirm(b, section) ? (
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditor(section)}
-                    className="inline-flex min-h-11 flex-1 items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium"
-                  >
-                    Fix
-                  </button>
-                  <button
-                    type="button"
-                    disabled={confirming !== null || (section === "voice" && !hasVoice(b))}
-                    onClick={() => void confirm([section], section)}
-                    className="inline-flex min-h-11 flex-1 items-center justify-center rounded-control bg-ink px-4 text-body-sm font-medium text-white disabled:opacity-40"
-                  >
-                    {confirming === section ? "Saving…" : "Looks right"}
-                  </button>
-                </div>
-              ) : section ? (
+              section === "dna" ? (
                 <button
                   type="button"
-                  onClick={() => setEditor(section === "rules" ? "rules-new" : section)}
-                  className="inline-flex min-h-11 w-full items-center justify-center rounded-control bg-ink px-4 text-body-sm font-medium text-white"
+                  onClick={() => writeDna.mutate()}
+                  disabled={writeDna.isPending}
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium disabled:opacity-40"
                 >
-                  {section === "rules" ? "Add rule" : "Edit"}
+                  {writeDna.isPending ? "Writing…" : "Write again"}
                 </button>
+              ) : section === "assets" ? (
+                <UploadPhotos clientId={clientId!} count={photos.length} variant="button" />
               ) : null
             }
           >
-            {section === "competitors" && (
-              <NextToCompetitors
-                state={lookState}
-                brand={b}
-                shortName={shortName}
-                clientLogoUrl={logoUrl}
-                competitors={competitors.data ?? []}
-                onRetry={() => redoLook()}
-                compact
-              />
-            )}
-            {section === "pillars" && (
-              <PillarsBody
-                brand={b}
-                onEdit={() => setEditor("pillars")}
-                stats={look.data?.pillars}
-                stale={lookStale}
-                onUpdate={() => redoLook(["pillars"])}
-                updating={makeLook.isPending}
-                noPosts={!instagram}
-              />
-            )}
-            {section === "voice" && <VoiceBody brand={b} onEdit={() => setEditor("voice")} />}
             {section === "assets" && (
               <AssetsBody
                 clientId={clientId!}
@@ -762,21 +581,17 @@ export function BrandPage() {
                 problem={photosNote}
               />
             )}
-            {section === "rules" && (
-              <RulesBody
-                rules={d.content_rules}
-                website={d.website}
-                onAdd={() => setEditor("rules-new")}
-              />
-            )}
             {section === "dna" && (
-              <DesignDnaBody
-                dna={dna.data}
-                brand={b}
-                onWrite={() => writeDna.mutate()}
-                writing={writeDna.isPending}
-                error={writeDna.error}
-              />
+              <div className="flex flex-col gap-6">
+                <DesignDnaBody
+                  dna={dna.data}
+                  brand={b}
+                  onWrite={() => writeDna.mutate()}
+                  writing={writeDna.isPending}
+                  error={writeDna.error}
+                />
+                {screenshot && <TheirWebsite shot={screenshot} website={d.website} />}
+              </div>
             )}
           </SectionPage>
         </ModalPresence>
@@ -819,56 +634,8 @@ export function BrandPage() {
   );
 }
 
-/** Header line under "Brand": where the brand came from. */
-function sourceLine(b: Brand): string {
-  const edit = "Edit anything; Blip and Studio use it.";
-  const look = starterLook(b.starter_look);
-  if (b.source === "starter" && look) return `Starter look: ${look.name}. ${edit}`;
-  if (b.source === "scan")
-    return `${scanFoundLine(b.scan, formatShortDate(b.scan?.finished_at ?? b.updated_at))} ${edit}`;
-  return `Set up by the team. ${edit}`;
-}
-
-function Lead({ children }: { children: ReactNode }) {
-  return <p className="-mt-3 mb-4 text-small text-muted">{children}</p>;
-}
-
-function EditLink({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:min-h-8"
-    >
-      Edit
-    </button>
-  );
-}
-
-function SectionRow({ title, text, onOpen }: { title: string; text: string; onOpen: () => void }) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex min-h-18 w-full items-center gap-3 rounded-card border border-line bg-surface px-5 py-4 text-left"
-      >
-        <span className="min-w-0 flex-1">
-          <span className="block text-card">{title}</span>
-          <span className="block truncate text-small text-muted">{text}</span>
-        </span>
-        <ChevronRight size={18} aria-hidden="true" className="text-muted" />
-      </button>
-    </li>
-  );
-}
-
 const SECTION_TITLES: Record<Exclude<Section, null>, string> = {
-  competitors: "Next to competitors",
-  pillars: "Content pillars",
-  voice: "Voice",
   assets: "Photos & assets",
-  rules: "Rules",
   dna: "Design DNA",
 };
 
