@@ -849,7 +849,7 @@ function AddCompetitorRow({
         label="Name or website"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Worth a Penny, or worthepenny.com"
+        placeholder="e.g. a brand name or website"
         autoCapitalize="none"
         autoFocus
         maxLength={80}

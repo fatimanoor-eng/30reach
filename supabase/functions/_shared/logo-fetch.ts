@@ -104,7 +104,7 @@ export async function homepageHtml(url: string): Promise<{ html: string; url: st
       await res.body?.cancel();
       return null;
     }
-    // Only the first 400 KB is read (the Coupon Chaser page is ~600 KB); the rest is never downloaded.
+    // Only the first 400 KB is read (one real homepage was ~600 KB); the rest is never downloaded.
     const bytes = await readCapped(res, PAGE_MAX, true);
     return bytes ? { html: new TextDecoder().decode(bytes), url: res.url || url } : null;
   })();

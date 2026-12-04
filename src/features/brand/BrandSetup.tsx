@@ -22,7 +22,7 @@ export function BrandSetup({
   photos,
   onPhotosChange,
 }: {
-  /** "OBU" in "Find OBU’s real brand". */
+  /** "Acme" in "Find Acme’s real brand". */
   name: string;
   website: string | null;
   instagram: string | null;

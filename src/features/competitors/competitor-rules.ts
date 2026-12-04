@@ -31,9 +31,9 @@ export const CHECK_COST: Record<Platform, number> = {
 
 // ───────────────────────────────────────────── initials
 /**
- * Suggested avatar initials (editable). Two words → first letters ("Weight Watchers" → "WW");
- * CamelCase → its capitals ("WeightWatchers" → "WW", "LifeMD" → "LM"); else the first two letters
- * ("Hims" → "Hi", "Ro" → "Ro").
+ * Suggested avatar initials (editable). Two words → first letters ("Green Leaf" → "GL");
+ * CamelCase → its capitals ("GreenLeaf" → "GL", "NovaMD" → "NM"); else the first two letters
+ * ("Bloom" → "Bl", "Zo" → "Zo").
  */
 export function suggestInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);

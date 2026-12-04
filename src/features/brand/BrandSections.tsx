@@ -109,7 +109,7 @@ export function UploadPhotos({
 }: {
   clientId: string;
   count: number;
-  variant?: "text" | "button";
+  variant?: "text" | "button" | "primary";
   label?: string;
 }) {
   const add = useAddAsset(clientId);
@@ -138,9 +138,11 @@ export function UploadPhotos({
     setState({ busy: false, error });
   }
   const look =
-    variant === "button"
-      ? "inline-flex min-h-11 items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium hover:bg-soft md:min-h-10"
-      : "inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:min-h-8";
+    variant === "primary"
+      ? "inline-flex min-h-11 items-center justify-center rounded-control bg-ink px-4 text-body-sm font-medium text-white hover:bg-ink/90 md:min-h-10"
+      : variant === "button"
+        ? "inline-flex min-h-11 items-center justify-center rounded-control border border-line bg-surface px-4 text-body-sm font-medium hover:bg-soft md:min-h-10"
+        : "inline-flex min-h-11 items-center text-body-sm font-medium hover:underline md:min-h-8";
   return (
     <div className="flex flex-col items-end gap-1">
       <label

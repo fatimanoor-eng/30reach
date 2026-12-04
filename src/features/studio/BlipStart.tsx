@@ -10,6 +10,7 @@ import { useIdeas } from "../ideas/ideas-api";
 import { BlipComposer } from "./BlipComposer";
 import { type ComposerSettings, DEFAULT_SETTINGS } from "./composer-settings";
 import { type TurnInput, useChats, useScenesLeft } from "./chat-api";
+import { ChatMenu } from "./ChatMenu";
 import { useTakenStarts } from "./starts-api";
 import { momentKey, nextIdea, nextMoment } from "./starts-logic";
 import { useCardVisuals } from "./studio-api";
@@ -170,10 +171,13 @@ export function BlipStart() {
           </h2>
           <ul className="flex flex-col">
             {chats.data!.map((c) => (
-              <li key={c.id} className="border-t border-line first:border-t-0">
+              <li
+                key={c.id}
+                className="flex items-center gap-1 border-t border-line first:border-t-0"
+              >
                 <Link
                   to={path(`/studio/chat/${c.id}`)}
-                  className="flex min-h-12 items-center gap-3 py-2 hover:bg-soft"
+                  className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2 hover:bg-soft"
                 >
                   <span className="min-w-0 flex-1 truncate text-body-sm">
                     {c.title || "Untitled chat"}
@@ -182,6 +186,7 @@ export function BlipStart() {
                     {formatDistanceToNowStrict(new Date(c.updated_at), { addSuffix: true })}
                   </span>
                 </Link>
+                <ChatMenu chat={c} clientId={clientId} />
               </li>
             ))}
           </ul>

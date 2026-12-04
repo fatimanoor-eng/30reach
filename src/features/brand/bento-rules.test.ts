@@ -42,3 +42,20 @@ describe("Brand page, refined (18i): one short line per tile", () => {
     expect(spacingSteps(8)).toEqual([8, 16, 24, 32, 48]);
   });
 });
+
+describe("Brand page edge cases (18j)", () => {
+  it("their font file: type from the name, and the name it goes by", async () => {
+    const { fontFileType, fontFamilyFrom } = await import("./bento-rules");
+    expect(fontFileType("Gilroy-Bold.WOFF2")).toEqual({ ext: "woff2", type: "font/woff2" });
+    expect(fontFileType("gilroy.zip")).toBeNull();
+    expect(fontFamilyFrom("Gilroy", "x.woff2")).toBe("Gilroy");
+    expect(fontFamilyFrom(undefined, "Gilroy-Bold_v2.woff2")).toBe("Gilroy Bold v2");
+    expect(fontFamilyFrom(undefined, "!!!.ttf")).toBe("Their font");
+  });
+  it("photos: up to 6 places, the last one +N when there are more", async () => {
+    const { photoPlaces } = await import("./bento-rules");
+    expect(photoPlaces(4)).toEqual({ shown: 4, more: 0 });
+    expect(photoPlaces(6)).toEqual({ shown: 6, more: 0 });
+    expect(photoPlaces(12)).toEqual({ shown: 5, more: 7 });
+  });
+});

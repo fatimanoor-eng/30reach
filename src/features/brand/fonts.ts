@@ -2,6 +2,7 @@
 // app's own fonts stay self-hosted (CLAUDE.md); these are the client's fonts for previews and posts.
 // Studio and exports must wait for `loadBrandFonts` before drawing (B1 previews wait too, ≤ 4 s).
 import { useEffect, useState } from "react";
+import { supabase } from "../../lib/supabase";
 import type { BrandFont } from "./brand-rules";
 
 export type FontCategory = "sans" | "serif" | "display";
@@ -103,7 +104,8 @@ export const safeFamily = (family: string) => /^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$/.
 export function googleFontsHref(fonts: readonly (BrandFont | undefined)[]): string | null {
   const byFamily = new Map<string, Set<number>>();
   for (const f of fonts) {
-    if (!f || !safeFamily(f.family)) continue;
+    // An uploaded font (18j) loads from its own file, not Google Fonts.
+    if (!f || f.file || !safeFamily(f.family)) continue;
     const set = byFamily.get(f.family) ?? new Set<number>();
     set.add(f.weight);
     byFamily.set(f.family, set);
@@ -121,14 +123,49 @@ export function googleFontsHref(fonts: readonly (BrandFont | undefined)[]): stri
 const added = new Set<string>();
 const LOAD_TIMEOUT_MS = 4000;
 
+/** Their own font files (18j), loaded once per file: a signed URL (an hour), then a FontFace on the page. */
+const fileFaces = new Map<string, Promise<boolean>>();
+function loadFileFont(f: BrandFont & { file: string }): Promise<boolean> {
+  const key = `${f.file}|${f.family}`;
+  let p = fileFaces.get(key);
+  if (!p) {
+    p = (async () => {
+      const { data } = await supabase.storage.from("brand-assets").createSignedUrl(f.file, 3600);
+      if (!data?.signedUrl || typeof FontFace === "undefined") return false;
+      const face = new FontFace(f.family, `url(${data.signedUrl})`, { weight: "100 900" });
+      await face.load();
+      document.fonts.add(face);
+      return true;
+    })().catch(() => {
+      fileFaces.delete(key);
+      return false;
+    });
+    fileFaces.set(key, p);
+  }
+  return p;
+}
+
+/** What a set of fonts needs loading: the Google URL and the uploaded files (the hook's key). */
+const fontsKey = (fonts: readonly (BrandFont | undefined)[]) =>
+  [
+    googleFontsHref(fonts) ?? "",
+    ...fonts.flatMap((f) => (f?.file && safeFamily(f.family) ? [`${f.family}@${f.file}`] : [])),
+  ]
+    .filter(Boolean)
+    .join("|");
+
 /**
  * Add the Google Fonts stylesheet (once per URL) and wait until every font can draw, or 4 s pass.
  * Resolves true when all loaded, false on timeout / failure (callers still draw, with the fallback).
  */
 export async function loadBrandFonts(fonts: readonly (BrandFont | undefined)[]): Promise<boolean> {
   const href = googleFontsHref(fonts);
-  if (!href || typeof document === "undefined") return true;
-  if (!added.has(href)) {
+  const files = fonts.filter(
+    (f): f is BrandFont & { file: string } => !!f?.file && safeFamily(f.family),
+  );
+  if ((!href && !files.length) || typeof document === "undefined") return true;
+  const fromFiles = Promise.all(files.map(loadFileFont)).then((ok) => ok.every(Boolean));
+  if (href && !added.has(href)) {
     added.add(href);
     const link = document.createElement("link");
     link.rel = "stylesheet";
@@ -136,9 +173,15 @@ export async function loadBrandFonts(fonts: readonly (BrandFont | undefined)[]):
     document.head.appendChild(link);
   }
   const wanted = fonts.filter((f): f is BrandFont => !!f && safeFamily(f.family));
-  const all = Promise.all(
-    wanted.map((f) => document.fonts.load(`${f.weight} 1em "${f.family}"`).catch(() => [])),
-  ).then((faces) => faces.every((list) => list.length > 0));
+  const all = Promise.all([
+    fromFiles,
+    ...wanted.map((f) =>
+      fromFiles
+        .then(() => document.fonts.load(`${f.weight} 1em "${f.family}"`))
+        .then((list) => list.length > 0)
+        .catch(() => false),
+    ),
+  ]).then((ok) => ok.every(Boolean));
   const timeout = new Promise<boolean>((resolve) =>
     window.setTimeout(() => resolve(false), LOAD_TIMEOUT_MS),
   );
@@ -147,7 +190,7 @@ export async function loadBrandFonts(fonts: readonly (BrandFont | undefined)[]):
 
 /** true once the fonts are ready (or gave up after 4 s): previews show then, never in a fallback flash. */
 export function useBrandFonts(fonts: readonly (BrandFont | undefined)[]): boolean {
-  const key = googleFontsHref(fonts) ?? "";
+  const key = fontsKey(fonts);
   const [ready, setReady] = useState<{ key: string; done: boolean }>({ key: "", done: !key });
   useEffect(() => {
     let live = true;

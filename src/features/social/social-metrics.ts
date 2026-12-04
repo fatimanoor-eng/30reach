@@ -369,7 +369,7 @@ export function facebookCappedBrands(pullPosts: OverviewPost[], scope: BrandRef[
   );
 }
 
-/** "Showing the latest 12 Facebook posts for WeightWatchers and Ro. A pull reads at most 12 per brand…" */
+/** "Showing the latest 12 Facebook posts for Brand A and Brand B. A pull reads at most 12 per brand…" */
 export function facebookCapNote(capped: BrandRef[]): string | null {
   if (capped.length === 0) return null;
   const names = capped.map((b) => b.name);

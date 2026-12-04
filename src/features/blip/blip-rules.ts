@@ -18,12 +18,12 @@ export const MAX_QUESTION = 500;
 export const firstNameOf = (fullName: string | null | undefined) =>
   fullName?.trim().split(/\s+/)[0] || null;
 
-/** Trailing words a client's short name drops ("OBU Health" → "OBU", "All The Best Co" → "All The Best"). */
+/** Trailing words a client's short name drops ("Acme Health" → "Acme", "Bright Days Co" → "Bright Days"). */
 const COMPANY_WORDS = /^(health|co|company|inc|llc|ltd|limited|group|corp|corporation)\.?$/i;
 
 /**
- * "OBU Health" → "OBU" (Figma: "Ask about OBU’s competitors…", "3 post ideas for OBU"). Drops trailing
- * company words only, so a multi-word name stays readable ("All The Best Co" → "All The Best", never "All").
+ * "Acme Health" → "Acme" (Figma: "Ask about Acme’s competitors…", "3 post ideas for Acme"). Drops trailing
+ * company words only, so a multi-word name stays readable ("Bright Days Co" → "Bright Days", never "Bright").
  */
 export function clientShort(name: string) {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -51,7 +51,7 @@ export function suggestions(
   topBrand: string | null,
   /** No previous pull → nothing to compare: the "What changed" chip is left out (27 Nov). */
   hasPrevious = true,
-  /** Self-audit (2 Dec): the client's own accounts are pulled → "How are we doing vs Hims?". */
+  /** Self-audit (2 Dec): the client's own accounts are pulled → "How are we doing vs Brand A?". */
   hasSelf = false,
 ): string[] {
   return [
@@ -114,8 +114,8 @@ export function greeting(o: {
 }
 
 /**
- * "Hims · TikTok · 9 Nov · 212K views" (views when there are any, else likes; LinkedIn / Facebook:
- * reactions, "Hims · LinkedIn · 2 Nov · 700 reactions").
+ * "Brand A · TikTok · 9 Nov · 212K views" (views when there are any, else likes; LinkedIn / Facebook:
+ * reactions, "Brand A · LinkedIn · 2 Nov · 700 reactions").
  */
 export function sourceLabel(s: SourcePost): string {
   const metric =
@@ -350,7 +350,7 @@ export function hesitationReply(
   };
 }
 
-/** The composer's hint (27 Nov): "Ask Blip about OBU…" on one line, or just "Ask Blip…" when it's long. */
+/** The composer's hint (27 Nov): "Ask Blip about Acme…" on one line, or just "Ask Blip…" when it's long. */
 export const PLACEHOLDER_NAME_MAX = 16;
 export function composerPlaceholder(shortName: string): string {
   const n = shortName.trim();

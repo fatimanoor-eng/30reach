@@ -1,5 +1,5 @@
 // Discovery 2.0 (25 Nov 2026): who competes with a new client. Pure rules for `suggest-competitors`
-// (tested in discovery-logic.test.ts with the Coupon Chaser spike results). No network here.
+// (tested in discovery-logic.test.ts with the spike results). No network here.
 //
 // The spike's lesson: brand-name searches ("X alternatives") don't work for young brands. What works is
 //   1. a PRODUCT search (what it does, in plain words) → the closest rivals' own sites,
@@ -45,7 +45,7 @@ export const LIST_PAGE_BELOW = 8;
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-/** "The Coupon Chaser" → "coupon chaser"; "Worth a Penny" → "worth a penny". */
+/** "The Deal Finder" → "deal finder"; "Acme Deals" → "acme deals". */
 export function normName(name: string): string {
   return name
     .toLowerCase()
@@ -678,7 +678,7 @@ export const discoverUser = (
 export function hopSystem(): string {
   return [
     FACTS,
-    "These websites were named as competitors of one of the client's rivals. For each: domain, name (the brand's own name, e.g. worthepenny.com → Worth a Penny), about (≤ 6 words), model (its business model in 2–4 words), same_model (true only if it makes money the same way as the client) and group:",
+    "These websites were named as competitors of one of the client's rivals. For each: domain, name (the brand's own name, e.g. acmedeals.com → Acme Deals), about (≤ 6 words), model (its business model in 2–4 words), same_model (true only if it makes money the same way as the client) and group:",
     GROUPS,
     "- skip: not in the client's space (agencies, tools, unrelated sites).",
     "Answer in JSON only.",
@@ -690,7 +690,7 @@ export const hopUser = (
   domains: readonly string[],
 ) => `Client: ${client.name} · ${client.description}\n\n${domains.join("\n")}`;
 
-// ───────────────────────────────────────────── fixes 2 Dec (The Coupon Chaser run)
+// ───────────────────────────────────────────── fixes 2 Dec (a real discovery run)
 
 /**
  * Groq's sort answer is only used when it labels at least half the results (a valid index and a kind). An

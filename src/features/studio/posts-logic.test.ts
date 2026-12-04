@@ -71,4 +71,13 @@ describe("Posts view filters (review flow)", () => {
     expect(none.first).toBe("in_review");
     expect(filters([], [], ME).first).toBe("drafts");
   });
+  it("archived posts leave every list and show only under Archived (4 Dec)", () => {
+    const rows = [row("a", "posted", { archived_at: "2026-12-04T10:00:00Z" }), row("b", "posted")];
+    expect(inFilter("posted", rows[0], [], ME)).toBe(false);
+    expect(inFilter("archived", rows[0], [], ME)).toBe(true);
+    const f = filters(rows, [], ME);
+    expect(f.list.at(-1)).toMatchObject({ id: "archived", count: 1 });
+    expect(f.list.find((x) => x.id === "posted")?.count).toBe(1);
+    expect(filters([row("b", "posted")], [], ME).list.map((x) => x.id)).not.toContain("archived");
+  });
 });

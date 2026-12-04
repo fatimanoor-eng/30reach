@@ -7,12 +7,12 @@ import type { Brand } from "./brand-selection";
 
 /** Pill order as in Figma 04 / 06a. */
 export const sampleBrands: Brand[] = [
-  { id: "hers", name: "Hers", initials: "He" },
-  { id: "hims", name: "Hims", initials: "Hi" },
-  { id: "ro", name: "Ro", initials: "Ro" },
-  { id: "weightwatchers", name: "WeightWatchers", initials: "WW" },
-  { id: "found", name: "Found", initials: "Fo" },
-  { id: "lifemd", name: "LifeMD", initials: "LM" },
+  { id: "bloom", name: "Bloom", initials: "Bl" },
+  { id: "acme", name: "Acme", initials: "Ac" },
+  { id: "zo", name: "Zo", initials: "Zo" },
+  { id: "greenleaf", name: "GreenLeaf", initials: "GL" },
+  { id: "northwind", name: "Northwind", initials: "No" },
+  { id: "lumamd", name: "LumaMD", initials: "LM" },
 ];
 
 /** Shape of the `credits` Edge Function response — dev gallery only. */

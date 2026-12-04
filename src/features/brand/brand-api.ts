@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { callFunction } from "../../lib/pulls/api";
 import { supabase } from "../../lib/supabase";
+import { fontFileType, MAX_FONT_BYTES } from "./bento-rules";
 import { CREDITS_QUERY_KEY } from "../../lib/useCredits";
 import { uploadLogo } from "../clients/clients-api";
 import { compressImage, imageExtension } from "../ideas/compress-image";
@@ -83,7 +84,7 @@ export function useSaveBrand(clientId: string | undefined) {
 export type BrandAsset = {
   id: string;
   /** screenshot (2 Dec): the homepage as the scan saw it ("Their website"), one per client. */
-  kind: "photo" | "logo" | "screenshot" | "scene";
+  kind: "photo" | "logo" | "screenshot" | "scene" | "font";
   source: "upload" | "website" | "instagram" | "ai";
   bucket: "brand-assets" | "client-logos";
   path: string;
@@ -182,6 +183,33 @@ export function useAddAsset(clientId: string | undefined) {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: assetsKey(clientId) }),
   });
+}
+
+/**
+ * 18j (4 Dec): upload their own font file (.woff2 / .woff / .ttf / .otf, ≤ 1 MB) to brand-assets and record it
+ * (kind font, ≤ 4 per client). Returns its path, for the brand's font `file`.
+ */
+export async function uploadFont(clientId: string, file: File): Promise<string> {
+  const kind = fontFileType(file.name);
+  if (!kind) throw new BrandError("bad_font");
+  if (file.size > MAX_FONT_BYTES) throw new BrandError("font_too_big");
+  const path = `${clientId}/fonts/${crypto.randomUUID()}.${kind.ext}`;
+  const { error } = await supabase.storage
+    .from("brand-assets")
+    .upload(path, file, { contentType: kind.type, upsert: false });
+  if (error) throw new BrandError("upload_failed");
+  const { error: rowError } = await supabase.from("brand_assets").insert({
+    client_id: clientId,
+    kind: "font",
+    bucket: "brand-assets",
+    path,
+    bytes: file.size,
+  });
+  if (rowError) {
+    await supabase.storage.from("brand-assets").remove([path]);
+    throw new BrandError(rowError.message?.match(/^too_many_[a-z]+$/)?.[0] ?? "upload_failed");
+  }
+  return path;
 }
 
 /** Remove the file first, then its row (a leftover row would show a broken image). */

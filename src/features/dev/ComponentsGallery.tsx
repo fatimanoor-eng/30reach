@@ -103,7 +103,7 @@ export function ComponentsGallery() {
               value="Reels"
               caption="2.1× the engagement of single images"
             />
-            <KpiTile label="Most active" value="Hims" caption="46 posts, about 1.5 a day" />
+            <KpiTile label="Most active" value="Brand A" caption="46 posts, about 1.5 a day" />
             <KpiTile
               label="Best time to post"
               value="Tue 6–8 pm"

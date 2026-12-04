@@ -1,16 +1,24 @@
 // Review flow (3 Dec 2026; no Figma frame yet: Figma catch-up, built like the Idea board's tabs and the Chats
 // list). /studio/posts: every Studio post of this client, filtered: Waiting for me · In review · Approved ·
-// Posted · Drafts, with counts. "Waiting for me" first when it has posts.
+// Posted · Drafts, with counts. "Waiting for me" first when it has posts. 4 Dec: each row's ⋯ menu deletes
+// (the author; drafts, changes requested, in review, approved) or archives (posted); Archived filter last.
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { editedAgo } from "../calendar/card-time";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
+import { ModalPresence } from "../../components/ModalPresence";
+import { MoreMenu, type MoreMenuItem } from "../../components/MoreMenu";
+import { useToast } from "../../components/toast-context";
 import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useAuth } from "../../lib/auth/auth-context";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { filters, inFilter, isFilter, type PostsFilter } from "./posts-logic";
-import { useClientPosts, useClientReviews } from "./review-api";
+import { archiveVisual, deleteVisual, useClientPosts, useClientReviews } from "./review-api";
+import type { VisualRow } from "./studio-api";
 import { statusLine } from "./review-logic";
 import { StatusPillView } from "./StudioReview";
 import { useNames } from "./use-review";
@@ -31,9 +39,17 @@ const EMPTY: Record<PostsFilter, { title: string; text: string }> = {
     title: "No drafts",
     text: "Start a post in Studio: describe it and Blip makes options.",
   },
+  archived: { title: "Nothing archived", text: "Archived posted posts show here." },
 };
 
 export function PostsPage() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  // 4 Dec: Delete (the author; not posted) and Archive (posted). One confirm at a time.
+  const [confirm, setConfirm] = useState<{ row: VisualRow; kind: "delete" | "archive" } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
   const client = useClient();
   const clientId = client.data?.id;
   const path = useClientPath();
@@ -72,6 +88,59 @@ export function PostsPage() {
     );
 
   const rows = posts.data;
+  const actionsFor = (r: VisualRow): MoreMenuItem[] =>
+    r.status === "posted"
+      ? [
+          r.archived_at
+            ? { label: "Unarchive", onSelect: () => void archive(r, false) }
+            : { label: "Archive", onSelect: () => setConfirm({ row: r, kind: "archive" }) },
+        ]
+      : r.created_by === me
+        ? [
+            {
+              label: "Delete",
+              danger: true,
+              onSelect: () => setConfirm({ row: r, kind: "delete" }),
+            },
+          ]
+        : [];
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["visuals"] });
+    void queryClient.invalidateQueries({ queryKey: ["visual_reviews"] });
+  };
+  async function archive(r: VisualRow, archived: boolean) {
+    setBusy(true);
+    try {
+      await archiveVisual(r.id, archived);
+      refresh();
+      setConfirm(null);
+      toast.show({ title: archived ? "Archived" : "Back in Posted", pose: "success" });
+    } catch {
+      toast.show({ title: "Couldn’t change it. Try again.", pose: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(r: VisualRow) {
+    setBusy(true);
+    try {
+      const told = await deleteVisual(r.id);
+      refresh();
+      setConfirm(null);
+      toast.show({
+        title: "Post deleted",
+        ...(told
+          ? { detail: `Review cancelled · ${told === 1 ? "1 person" : `${told} people`} told` }
+          : {}),
+        pose: "success",
+      });
+    } catch {
+      toast.show({ title: "Couldn’t delete the post. Try again.", pose: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const reviewing = (r: VisualRow) => r.status === "in_review" || r.status === "approved";
   const list = reviews.data ?? [];
   const { list: pills, first } = filters(rows, list, me);
   const asked = params.get("filter");
@@ -132,10 +201,13 @@ export function PostsPage() {
               changesBy: r.changes_by,
             });
             return (
-              <li key={r.id} className="border-t border-line first:border-t-0">
+              <li
+                key={r.id}
+                className="flex items-center gap-1 border-t border-line first:border-t-0"
+              >
                 <Link
                   to={path(`/studio/${r.id}`)}
-                  className="flex min-h-18 items-center gap-3 py-3 hover:bg-soft md:gap-4"
+                  className="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3 hover:bg-soft md:gap-4"
                 >
                   <VisualThumb spec={r.spec} className="w-12 shrink-0 overflow-hidden rounded-md" />
                   <span className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-4">
@@ -148,6 +220,10 @@ export function PostsPage() {
                     </span>
                   </span>
                 </Link>
+                <MoreMenu
+                  label={`Actions for ${r.title || "Untitled post"}`}
+                  items={actionsFor(r)}
+                />
               </li>
             );
           })}
@@ -155,6 +231,32 @@ export function PostsPage() {
       ) : (
         <EmptyState label="Posts" title={EMPTY[tab].title} text={EMPTY[tab].text} />
       )}
+      <ModalPresence open={!!confirm}>
+        <ConfirmDialog
+          open={!!confirm}
+          onClose={() => !busy && setConfirm(null)}
+          title={
+            confirm?.kind === "archive"
+              ? `Archive “${confirm.row.title || "Untitled post"}”?`
+              : `Delete “${confirm?.row.title || "Untitled post"}”?`
+          }
+          description={
+            confirm?.kind === "archive"
+              ? "It leaves the lists, and stays under Archived. The record of what went out is kept."
+              : confirm && reviewing(confirm.row)
+                ? "This cancels the review: the people asked are told it was deleted. This can’t be undone."
+                : "This can’t be undone."
+          }
+          confirmLabel={confirm?.kind === "archive" ? "Archive" : "Delete post"}
+          busy={busy}
+          onConfirm={() =>
+            confirm &&
+            (confirm.kind === "archive"
+              ? void archive(confirm.row, true)
+              : void remove(confirm.row))
+          }
+        />
+      </ModalPresence>
     </>
   );
 }

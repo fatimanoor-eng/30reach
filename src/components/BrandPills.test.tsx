@@ -17,24 +17,24 @@ describe("BrandPills", () => {
   it("starts on All brands", () => {
     const pill = setup();
     expect(pill("All brands")).toHaveAttribute("aria-pressed", "true");
-    expect(pill("Hims")).toHaveAttribute("aria-pressed", "false");
+    expect(pill("Acme")).toHaveAttribute("aria-pressed", "false");
   });
 
   it("selects up to 3 brands, then blocks the rest", () => {
     const pill = setup();
-    fireEvent.click(pill("Hims"));
-    fireEvent.click(pill("Ro"));
-    fireEvent.click(pill("Hers"));
+    fireEvent.click(pill("Acme"));
+    fireEvent.click(pill("Zo"));
+    fireEvent.click(pill("Bloom"));
     expect(pill("All brands")).toHaveAttribute("aria-pressed", "false");
-    expect(pill("Found")).toHaveAttribute("aria-disabled", "true");
+    expect(pill("Northwind")).toHaveAttribute("aria-disabled", "true");
 
-    fireEvent.click(pill("Found"));
-    expect(pill("Found")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(pill("Northwind"));
+    expect(pill("Northwind")).toHaveAttribute("aria-pressed", "false");
   });
 
   it("Clear and All brands reset the selection", () => {
     const pill = setup();
-    fireEvent.click(pill("Hims"));
+    fireEvent.click(pill("Acme"));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(pill("All brands")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
@@ -50,12 +50,12 @@ describe("BrandPills", () => {
     const { rerender } = render(ui(ids));
     const pill = (name: string) =>
       screen.getByRole("button", { name: new RegExp(`^\\w*\\s*${name}$`) });
-    fireEvent.click(pill("Hims"));
-    fireEvent.click(pill("Ro"));
-    fireEvent.click(pill("Hers"));
-    rerender(ui(ids.filter((id) => id !== "ro")));
-    expect(pill("Found")).not.toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(pill("Found"));
-    expect(pill("Found")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(pill("Acme"));
+    fireEvent.click(pill("Zo"));
+    fireEvent.click(pill("Bloom"));
+    rerender(ui(ids.filter((id) => id !== "zo")));
+    expect(pill("Northwind")).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(pill("Northwind"));
+    expect(pill("Northwind")).toHaveAttribute("aria-pressed", "true");
   });
 });

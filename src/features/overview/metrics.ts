@@ -591,9 +591,9 @@ export type WhatsNew = {
    */
   firstPull: Set<string>;
   /**
-   * One line per subject. No accounts of your own: ["21 new posts · Hims moved up to #1 · new tag
+   * One line per subject. No accounts of your own: ["21 new posts · Brand A moved up to #1 · new tag
    * #dryjanuary"]. With them (3 Dec, split so a competitor's tag never reads as yours): ["You: first pull",
-   * "Competitors: 13 new posts · Hims moved up to #1 · started using #polyglotlife"].
+   * "Competitors: 13 new posts · Brand A moved up to #1 · started using #polyglotlife"].
    */
   summary: string[];
   /** 18b: platforms not pulled this time (carried over): left out of the comparison. */

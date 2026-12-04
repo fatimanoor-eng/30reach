@@ -87,7 +87,7 @@ export type BlipInsight = {
   lead: string;
   points: string[];
   forClient: string;
-  /** forClient as plain idea text ("For OBU:" and emoji removed) for "Add idea to board". */
+  /** forClient as plain idea text ("For Acme:" and emoji removed) for "Add idea to board". */
   idea: string;
   inData: boolean;
   sources: SourcePost[];

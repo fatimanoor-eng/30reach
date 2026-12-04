@@ -34,3 +34,39 @@ export function specimens(dna: Pick<DesignDna, "type">) {
 /** The spacing tile: the base step and its multiples (bars that grow), in px. */
 export const spacingSteps = (base: number) =>
   [1, 2, 3, 4, 6].map((n) => Math.max(2, Math.round(base * n)));
+
+// ───────────────────────────────────────────── 18j edge cases (4 Dec)
+
+/** Their own font file: .woff2 / .woff / .ttf / .otf, its content type; anything else → null. */
+export const FONT_TYPES: Record<string, string> = {
+  woff2: "font/woff2",
+  woff: "font/woff",
+  ttf: "font/ttf",
+  otf: "font/otf",
+};
+export const MAX_FONT_BYTES = 1024 * 1024;
+export function fontFileType(name: string): { ext: string; type: string } | null {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  return FONT_TYPES[ext] ? { ext, type: FONT_TYPES[ext] } : null;
+}
+
+/**
+ * The name an uploaded font goes by: the font the scan found ("Gilroy"), else the file's name
+ * ("Gilroy-Bold.woff2" → "Gilroy Bold"). Only letters, digits and spaces (the database's rule), ≤ 60.
+ */
+export function fontFamilyFrom(original: string | undefined, fileName: string): string {
+  const clean = (s: string) =>
+    s
+      .replace(/[^A-Za-z0-9 ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60)
+      .trim();
+  return clean(original ?? "") || clean(fileName.replace(/\.[^.]+$/, "")) || "Their font";
+}
+
+/** Photos tile: up to `max` places; with more photos than that, the last place is "+N" (the rest). */
+export function photoPlaces(total: number, max = 6): { shown: number; more: number } {
+  if (total <= max) return { shown: total, more: 0 };
+  return { shown: max - 1, more: total - (max - 1) };
+}

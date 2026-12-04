@@ -186,7 +186,7 @@ export function clientColours(brand: Brand): string {
   return colourWords(own.length ? own : clientPalette(brand).slice().reverse());
 }
 
-/** "serif headlines" from the heading font (18c's OBU row). */
+/** "serif headlines" from the heading font (18c's client row). */
 export function headlineWords(brand: Brand): string | null {
   const cat = libraryFont(brand.fonts.heading?.family)?.category;
   return cat === "serif"

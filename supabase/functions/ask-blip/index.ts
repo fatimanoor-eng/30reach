@@ -89,7 +89,7 @@ export default {
     }
 
     const [loaded, profile, clientCtx] = await Promise.all([
-      // Self-audit (2 Dec): "how are we doing vs Hims?" — the client's own accounts are in the data.
+      // Self-audit (2 Dec): "how are we doing vs Brand A?" — the client's own accounts are in the data.
       loadPull(ctx.supabase, input.clientId, { previous: true, self: true, days: input.days }),
       profileQuery,
       loadClientContext(ctx.supabase, input.clientId),

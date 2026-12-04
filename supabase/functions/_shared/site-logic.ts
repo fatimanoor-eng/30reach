@@ -113,7 +113,7 @@ export function brandName(meta: {
   brandName?: string | null;
   siteName?: string | null;
   title?: string | null;
-  /** Fix 2 Dec: the site's domain; the title part that matches it wins ("RetailMeNot: Save with…"). */
+  /** Fix 2 Dec: the site's domain; the title part that matches it wins ("Acme: Save with…"). */
   domain?: string | null;
 }): string {
   const base = tidy(meta.brandName) || tidy(meta.siteName);
@@ -190,7 +190,7 @@ const LISTS_COMPETITORS =
 
 /** Never suggested as a competitor (also for brands named in text, Discovery 2.0). */
 /**
- * Discovery fix 2 Dec (money.usnews.com "8 Best Coupon Sites" came back as a rival): news, magazines and
+ * Discovery fix 2 Dec (a news site's "10 Best Deal Sites" list came back as a rival): news, magazines and
  * personal-finance publishers write about brands; they aren't one. Their articles can still be read as
  * list pages (listPageCandidates doesn't use this list).
  */

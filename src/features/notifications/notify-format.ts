@@ -67,6 +67,9 @@ export function rowParts(n: NotificationRow): Part[] {
       // Review flow (3 Dec): an answer to your request (approved / changes), on a Studio post.
       if (n.detail === "approved") return [who, { text: " approved " }, what];
       if (n.detail === "changes") return [who, { text: " asked for changes on " }, what];
+      // 4 Dec: the author deleted a post you were reviewing; the review is cancelled.
+      if (n.detail === "withdrawn")
+        return [who, { text: " deleted the Studio post " }, what, { text: " (review cancelled)" }];
       // detail = what they were asked (send_card): "approve" or "look".
       // Studio S4: a post (link /studio/…) says so; a card reads as before.
       return [

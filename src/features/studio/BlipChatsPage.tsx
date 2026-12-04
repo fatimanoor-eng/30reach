@@ -6,6 +6,7 @@ import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { useChats } from "./chat-api";
+import { ChatMenu } from "./ChatMenu";
 
 /** "See all" from 19m's Recent list: this client's chats with Blip, newest first (2 Dec 2026). */
 export function BlipChatsPage() {
@@ -30,10 +31,13 @@ export function BlipChatsPage() {
       ) : chats.data.length ? (
         <ul className="rounded-card border border-line bg-surface px-4">
           {chats.data.map((c) => (
-            <li key={c.id} className="border-t border-line first:border-t-0">
+            <li
+              key={c.id}
+              className="flex items-center gap-1 border-t border-line first:border-t-0"
+            >
               <Link
                 to={path(`/studio/chat/${c.id}`)}
-                className="flex min-h-14 items-center gap-3 py-3 hover:bg-soft"
+                className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-3 hover:bg-soft"
               >
                 <span className="min-w-0 flex-1 truncate text-body">
                   {c.title || "Untitled chat"}
@@ -42,6 +46,7 @@ export function BlipChatsPage() {
                   {formatDistanceToNowStrict(new Date(c.updated_at), { addSuffix: true })}
                 </span>
               </Link>
+              <ChatMenu chat={c} clientId={client.data?.id} />
             </li>
           ))}
         </ul>

@@ -1,7 +1,9 @@
 // Brand page, refined (Figma 18i "Brand · refined (less text)", 4 Dec 2026): the bento tiles. Each shows the
-// thing itself (chips, specimens, bars, palette strips, photos) with a mono label; long descriptions live in
+// thing itself (chips, specimens, bars, palette strips, photos) under its title; long descriptions live in
 // the Edit drawers (voice description, pillar descriptions, rule sources, the full Design DNA). At most one
-// sentence per tile: the "sounds like" line and Blip's competitor line.
+// sentence per tile: the "sounds like" line and Blip's competitor line. Labels use the body font in sentence
+// case (mono only for hex codes). 18j: an empty tile is a dashed box with one line and one main action.
+// Content is anchored so tiles in the same row end together (no gap at the bottom of the shorter one).
 import { ArrowUpRight, Copy, Download, Pencil, Plus, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { BlipIdle } from "../../components/blip/BlipPoses";
@@ -9,12 +11,20 @@ import { Button } from "../../components/Button";
 import { useToast } from "../../components/toast-context";
 import type { ContentRule } from "../../lib/client-rules";
 import type { Competitor } from "../../lib/useCompetitors";
+import { usePull } from "../pulls/pull-context";
 import { saveFile } from "../studio/render/download";
 import { type BrandAsset, useAssetUrls } from "./brand-api";
 import type { Brand } from "./brand-rules";
-import { shortLine, spacingSteps, specimens, styleChip, voiceQuote } from "./bento-rules";
+import {
+  photoPlaces,
+  shortLine,
+  spacingSteps,
+  specimens,
+  styleChip,
+  voiceQuote,
+} from "./bento-rules";
 import { CheckActions } from "./BrandCheck";
-import { IconAction, Tile } from "./BrandTile";
+import { EmptyBox, IconAction, Tile } from "./BrandTile";
 import { type DesignDna, dnaErrorText, radiusLabel } from "./dna-api";
 import { dnaFileName, dnaMarkdown } from "./dna-markdown";
 import { fontStack } from "./fonts";
@@ -46,18 +56,8 @@ function editOrCheck(label: string, onEdit: () => void, check: Check) {
   );
 }
 
-function Empty({ text, action, onAction }: { text: string; action: string; onAction: () => void }) {
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <p className="text-body-sm text-muted">{text}</p>
-      <Button variant="secondary" onClick={onAction}>
-        {action}
-      </Button>
-    </div>
-  );
-}
-
 const chip = "rounded-full px-3 py-1 text-small";
+const label = "text-small text-muted";
 
 // ───────────────────────────────────────────── Voice
 
@@ -74,21 +74,26 @@ export function VoiceTile({
 }) {
   const v = brand.voice;
   const quote = voiceQuote(v);
+  const empty = !v.description?.trim();
   return (
-    <Tile label="Voice" actions={editOrCheck("Edit voice", onEdit, check)} className={className}>
-      {!v.description?.trim() ? (
-        <Empty
-          text="No voice yet. Studio needs it to write posts that sound like them."
-          action="Add the voice"
-          onAction={onEdit}
+    <Tile
+      label="Voice"
+      actions={empty ? undefined : editOrCheck("Edit voice", onEdit, check)}
+      className={className}
+    >
+      {empty ? (
+        <EmptyBox
+          title="How do they sound?"
+          text="Add 3 words and one line in their voice. Studio and Blip use it."
+          actions={<Button onClick={onEdit}>Add voice</Button>}
         />
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-1 flex-col gap-5">
           {quote && (
             <blockquote className="text-card font-normal xl:text-heading">“{quote}”</blockquote>
           )}
           {(!!v.use?.length || !!v.avoid?.length) && (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="mt-auto grid gap-4 md:grid-cols-2">
               <Words title="Use" words={v.use ?? []} tone="bg-soft text-ink" />
               <Words title="Avoid" words={v.avoid ?? []} tone="bg-spark-tint text-spark-text" />
             </div>
@@ -102,7 +107,7 @@ export function VoiceTile({
 function Words({ title, words, tone }: { title: string; words: string[]; tone: string }) {
   return (
     <div>
-      <h3 className="mb-2 mono-label text-muted">{title}</h3>
+      <h3 className={`mb-2 ${label}`}>{title}</h3>
       {words.length ? (
         <ul aria-label={`Words to ${title.toLowerCase()}`} className="flex flex-wrap gap-1.5">
           {words.map((w) => (
@@ -140,21 +145,21 @@ export function RulesTile({
       actions={
         check ? (
           editOrCheck("Edit rules", onEdit, check)
-        ) : (
+        ) : rules.length ? (
           <>
             <IconAction
               label="Add rule"
               icon={<Plus size={16} aria-hidden="true" />}
               onClick={onAdd}
             />
-            {rules.length > 0 && <IconAction label="Edit rules" icon={pencil} onClick={onEdit} />}
+            <IconAction label="Edit rules" icon={pencil} onClick={onEdit} />
           </>
-        )
+        ) : undefined
       }
       className={className}
     >
       {rules.length ? (
-        <ul className="flex flex-col gap-2.5">
+        <ul className="flex flex-col gap-3">
           {rules.map((r) => (
             <li key={r.id} className="flex items-start gap-2.5 text-body-sm">
               <X size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-spark" />
@@ -163,7 +168,11 @@ export function RulesTile({
           ))}
         </ul>
       ) : (
-        <Empty text="No rules yet." action="Add rule" onAction={onAdd} />
+        <EmptyBox
+          title="No rules yet"
+          text="Add what posts must never say. Health checks use them too."
+          actions={<Button onClick={onAdd}>Add rule</Button>}
+        />
       )}
     </Tile>
   );
@@ -233,23 +242,27 @@ export function DnaTile({
       className={className}
     >
       {!dna ? (
-        <div className="flex flex-col items-start gap-3">
-          <p className="text-body-sm text-muted">
-            {writing
-              ? "Blip’s reading their homepage…"
-              : "Not written yet. Blip reads their homepage (free)."}
-          </p>
-          {!!error && !writing && (
-            <p role="alert" className="text-body-sm text-spark-text">
-              {dnaErrorText(error)}
-            </p>
-          )}
-          <Button variant="secondary" onClick={onWrite} disabled={writing}>
-            {writing ? "Writing…" : "Write Design DNA"}
-          </Button>
-        </div>
+        <EmptyBox
+          title={writing ? "Writing…" : "Not written yet"}
+          text={
+            writing ? (
+              "Blip’s reading their homepage…"
+            ) : error ? (
+              <span role="alert" className="text-spark-text">
+                {dnaErrorText(error)}
+              </span>
+            ) : (
+              "Blip reads their site and screenshot. Free."
+            )
+          }
+          actions={
+            <Button onClick={onWrite} disabled={writing}>
+              {writing ? "Writing…" : "Write Design DNA"}
+            </Button>
+          }
+        />
       ) : (
-        <div className="flex flex-col gap-6" aria-busy={writing}>
+        <div className="flex flex-1 flex-col gap-6" aria-busy={writing}>
           <ul aria-label="Type scale" className="flex flex-wrap items-end gap-x-6 gap-y-3">
             {specimens(dna).map((s, i) => (
               <li key={s.role} className="flex flex-col gap-1">
@@ -264,11 +277,11 @@ export function DnaTile({
                 >
                   Aa
                 </span>
-                <span className="mono-label text-muted">{s.label}</span>
+                <span className={label}>{s.label}</span>
               </li>
             ))}
           </ul>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="mt-auto flex flex-wrap items-center gap-x-6 gap-y-3">
             <span className="flex items-center gap-2">
               <span aria-hidden="true" className="flex gap-1.5">
                 {[dna.radii.small, dna.radii.large, 999].map((r, i) => (
@@ -279,7 +292,7 @@ export function DnaTile({
                   />
                 ))}
               </span>
-              <span className="mono-label text-muted">
+              <span className={label}>
                 Corners
                 <span className="sr-only">
                   : {radiusLabel(dna.radii.small)} / {radiusLabel(dna.radii.large)}
@@ -296,7 +309,7 @@ export function DnaTile({
                   />
                 ))}
               </span>
-              <span className="mono-label text-muted">
+              <span className={label}>
                 Spacing<span className="sr-only">: {dna.spacing.base} px base</span>
               </span>
             </span>
@@ -328,29 +341,39 @@ export function PillarsTile({
   stale: boolean;
   onUpdate: () => void;
   updating: boolean;
+  /** The brand doesn't post (no Instagram): no pillar stats to measure. */
   noPosts: boolean;
   className?: string;
 }) {
   const showStats = !!stats?.length && !stale;
+  const empty = !brand.pillars.length;
+  // 18j: the pillars are set but the brand doesn't post, so there's nothing to measure.
+  const noStats = !empty && noPosts;
   return (
     <Tile
       label="Pillars"
-      actions={editOrCheck("Edit pillars", onEdit, check)}
+      actions={empty || noStats ? undefined : editOrCheck("Edit pillars", onEdit, check)}
       className={className}
     >
-      {!brand.pillars.length ? (
-        <Empty
-          text={
-            noPosts
-              ? "They don’t post on Instagram yet. Add the topics they’ll post about."
-              : "No pillars yet. Add the 3 to 5 topics they post about."
+      {empty ? (
+        <EmptyBox
+          title="No pillars yet"
+          text="Add the 3 to 5 topics they post about. Studio suggests posts for each."
+          actions={<Button onClick={onEdit}>Add pillars</Button>}
+        />
+      ) : noStats ? (
+        <EmptyBox
+          title="No pillar stats yet"
+          text="The pillars are set, but the brand doesn’t post yet, so there’s nothing to measure."
+          actions={
+            <Button variant="secondary" onClick={onEdit}>
+              Edit pillars
+            </Button>
           }
-          action="Add pillars"
-          onAction={onEdit}
         />
       ) : (
-        <div className="flex flex-col gap-4">
-          <ul className="flex flex-col gap-4">
+        <div className="flex flex-1 flex-col gap-4">
+          <ul className="flex flex-1 flex-col justify-between gap-4">
             {brand.pillars.map((p) => {
               const stat = showStats ? stats!.find((x) => x.id === p.id) : undefined;
               return (
@@ -358,10 +381,7 @@ export function PillarsTile({
                   <p className="flex items-baseline justify-between gap-3 text-body-sm">
                     <span className="min-w-0 truncate">{p.name}</span>
                     {stat && (
-                      <span
-                        className="mono-label text-muted"
-                        title={pillarLines(stat).wins ?? "No clear winner"}
-                      >
+                      <span className={label} title={pillarLines(stat).wins ?? "No clear winner"}>
                         {stat.share}%
                         <span className="sr-only">
                           {" "}
@@ -417,11 +437,12 @@ export function PhotosTile({
   /** The drawer: every photo (remove), upload, logos, fetch logo again. */
   onOpen: () => void;
   problem?: { text: string; onRetry?: () => void; retrying?: boolean; error?: string | null };
-  /** The Upload control (a file input), used when there are no photos yet. */
+  /** The Upload control (a file input), the main action when there are no photos yet. */
   upload: ReactNode;
   className?: string;
 }) {
-  const urls = useAssetUrls(photos.slice(0, 6));
+  const { shown, more } = photoPlaces(photos.length);
+  const urls = useAssetUrls(photos.slice(0, shown));
   return (
     <Tile
       label="Photos & assets"
@@ -430,9 +451,13 @@ export function PhotosTile({
       className={className}
     >
       {photos.length ? (
-        <ul className="grid grid-cols-3 gap-2 md:gap-3 xl:grid-cols-6">
-          {photos.slice(0, 6).map((p, i) => (
-            <li key={p.id} className="aspect-square overflow-hidden rounded-control bg-soft">
+        // Portrait places that fill the tile's height (18i), the last one "+N" when there are more.
+        <ul className="grid flex-1 auto-rows-fr grid-cols-3 gap-2 md:gap-3 xl:grid-cols-6">
+          {photos.slice(0, shown).map((p, i) => (
+            <li
+              key={p.id}
+              className="aspect-[3/4] overflow-hidden rounded-control bg-soft xl:aspect-auto xl:min-h-36"
+            >
               {urls.data?.get(p.path) && (
                 <img
                   src={urls.data.get(p.path)}
@@ -443,29 +468,43 @@ export function PhotosTile({
               )}
             </li>
           ))}
+          {more > 0 && (
+            <li className="aspect-[3/4] xl:aspect-auto xl:min-h-36">
+              <button
+                type="button"
+                onClick={onOpen}
+                aria-label={`${more} more photos`}
+                className="flex size-full items-center justify-center rounded-control bg-soft text-card text-muted hover:text-ink"
+              >
+                +{more}
+              </button>
+            </li>
+          )}
         </ul>
       ) : (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-control border border-dashed border-line-dash px-4 py-3">
-          <p className="min-w-0 flex-1 text-body-sm text-muted">
-            {problem?.text || "No photos yet."}
-          </p>
-          {upload}
-          {problem?.onRetry && (
-            <button
-              type="button"
-              onClick={problem.onRetry}
-              disabled={problem.retrying}
-              className="inline-flex min-h-11 items-center text-body-sm font-medium hover:underline disabled:opacity-40 md:min-h-8"
-            >
-              {problem.retrying ? "Trying…" : "Try again"}
-            </button>
-          )}
-          {problem?.error && (
-            <p role="alert" className="w-full text-small text-spark-text">
-              {problem.error}
-            </p>
-          )}
-        </div>
+        <EmptyBox
+          title="No photos yet"
+          text={
+            <>
+              {shortLine(problem?.text, 140) || "Upload their own images. Studio uses them first."}
+              {problem?.error && (
+                <span role="alert" className="mt-1 block text-spark-text">
+                  {problem.error}
+                </span>
+              )}
+            </>
+          }
+          actions={
+            <>
+              {upload}
+              {problem?.onRetry && (
+                <Button variant="secondary" onClick={problem.onRetry} disabled={problem.retrying}>
+                  {problem.retrying ? "Trying…" : "Try again"}
+                </Button>
+              )}
+            </>
+          }
+        />
       )}
     </Tile>
   );
@@ -490,12 +529,19 @@ export function CompetitorsTile({
   seeTheirPosts: string;
   className?: string;
 }) {
+  const pull = usePull();
   let body: ReactNode;
   if (state.kind === "no_pull")
     body = (
-      <p className="text-body-sm text-muted">
-        After the first Refresh, Blip compares {shortName}’s look with competitors.
-      </p>
+      <EmptyBox
+        title="Shows after the first Refresh"
+        text="We compare colours and style from competitors’ top posts."
+        actions={
+          <Button variant="secondary" onClick={pull.onRefreshClick} disabled={!pull.clientId}>
+            Refresh
+          </Button>
+        }
+      />
     );
   else if (state.kind === "making")
     body = (
@@ -511,14 +557,15 @@ export function CompetitorsTile({
     );
   else if (state.kind === "failed")
     body = (
-      <div className="flex flex-col items-start gap-3">
-        <p role="alert" className="text-body-sm text-muted">
-          {state.message}
-        </p>
-        <Button variant="secondary" onClick={onRetry}>
-          Try again
-        </Button>
-      </div>
+      <EmptyBox
+        title="Couldn’t compare right now"
+        text={<span role="alert">{state.message}</span>}
+        actions={
+          <Button variant="secondary" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
     );
   else {
     const look = state.look;
@@ -529,7 +576,7 @@ export function CompetitorsTile({
       return c?.short_name?.trim() || c?.name || fallback;
     };
     body = (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-1 flex-col gap-4">
         <ul aria-label="How each brand looks" className="flex flex-col gap-2.5">
           <Strip
             name={shortName}
@@ -558,24 +605,26 @@ export function CompetitorsTile({
             />
           ))}
         </ul>
-        {look.note && (
-          <p className="flex items-start gap-2.5 text-body-sm">
-            <BlipIdle still className="mt-0.5 h-auto w-5 shrink-0" />
-            {shortLine(look.note, 140)}
-          </p>
-        )}
-        {look.missing.length > 0 && (
-          <p className="text-small text-muted">
-            Blip couldn’t work out all of this.{" "}
-            <button
-              type="button"
-              onClick={onRetry}
-              className="min-h-11 font-medium text-ink underline md:min-h-0"
-            >
-              Try again
-            </button>
-          </p>
-        )}
+        <div className="mt-auto flex flex-col gap-2">
+          {look.note && (
+            <p className="flex items-start gap-2.5 text-body-sm">
+              <BlipIdle still className="mt-0.5 h-auto w-5 shrink-0" />
+              {shortLine(look.note, 140)}
+            </p>
+          )}
+          {look.missing.length > 0 && (
+            <p className="text-small text-muted">
+              Blip couldn’t work out all of this.{" "}
+              <button
+                type="button"
+                onClick={onRetry}
+                className="min-h-11 font-medium text-ink underline md:min-h-0"
+              >
+                Try again
+              </button>
+            </p>
+          )}
+        </div>
       </div>
     );
   }
@@ -620,7 +669,7 @@ function Strip({
           ))}
         </span>
       ) : (
-        <span className="mono-label text-muted">No pictures</span>
+        <span className={label}>No pictures</span>
       )}
       <span className="sr-only">
         {line}

@@ -8,6 +8,8 @@ export type BrandFont = {
   weight: number;
   /** B2: the site's own font when it isn't free; `family` is the stand-in until the team picks (18g). */
   original?: string;
+  /** 18j (4 Dec): their own font file, uploaded (path in brand-assets); `family` is its name. */
+  file?: string;
 };
 export type BrandFonts = { heading: BrandFont; body: BrandFont };
 export type Voice = {
@@ -459,13 +461,13 @@ export const readsInstagram = (instagram: string | null | undefined, photos?: Ph
 export const scanCostLabel = (hasInstagram: boolean) =>
   hasInstagram ? "about 3 credits" : "about 1 credit";
 
-/** "obuhealth.com and @obuhealth on Instagram" (18b subtitle). */
+/** "acmehealth.com and @acmehealth on Instagram" (18b subtitle). */
 export function scanSourcesLine(website: string | null, instagram: string | null): string {
   const site = website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? "their website";
   return instagram ? `${site} and @${instagram} on Instagram` : site;
 }
 
-/** Header line after a scan: "Found on obuhealth.com and Instagram, 26 Nov." */
+/** Header line after a scan: "Found on acmehealth.com and Instagram, 26 Nov." */
 export function scanFoundLine(scan: ScanNotes | null | undefined, date: string | null): string {
   const site = scan?.sources?.website ?? "their website";
   const ig = scan?.steps?.photos === "done" ? " and Instagram" : "";

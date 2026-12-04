@@ -12,7 +12,7 @@ const NO_TASKS = { tasks: 0, expected: 0, max: 0 };
 export const platformEstimate = (preview: PullStartResponse, p: Platform) =>
   preview.estimate.perPlatform[p] ?? NO_TASKS;
 
-/** "Found" → "Found’s", "Hims" → "Hims’" */
+/** "Acme" → "Acme’s", "Brands" → "Brands’" */
 export const possessive = (name: string) => (/s$/i.test(name) ? `${name}’` : `${name}’s`);
 
 const finished = (t: TaskProgress) => t.status === "done" || t.status === "failed";
@@ -228,7 +228,7 @@ export function tookLabel(ms: number): string {
   return rest ? `in ${h} h ${rest} min` : `in ${h} h`;
 }
 
-/** One pull at a time across clients (17a): "OBU Health is pulling right now. Try again in a few minutes." */
+/** One pull at a time across clients (17a): "Acme Health is pulling right now. Try again in a few minutes." */
 export function otherPullingText(name: string) {
   return `${name} is pulling right now. Try again in a few minutes.`;
 }

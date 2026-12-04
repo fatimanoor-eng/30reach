@@ -43,7 +43,7 @@ const allWords = (s: string) =>
     .filter(Boolean);
 const words = (s: string) => allWords(s).filter((w) => !FILLER.has(w));
 
-/** The part of a handle or page link that names the account: "@Hims_US" → "himsus"; a URL → its slug. */
+/** The part of a handle or page link that names the account: "@Acme_US" → "acmeus"; a URL → its slug. */
 export function handleCore(handleOrUrl: string): string {
   let h = handleOrUrl.trim();
   try {
@@ -73,7 +73,7 @@ export function looksLikeBrand(
   const stripped = core.replace(SUFFIX, "") || core;
   const nameWords = words(brand.name);
   const joined = nameWords.join("");
-  // Initials with and without the filler words: "All The Best Co" → "atbc" and "ab".
+  // Initials with and without the filler words: "Bright Days Co" → "bdc" and "bd".
   const initials = [allWords(brand.name), nameWords].map((ws) => ws.map((w) => w[0]).join(""));
   const stem = (brand.website ?? "")
     .toLowerCase()

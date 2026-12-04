@@ -122,7 +122,7 @@ export function WebsiteStep({
           onKeyDown={(e) => {
             if (e.key === "Enter" && host && !takenBy) onScan(`https://${host}`, known.trim());
           }}
-          placeholder="Their name, or rival.com"
+          placeholder="e.g. a brand name or website"
           aria-describedby={knownHint}
           autoCapitalize="none"
           spellCheck={false}

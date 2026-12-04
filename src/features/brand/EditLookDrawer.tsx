@@ -73,8 +73,8 @@ export function EditLookDrawer({
         value: {
           palette,
           fonts: {
-            heading: { family: fonts.heading!.family, weight: fonts.heading!.weight },
-            body: { family: fonts.body!.family, weight: fonts.body!.weight },
+            heading: keepFile(fonts.heading!),
+            body: keepFile(fonts.body!),
           } satisfies BrandFonts,
         },
       });
@@ -184,6 +184,13 @@ export function EditLookDrawer({
     </Drawer>
   );
 }
+
+/** Family + weight, and an uploaded font's file while that family is kept (18j). */
+const keepFile = (f: BrandFont): BrandFont => ({
+  family: f.family,
+  weight: f.weight,
+  ...(f.file ? { file: f.file } : {}),
+});
 
 /** Family + weight. A family outside the list (e.g. from a scan) stays selectable. */
 function FontRow({

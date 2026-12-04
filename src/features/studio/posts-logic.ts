@@ -2,7 +2,7 @@
 import type { VisualReview } from "./review-api";
 import type { VisualRow } from "./studio-api";
 
-export type PostsFilter = "waiting" | "in_review" | "approved" | "posted" | "drafts";
+export type PostsFilter = "waiting" | "in_review" | "approved" | "posted" | "drafts" | "archived";
 
 export const FILTER_LABEL: Record<PostsFilter, string> = {
   waiting: "Waiting for me",
@@ -10,12 +10,13 @@ export const FILTER_LABEL: Record<PostsFilter, string> = {
   approved: "Approved",
   posted: "Posted",
   drafts: "Drafts",
+  archived: "Archived",
 };
 
 /** A review row with its post (the Posts view loads them for the whole client in one go). */
 export type ClientReview = VisualReview & { visual_id: string };
 
-type Row = Pick<VisualRow, "id" | "status" | "created_by" | "changes_by">;
+type Row = Pick<VisualRow, "id" | "status" | "created_by" | "changes_by" | "archived_at">;
 
 /**
  * Waiting for me: a post I was asked to review and haven't answered, or my post that came back with changes
@@ -38,6 +39,9 @@ export function inFilter(
   reviews: readonly ClientReview[],
   me: string,
 ): boolean {
+  // 4 Dec: archived posts show only under Archived.
+  if (f === "archived") return !!row.archived_at;
+  if (row.archived_at) return false;
   switch (f) {
     case "waiting":
       return waitingForMe(row, reviews, me);
@@ -61,7 +65,10 @@ export function filters(rows: readonly Row[], reviews: readonly ClientReview[], 
   const rest: PostsFilter[] = ["in_review", "approved", "posted", "drafts"];
   const waiting = count("waiting");
   const order: PostsFilter[] = waiting ? ["waiting", ...rest] : [...rest, "waiting"];
-  const list = order.map((id) => ({
+  // Archived (4 Dec) shows last, only when something is archived.
+  const archived = count("archived");
+  const shown: PostsFilter[] = archived ? [...order, "archived"] : order;
+  const list = shown.map((id) => ({
     id,
     label: FILTER_LABEL[id],
     count: id === "waiting" ? waiting : count(id),

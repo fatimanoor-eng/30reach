@@ -343,7 +343,7 @@ export default {
                 name: b.name,
                 domain: b.domain,
                 about: b.about,
-                // Fix 2 Dec: the why names the list ("On “8 Best Coupon Sites” · usnews.com").
+                // Fix 2 Dec: the why names the list ("On “10 Best Deal Sites” · news-site.com").
                 from: page.title
                   .split(/\s[|–—-]\s/)[0]
                   .trim()

@@ -184,6 +184,22 @@ export async function copyVisual(row: VisualRow): Promise<VisualRow> {
   return data as VisualRow;
 }
 
+/**
+ * Delete (4 Dec): only the author, never a posted post. In review or approved: the review is cancelled and the
+ * people asked are told (the database does it). Returns how many were told.
+ */
+export async function deleteVisual(id: string): Promise<number> {
+  const { data, error } = await supabase.rpc("delete_visual", { p_visual: id });
+  if (error) throw error;
+  return Number(data ?? 0);
+}
+
+/** Archive / unarchive a posted post (hidden from the lists; the Posts view's Archived filter shows them). */
+export async function archiveVisual(id: string, archived: boolean): Promise<void> {
+  const { error } = await supabase.rpc("archive_visual", { p_visual: id, p_archived: archived });
+  if (error) throw error;
+}
+
 /** check-claims { visualId }: both AI checks, saved on the post. Throws { rateLimited, retryAfter } on 429. */
 export class CheckError extends Error {
   constructor(

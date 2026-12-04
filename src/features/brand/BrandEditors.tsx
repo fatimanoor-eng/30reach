@@ -441,7 +441,7 @@ export function EditRulesDrawer({
   );
 }
 
-/** Why / quote line under a rule (18c: "“Results vary…” · obuhealth.com"). */
+/** Why / quote line under a rule (18c: "“Results vary…” · acmehealth.com"). */
 export function RuleMeta({ rule, website }: { rule: ContentRule; website?: string | null }) {
   if (rule.source === "blip" && rule.quote)
     return (

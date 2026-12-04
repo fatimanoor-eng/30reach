@@ -148,6 +148,8 @@ const RPCS = {
   approve_visual: { p_visual: NO_SUCH_ID },
   mark_visual_posted: { p_visual: NO_SUCH_ID },
   request_visual_changes: { p_visual: NO_SUCH_ID, p_note: "x" }, // review flow (3 Dec)
+  delete_visual: { p_visual: NO_SUCH_ID }, // 4 Dec
+  archive_visual: { p_visual: NO_SUCH_ID, p_archived: true },
 };
 for (const [fn, args] of Object.entries(RPCS)) {
   const { status, body } = await call("POST", `/rest/v1/rpc/${fn}`, {

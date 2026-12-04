@@ -60,6 +60,9 @@ describe("row text (20a)", () => {
     expect(rowText({ ...post, detail: "changes", note: "Darker cover" })).toBe(
       "Ryan asked for changes on Myth post “Darker cover”",
     );
+    expect(rowText({ ...post, detail: "withdrawn" })).toBe(
+      "Ryan deleted the Studio post Myth post (review cancelled)",
+    );
     expect(noteLine({ type: "card_sent", note: " " })).toBeNull();
     expect(noteLine({ type: "comment", note: "x" })).toBeNull();
     expect(rowText({ ...post, type: "comment", link: "/studio/v1?comment=c1" })).toBe(

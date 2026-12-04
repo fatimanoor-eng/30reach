@@ -26,7 +26,7 @@ export const isChannelId = (v: string) => YOUTUBE_CHANNEL_ID.test(v);
 
 /**
  * What a person types → what we store in competitors.youtube_handle: the handle ("weightwatchers") or a
- * channel id ("UC…") from a /channel/ link. "@WeightWatchers", "youtube.com/@weightwatchers/shorts",
+ * channel id ("UC…") from a /channel/ link. "@AcmeHealth", "youtube.com/@acmehealth/shorts",
  * "m.youtube.com/channel/UC…" all work. Old /c/ and /user/ links and video links don't name a channel
  * reliably → null (the field asks for the @handle).
  */

@@ -75,7 +75,7 @@ export type ContentRule = {
   added_at?: string | null;
 };
 
-/** URL slug from a client name: "All The Best Co." → "all-the-best-co". */
+/** URL slug from a client name: "Bright Days Co." → "bright-days-co". */
 export function slugify(name: string): string {
   const s = name
     .normalize("NFKD")
@@ -95,7 +95,7 @@ export function uniqueSlug(base: string, taken: readonly string[]): string {
   for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-/** The site's host without www, for "already used by" checks: "https://www.OBUhealth.com/x" → "obuhealth.com". */
+/** The site's host without www, for "already used by" checks: "https://www.AcmeHealth.com/x" → "acmehealth.com". */
 export function siteHost(input: string | null | undefined): string | null {
   const raw = input?.trim();
   if (!raw) return null;
@@ -266,7 +266,7 @@ const FILLER = new Set(["the", "and", "of", "a", "an", "co", "inc", "llc", "ltd"
 
 /**
  * Initials for a new client's mark: the first letters of its first two meaningful words ("All The Best
- * Co" → "AB", "OBU Health" → "OH"), else the first two letters ("Baskits" → "BA"). Saved on the client.
+ * Co" → "AB", "Acme Health" → "AH"), else the first two letters ("Bramble" → "BR"). Saved on the client.
  */
 export function initialsFor(name: string): string {
   const words = name

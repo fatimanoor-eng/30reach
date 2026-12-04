@@ -61,11 +61,8 @@ export function TestPullPage() {
     },
   });
 
-  // Default target: Hims (agreed test: Hims Instagram, 4 credits) until you pick another brand.
-  const competitorId =
-    pickedId ||
-    (competitors.data?.find((c) => c.name === "Hims") ?? competitors.data?.[0])?.id ||
-    "";
+  // Default target: the first competitor (Instagram, about 4 credits) until you pick another brand.
+  const competitorId = pickedId || competitors.data?.[0]?.id || "";
 
   const running = useQuery({
     queryKey: ["running-pull", client.data?.id],

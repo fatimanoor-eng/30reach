@@ -29,7 +29,9 @@ export function BrandInAction({ brandName }: { brandName: string }) {
   const self = brands.data?.find((c) => c.is_self);
   const studio = useClientPosts(clientId);
   const own = self ? (posts.data ?? []).filter((p) => p.competitor_id === self.id) : [];
-  const tiles = inActionTiles(own, studio.data ?? [], 5);
+  // Archived Studio posts (4 Dec) leave the lists, this one too.
+  const made = (studio.data ?? []).filter((v) => !v.archived_at);
+  const tiles = inActionTiles(own, made, 5);
   const thumbs = useThumbnails(
     tiles.flatMap((t) =>
       t.kind === "own" && t.post.thumbnail_path ? [t.post.thumbnail_path] : [],

@@ -101,7 +101,7 @@ export function planEvents(
 
 /**
  * The "30reach looked at" chips, from code facts (never the model). `period`: "December", "the next 30 days".
- * B5: without a saved pull the plan comes from the brand, so the first chip says so (`client`: "OBU Health").
+ * B5: without a saved pull the plan comes from the brand, so the first chip says so (`client`: "Acme Health").
  */
 export function factChips(facts: PlanFacts, period: string, client = "the client"): string[] {
   const basis =

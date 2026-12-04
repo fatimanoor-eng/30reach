@@ -13,7 +13,7 @@ export const EVENT_KINDS: EventKind[] = ["holiday", "health", "marketing"];
 
 /**
  * Whose calendar it is (Slice 17e): holidays and marketing dates for the client's country; health
- * months only for clients that have them on (health brands). Defaults = OBU (US, health months on).
+ * months only for clients that have them on (health brands). Defaults = US, health months on.
  */
 export type EventRules = { country: string; healthMonths: boolean };
 export const DEFAULT_EVENT_RULES: EventRules = { country: "US", healthMonths: true };

@@ -173,7 +173,7 @@ export function toVisual(
 
 /**
  * Alt text written from what the slide shows (19b: "Black slide with white text: Myth vs fact, GLP-1 is a
- * shortcut. OBU logo top left."): its colours, its words in reading order, the photo and the logo.
+ * shortcut. Client logo top left."): its colours, its words in reading order, the photo and the logo.
  */
 export function altText(spec: VisualSpec, index: number, measure: Measure): string {
   const v = toVisual(spec, index);
@@ -241,7 +241,7 @@ const FORMAT_WORDS: Record<string, string> = {
 };
 
 /**
- * "Hims’s carousels get 2.1× more engagement than its other posts." Built in code from the latest pull: the
+ * "Brand A’s carousels get 2.1× more engagement than its other posts." Built in code from the latest pull: the
  * competitor whose posts in this format (on this platform) beat its own other posts by the most (≥ 2 posts
  * of each), with its best such post as the example. No pull or nothing comparable → the brand's own reason.
  */

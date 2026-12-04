@@ -49,7 +49,7 @@ export const pageCredits = (platform: Platform) =>
   platform === "x" ? X_CREDITS_PER_PAGE : platform === "youtube" ? 0 : CREDITS_PER_PAGE;
 export const PAGE_CAP = 4; // per brand × platform task
 export const TEST_PAGE_CAP = 2;
-/** LinkedIn pages hold up to 50 posts (~a year for Hims & Hers), so 2 pages always cover 30 days. */
+/** LinkedIn pages hold up to 50 posts (~a year for a big brand), so 2 pages always cover 30 days. */
 export const LINKEDIN_PAGE_CAP = 2;
 /**
  * Facebook pages hold only 3 posts (provider limit), so a busy brand needs ~10–12 pages for 30 days.
@@ -978,7 +978,7 @@ export type RunningPull = {
 
 /**
  * A pull is already running somewhere? Same client → follow it (`running` + its id, as before).
- * Another client → `other_running` with that client's name ("OBU is pulling right now. Try again in a few
+ * Another client → `other_running` with that client's name ("Acme is pulling right now. Try again in a few
  * minutes."): Firecrawl's free plan rate-limits parallel pulls. Null = free to start.
  */
 export function runningConflict(running: RunningPull, clientId: string) {

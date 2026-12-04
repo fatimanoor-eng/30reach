@@ -5,7 +5,7 @@ import type { Pending, PhotoSource, ScanFound, ScanNotes, ScanStep } from "./bra
 export type ScanOwner = {
   id: string;
   slug: string;
-  /** "OBU" in "Blip’s reading OBU’s brand…". */
+  /** "Acme" in "Blip’s reading Acme’s brand…". */
   shortName: string;
   website: string | null;
   instagram: string | null;

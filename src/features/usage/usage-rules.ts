@@ -256,7 +256,7 @@ const KIND_LABEL: Record<UsageWeekRow["kind"], string> = {
 };
 
 /**
- * Tooltip (17 / M20): "All The Best Co · week of 24 Nov" + "75 credits · 1 pull (64) + scan (11)".
+ * Tooltip (17 / M20): "Acme Health · week of 24 Nov" + "75 credits · 1 pull (64) + scan (11)".
  * Scans and competitor searches are one "scan"; pulls say how many.
  */
 export function tooltipLines(

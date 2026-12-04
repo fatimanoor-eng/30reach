@@ -39,6 +39,8 @@ export type VisualRow = {
   changes_at?: string | null;
   changes_note?: string | null;
   created_by?: string | null;
+  /** 4 Dec: a posted post can be archived (hidden from the lists; the Posts view's Archived filter). */
+  archived_at?: string | null;
   /** S4 (3 Dec): who approved it, when, and their note (19k). Missing before the migration. */
   approved_by?: string | null;
   approved_at?: string | null;
