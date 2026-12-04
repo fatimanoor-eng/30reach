@@ -1,6 +1,6 @@
 import { displayName } from "../../lib/names";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
@@ -38,6 +38,8 @@ import {
   targetNoun,
 } from "./competitor-rules";
 import { CompetitorPanel } from "./CompetitorPanel";
+import { FindCompetitors } from "./FindCompetitors";
+import { useTrackedPlatforms } from "../../lib/useClientPlatforms";
 import { removeCompetitor } from "./competitors-api";
 
 const handleKey = (p: Platform) => TARGET_KEY[p];
@@ -72,6 +74,10 @@ export function CompetitorsPage() {
   const list = competitors.data ?? [];
   const editId = params.get("edit");
   const adding = params.get("add") === "1";
+  // 4 Dec: Find competitors (`?find=1`, Overview's empty state links here).
+  const finding = params.get("find") === "1" && !adding && !editId;
+  const tracked = useTrackedPlatforms();
+  const empty = !!competitors.data && list.length === 0;
   const editing = editId ? (list.find((c) => c.id === editId) ?? null) : null;
   const focusParam = params.get("focus");
   const focus = isPlatform(focusParam) ? focusParam : undefined;
@@ -121,12 +127,24 @@ export function CompetitorsPage() {
           : "Changes apply on the next Refresh."
       }
       actions={
-        <Button
-          icon={<Plus size={16} aria-hidden="true" />}
-          onClick={() => openPanel({ add: "1" })}
-        >
-          Add competitor
-        </Button>
+        // No competitors yet: the empty state below carries the actions (Find competitors first).
+        empty ? undefined : (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              icon={<Search size={16} aria-hidden="true" />}
+              onClick={() => openPanel({ find: "1" })}
+            >
+              Find competitors
+            </Button>
+            <Button
+              icon={<Plus size={16} aria-hidden="true" />}
+              onClick={() => openPanel({ add: "1" })}
+            >
+              Add competitor
+            </Button>
+          </div>
+        )
       }
     />
   );
@@ -270,9 +288,21 @@ export function CompetitorsPage() {
         <Card>
           <EmptyState
             label="No brands yet"
-            title="Add the competitors to follow"
-            text="Each brand needs an Instagram, TikTok or X handle or a LinkedIn or Facebook page. 30reach checks it when you save."
-            actions={<Button onClick={() => openPanel({ add: "1" })}>Add competitor</Button>}
+            title="Find the competitors to follow"
+            text="Blip searches the web for brands like this client and you tick the ones to track. Or add one by hand: each needs an Instagram, TikTok or X handle or a LinkedIn or Facebook page."
+            actions={
+              <>
+                <Button
+                  icon={<Search size={16} aria-hidden="true" />}
+                  onClick={() => openPanel({ find: "1" })}
+                >
+                  Find competitors
+                </Button>
+                <Button variant="secondary" onClick={() => openPanel({ add: "1" })}>
+                  Add by hand
+                </Button>
+              </>
+            }
           />
         </Card>
       ) : (
@@ -371,6 +401,17 @@ export function CompetitorsPage() {
             focus={focus}
           />
         )}
+      </ModalPresence>
+
+      <ModalPresence open={finding}>
+        <FindCompetitors
+          open={finding}
+          onClose={closePanel}
+          onAddByHand={() => openPanel({ add: "1" })}
+          client={client.data}
+          competitors={list}
+          platforms={tracked}
+        />
       </ModalPresence>
 
       <ConfirmDialog

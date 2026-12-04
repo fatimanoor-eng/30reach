@@ -61,6 +61,12 @@ export type Suggestion = {
   followers?: SnippetFollowers | null;
 };
 
+/**
+ * The cost line before discovery runs (Add client's Website step, Competitors › Find competitors): the site
+ * (1), the searches (≈ 6–11) and the top rivals' home pages (1 each, up to 8). Discovery 2.0, was 10–12.
+ */
+export const DISCOVERY_COST = "About 15–18 Firecrawl credits";
+
 /** At most this many closest rivals ticked by default: same business model with at least one account. */
 export const PRE_TICKED = 4;
 
@@ -305,12 +311,20 @@ export function reviewDefaults(
     healthMonths: scan.healthMonths,
     rules: scan.rules.map((r) => ({ ...r, source: "blip" as const })),
     platforms: [...site, ...team],
-    competitors: [
-      ...preTicked(suggestions),
-      // Big in your space: unticked; their pages are read only if someone ticks them.
-      ...big.map((s) => draftOf(s, "big", false)),
-    ],
+    competitors: competitorDefaults(suggestions, big),
   };
+}
+
+/** Review's competitor rows: closest rivals (the strongest pre-ticked), then Big in your space. */
+export function competitorDefaults(
+  suggestions: readonly Suggestion[],
+  big: readonly Suggestion[] = [],
+): CompetitorDraft[] {
+  return [
+    ...preTicked(suggestions),
+    // Big in your space: unticked; their pages are read only if someone ticks them.
+    ...big.map((s) => draftOf(s, "big", false)),
+  ];
 }
 
 function preTicked(suggestions: readonly Suggestion[]): CompetitorDraft[] {
@@ -409,7 +423,7 @@ export function platformRowsForCreate(d: ReviewDraft, parse: ParseAccount) {
 }
 
 /** competitors rows for the ticked suggestions (+ added by hand): accounts found on their site, or typed. */
-export function competitorRowsForCreate(d: ReviewDraft, parse: ParseAccount) {
+export function competitorRowsForCreate(d: Pick<ReviewDraft, "competitors">, parse: ParseAccount) {
   const seen = new Set<string>();
   const rows: {
     name: string;
@@ -468,7 +482,17 @@ export function reviewErrors(d: ReviewDraft, parse: ParseAccount): string[] {
     )
       errs.push(`platform-${p.platform}`);
   }
-  for (const c of d.competitors) {
+  errs.push(...competitorErrors(d.competitors, parse));
+  return errs;
+}
+
+/** Ticked competitors' typed accounts that aren't valid (Review, Find competitors). */
+export function competitorErrors(
+  competitors: readonly CompetitorDraft[],
+  parse: ParseAccount,
+): string[] {
+  const errs: string[] = [];
+  for (const c of competitors) {
     if (!c.ticked) continue;
     for (const [p, v] of Object.entries(c.inputs) as [Platform, string][]) {
       if (v.trim() && parse(p, v).error) errs.push(`competitor-${c.key}-${p}`);

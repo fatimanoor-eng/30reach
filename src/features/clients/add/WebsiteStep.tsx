@@ -5,6 +5,8 @@ import { BlipIdle } from "../../../components/blip/BlipPoses";
 import { Button } from "../../../components/Button";
 import { clientPath } from "../../../lib/client-path";
 import { ArchivedSiteNote } from "./ArchivedSiteNote";
+import { DISCOVERY_COST } from "./add-client-rules";
+import { KnownCompetitorsField } from "./KnownCompetitorsField";
 import { siteHost } from "../../../lib/client-rules";
 import { formatNumber } from "../../../lib/format";
 import { useClients } from "../../../lib/useClient";
@@ -29,8 +31,6 @@ export function WebsiteStep({
 }) {
   const [value, setValue] = useState(initial);
   const [known, setKnown] = useState(initialKnown);
-  const knownId = useId();
-  const knownHint = useId();
   const [tried, setTried] = useState(false);
   const clients = useClients();
   const credits = useCredits();
@@ -111,29 +111,18 @@ export function WebsiteStep({
       ) : archivedOwner && host ? (
         <ArchivedSiteNote client={archivedOwner} host={host} className="mt-2 w-full text-left" />
       ) : null}
-      <div className="mt-5 w-full text-left">
-        <label htmlFor={knownId} className="mb-2 block ui-label text-muted">
-          Know any competitors already? (optional)
-        </label>
-        <input
-          id={knownId}
-          value={known}
-          onChange={(e) => setKnown(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && host && !takenBy) onScan(`https://${host}`, known.trim());
-          }}
-          placeholder="e.g. a brand name or website"
-          aria-describedby={knownHint}
-          autoCapitalize="none"
-          spellCheck={false}
-          maxLength={400}
-          className="min-h-11 w-full rounded-control border border-line bg-surface px-3.5 text-body outline-none placeholder:text-muted focus:border-ink"
-        />
-        <p id={knownHint} className="mt-1.5 text-small text-muted">
-          Names or websites, separated by commas. Blip starts from these.
-        </p>
-      </div>
-      <p className="mt-4 mono-label text-muted">About 15–18 Firecrawl credits{left}</p>
+      <KnownCompetitorsField
+        className="mt-5"
+        value={known}
+        onChange={setKnown}
+        onEnter={() => {
+          if (host && !takenBy) onScan(`https://${host}`, known.trim());
+        }}
+      />
+      <p className="mt-4 mono-label text-muted">
+        {DISCOVERY_COST}
+        {left}
+      </p>
       <button
         type="button"
         onClick={onManual}

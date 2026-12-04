@@ -100,7 +100,11 @@ export async function findCompetitor(
  */
 export async function suggestCompetitors(
   scanId: string,
-  scan: SiteScan,
+  /** The client's scan (Find competitors: the client's row when its site can't be read). */
+  scan: Pick<
+    SiteScan,
+    "name" | "website" | "industry" | "description" | "country" | "queries" | "scope"
+  >,
   /** Fix 2 Dec: competitors the team already knows (names or websites). */
   known?: string,
 ): Promise<

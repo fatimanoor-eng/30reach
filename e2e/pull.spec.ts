@@ -645,7 +645,7 @@ test("05d offers “See what’s new” once a previous real pull exists", async
   await expect(page).toHaveURL(/\/overview$/);
 });
 
-test("nothing to pull: first run says why and offers Add competitors", async ({ page }, info) => {
+test("nothing to pull: first run says why and offers Find competitors", async ({ page }, info) => {
   await setup(page);
   await page.route("**/rest/v1/competitors**", (r) => r.fulfill(json([])));
   await page.goto(appUrl("/overview"));
@@ -656,9 +656,10 @@ test("nothing to pull: first run says why and offers Add competitors", async ({ 
   await expect(pull).toHaveAccessibleDescription(
     "OBU Health has no competitors with accounts yet. Add one to run a pull.",
   );
-  await expect(page.getByRole("link", { name: "Add competitors" })).toHaveAttribute(
+  // 4 Dec: no competitors → Find competitors (opens the finder on the Competitors page).
+  await expect(page.getByRole("link", { name: "Find competitors" })).toHaveAttribute(
     "href",
-    "/c/obu-health/competitors?add=1",
+    "/c/obu-health/competitors?find=1",
   );
   await page.evaluate(() => document.fonts.ready);
   await noSidewaysScroll(page);

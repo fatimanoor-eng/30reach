@@ -88,14 +88,24 @@ export function FirstRun({
           {label}
         </Button>
         <Link
-          to={path(ready ? "/competitors" : "/competitors?add=1")}
+          to={path(
+            ready
+              ? "/competitors"
+              : readiness === "no_competitors"
+                ? "/competitors?find=1"
+                : "/competitors?add=1",
+          )}
           className={`inline-flex min-h-11 items-center rounded-control px-4 text-body-sm font-medium md:min-h-10 ${
             ready
               ? "border border-line bg-surface hover:bg-soft"
               : "bg-ink text-white hover:bg-sidebar-2"
           }`}
         >
-          {ready ? "Review competitors" : "Add competitors"}
+          {ready
+            ? "Review competitors"
+            : readiness === "no_competitors"
+              ? "Find competitors"
+              : "Add competitors"}
         </Link>
       </div>
       {!ready && !busy && (
