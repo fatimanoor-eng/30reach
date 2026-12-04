@@ -81,17 +81,24 @@ test("Platforms group (3 Dec): closed on Overview, open on a platform page; cred
   await expect(meter).toBeVisible();
   await expect(page.getByText(/resets/).filter({ visible: true })).toHaveCount(0);
   await expect(nav).toHaveScreenshot(`nav-platforms-${info.project.name}.png`);
+  // Opens and closes smoothly (200 ms); no animation with reduced motion.
+  const panel = page.locator(`#${await group.getAttribute("aria-controls")}`);
+  await expect(panel).toHaveCSS("transition-duration", "0.2s");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(panel).toHaveCSS("transition-property", "none");
 });
 
-test("brand pills: 3 max, selection carries from Instagram to TikTok", async ({ page }, info) => {
+test("brand pills: 4 max (2 on phones), selection carries from Instagram to TikTok", async ({
+  page,
+}, info) => {
   await ready(page, "/instagram");
   const pills = page.getByRole("group", { name: "Brands" });
-  for (const name of ["Hims", "Ro", "Hers"])
+  const phone = info.project.name === "mobile-390";
+  for (const name of phone ? ["Hims", "Ro"] : ["Hims", "Ro", "Hers", "Found"])
     await pills.getByRole("button", { name, exact: true }).click();
-  await expect(pills.getByRole("button", { name: "Found", exact: true })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  await expect(
+    pills.getByRole("button", { name: phone ? "Hers" : "LifeMD", exact: true }),
+  ).toHaveAttribute("aria-disabled", "true");
 
   // In-app navigation keeps the shared selection (a full reload would reset it).
   if (info.project.name === "mobile-390") {

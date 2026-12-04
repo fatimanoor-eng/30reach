@@ -502,12 +502,28 @@ test("06c / M06 compare two brands", async ({ page }, info) => {
 
 test("06c compare three brands", async ({ page }, info) => {
   const mobile = info.project.name === "mobile-390";
+  test.skip(mobile, "Phones compare two (3 Dec).");
   await setup(page);
   await ready(page, "/instagram");
   for (const b of ["Hims", "Ro", "Hers"]) await pill(page, b).click();
   await expect(page.getByText("Shared", { exact: true })).toBeVisible();
   await expect(page.getByText("Only Hers")).toBeVisible();
   await checks(page, mobile, "social-compare-3.png");
+});
+
+test("compare up to four on tablet and desktop, two on phones (3 Dec)", async ({ page }, info) => {
+  const mobile = info.project.name === "mobile-390";
+  await setup(page);
+  await ready(page, "/instagram");
+  const picks = mobile ? ["Hims", "Ro"] : ["Hims", "Ro", "Hers", "Found"];
+  for (const b of picks) await pill(page, b).click();
+  // One more is blocked, and says how many fit here.
+  await expect(pill(page, mobile ? "Hers" : "LifeMD")).toHaveAttribute("aria-disabled", "true");
+  if (mobile) return;
+  // 4th brand in B30 Fresh, its own "Only" column next to Shared.
+  await expect(page.getByText("Only Found")).toBeVisible();
+  await expect(page.getByText(/green = Found/)).toBeVisible();
+  await checks(page, mobile, "social-compare-4.png");
 });
 
 test("no pull yet", async ({ page }) => {

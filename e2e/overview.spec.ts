@@ -365,10 +365,14 @@ test("Top posts links open the platform page with all posts expanded", async ({ 
   const mobile = info.project.name === "mobile-390";
   await setup(page, [LATEST]);
   await ready(page, "/overview?days=7");
-  await page.getByRole("group", { name: "Brands" }).getByRole("button", { name: "Hims" }).click();
   const card = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Top posts", exact: true }) });
+  // 3 Dec: 6 on desktop, 3 on tablet and phones.
+  await expect(card.getByRole("article").filter({ visible: true })).toHaveCount(
+    info.project.name === "desktop-1440" ? 6 : 3,
+  );
+  await page.getByRole("group", { name: "Brands" }).getByRole("button", { name: "Hims" }).click();
   await expect(card.getByRole("button", { name: "Show less" })).toHaveCount(0);
   if (!mobile) {
     // Tablet/desktop: one "See all ▾" opens a menu of the client's platforms (5 links overflowed).

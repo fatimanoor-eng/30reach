@@ -909,9 +909,12 @@ test("Plan for: over 15 ideas come in two batches, the second waits out Groq's m
     .or(dialog.getByLabel("Number of ideas"))
     .fill("24");
   await expect(dialog.getByText(/writes them in two batches/)).toBeVisible();
-  await expect(dialog.getByText(/Waiting about 2 seconds for Groq/)).toBeVisible({
+  // 3 Dec: a live countdown (ring + seconds) instead of "about N seconds"; then it writes the rest by itself.
+  const waiting = dialog.getByTestId("plan-loading-line");
+  await expect(waiting).toContainText("Waiting for Groq, then writing the rest…", {
     timeout: 10_000,
   });
+  await expect(waiting).toContainText(/[12] s/);
   await expect(dialog.getByRole("heading", { name: "12 ideas for the next 30 days" })).toBeVisible({
     timeout: 15_000,
   });

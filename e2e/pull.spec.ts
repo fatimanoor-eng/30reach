@@ -248,6 +248,22 @@ test("05b / M04 pulling → 05c progress → 05d complete", async ({ page }, inf
     page.getByRole("button", { name: "Pulling… 42%" }).filter({ visible: true }),
   ).toBeVisible();
   await expect(page).toHaveScreenshot("pulling-button.png");
+  // The header Refresh (a page with its header, e.g. Instagram): the progress fills the button behind the
+  // label, inside its corners, no strip (3 Dec). Then back to Overview for the rest.
+  if (info.project.name !== "mobile-390") {
+    await page.getByRole("button", { name: "Platforms" }).filter({ visible: true }).click();
+    await page
+      .getByRole("link", { name: "Instagram", exact: true })
+      .filter({ visible: true })
+      .click();
+    const header = page.getByRole("button", { name: "Pulling… 42%" }).filter({ visible: true });
+    await expect(header).toBeVisible();
+    await expect(header).toHaveScreenshot("pulling-refresh-button.png");
+    await page
+      .getByRole("link", { name: "Overview", exact: true })
+      .filter({ visible: true })
+      .click();
+  }
 
   release();
   const toast = page.getByRole("status");

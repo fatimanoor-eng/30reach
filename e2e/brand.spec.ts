@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
@@ -1607,4 +1608,17 @@ test("Design DNA: written free from the homepage, shown on the Brand page", asyn
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(where).toHaveScreenshot(`brand-design-dna-${info.project.name}.png`);
+
+  // 3 Dec: the Design DNA as Markdown, copied or saved as a .md file.
+  const download = page.waitForEvent("download");
+  await where.getByRole("button", { name: "Download .md" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("30reach-obu-health-design-dna.md");
+  const md = readFileSync(await file.path(), "utf8");
+  expect(md).toMatch(/^# OBU Health · Design DNA\n\n/);
+  expect(md).toContain(DNA.summary);
+  expect(md).toContain("- No drop shadows");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await where.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(page.getByRole("status").getByText("Design DNA copied as Markdown")).toBeVisible();
 });
