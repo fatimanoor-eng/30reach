@@ -6,7 +6,12 @@ import { PLATFORM_FILL, PLATFORM_ICON, PLATFORM_NAME } from "../../lib/platforms
 import { type OverviewPost, postStats } from "../overview/metrics";
 import { useSaveAsIdea } from "./save-as-idea";
 
-const DOT: Record<CompareColor, string> = { ink: "bg-ink", pop: "bg-pop", blue: "bg-blue" };
+const DOT: Record<CompareColor, string> = {
+  ink: "bg-ink",
+  pop: "bg-pop",
+  blue: "bg-blue",
+  fresh: "bg-fresh",
+};
 const FORMAT_TAG: Record<string, string> = {
   reel: "Reel",
   carousel: "Carousel", // Facebook: "Album" (formatTag)

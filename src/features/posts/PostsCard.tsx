@@ -27,6 +27,7 @@ export function PostsCard({
   brands,
   desktop,
   collapsedCount,
+  desktopCount,
   mobileCount,
   newIds,
   colorFor,
@@ -46,6 +47,8 @@ export function PostsCard({
   desktop: "rows" | "grid";
   /** posts shown collapsed on tablet/desktop */
   collapsedCount: number;
+  /** Desktop (1200 px up) shows this many instead, rows only (Overview Top posts: 6, 3 Dec). */
+  desktopCount?: number;
   /** cards in the collapsed mobile scroller */
   mobileCount: number;
   newIds?: Set<string>;
@@ -80,14 +83,19 @@ export function PostsCard({
 
   const ranked = sortPosts(posts, "top");
   const all = expanded ? sortPosts(posts, sort) : [];
-  const collapsed = ranked.slice(0, Math.max(collapsedCount, mobileCount));
+  const wide = desktop === "rows" && desktopCount ? desktopCount : collapsedCount;
+  const collapsed = ranked.slice(0, Math.max(collapsedCount, wide, mobileCount));
   const visible = expanded ? all : collapsed;
   const thumbs = useThumbnails(
     visible.map((p) => p.thumbnail_path).filter((p): p is string => !!p),
   );
   const brandName = (id: string) => brands.find((b) => b.id === id)?.name ?? "Unknown brand";
   const canExpand =
-    !links && (expanded || posts.length > collapsedCount || posts.length > mobileCount);
+    !links &&
+    (expanded ||
+      posts.length > collapsedCount ||
+      posts.length > wide ||
+      posts.length > mobileCount);
 
   // Only on arrival (mount), not when "See all" is pressed on the page.
   const scrollOnArrival = useRef(scrollIntoViewOnMount);
@@ -188,9 +196,18 @@ export function PostsCard({
         ) : (
           <>
             {hideToggle && <div className="mb-3 flex justify-end md:-mt-1">{hideToggle}</div>}
-            {desktop === "rows"
-              ? rows(collapsed.slice(0, collapsedCount), "hidden md:block")
-              : grid(collapsed.slice(0, collapsedCount))}
+            {desktop === "rows" ? (
+              wide !== collapsedCount ? (
+                <>
+                  {rows(collapsed.slice(0, collapsedCount), "hidden md:block xl:hidden")}
+                  {rows(collapsed.slice(0, wide), "hidden xl:block")}
+                </>
+              ) : (
+                rows(collapsed.slice(0, collapsedCount), "hidden md:block")
+              )
+            ) : (
+              grid(collapsed.slice(0, collapsedCount))
+            )}
             {/* `relative` keeps absolutely positioned children (the sr-only "opens in a new tab"
                 labels) inside the scroller — otherwise they escape and widen the page. */}
             <div className="relative -mx-4 flex snap-x [scrollbar-width:none] gap-3 overflow-x-auto px-4 pb-1 md:hidden">

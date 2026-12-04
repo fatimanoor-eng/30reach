@@ -7,6 +7,8 @@ import { TurnError, type TurnInput, type TurnResult, turnErrorText, useSendTurn 
 export function useBlipSend(onDone: (r: TurnResult, input: TurnInput) => void) {
   const send = useSendTurn();
   const [wait, setWait] = useState<number | null>(null);
+  // The whole wait (the countdown ring is full at the start).
+  const [waitTotal, setWaitTotal] = useState(0);
   const [pending, setPending] = useState<TurnInput | null>(null);
   const [error, setError] = useState<string | null>(null);
   const last = useRef<TurnInput | null>(null);
@@ -26,7 +28,9 @@ export function useBlipSend(onDone: (r: TurnResult, input: TurnInput) => void) {
       },
       onError: (e) => {
         if (e instanceof TurnError && e.code === "rate_limited") {
-          setWait(Math.min(Math.max(e.retryAfter ?? 20, 3), 90));
+          const s = Math.min(Math.max(e.retryAfter ?? 20, 3), 90);
+          setWaitTotal(s);
+          setWait(s);
           return;
         }
         setError(turnErrorText(e));
@@ -51,6 +55,7 @@ export function useBlipSend(onDone: (r: TurnResult, input: TurnInput) => void) {
     busy: send.isPending || wait !== null,
     thinking: send.isPending,
     wait,
+    waitTotal,
     pending,
     error,
     retry: () => last.current && go(last.current),

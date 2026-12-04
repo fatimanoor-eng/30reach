@@ -7,8 +7,13 @@ import { formatCompact } from "../../lib/format";
 import { SMALL_SAMPLE, type BrandRef } from "../overview/metrics";
 import type { FormatCompareRow, HeadToHeadColumn, OverlapColumn } from "./social-metrics";
 
-const FILL: Record<CompareColor, string> = { ink: "bg-ink", pop: "bg-pop", blue: "bg-blue" };
-/** Selection order = compare colour order (ink, Pop, Blue), as on the pills. */
+const FILL: Record<CompareColor, string> = {
+  ink: "bg-ink",
+  pop: "bg-pop",
+  blue: "bg-blue",
+  fresh: "bg-fresh",
+};
+/** Selection order = compare colour order (ink, Pop, Blue, Fresh), as on the pills. */
 const colorAt = (i: number) => COMPARE_COLORS[i] ?? "ink";
 
 function Dot({ color }: { color: CompareColor }) {
@@ -168,7 +173,7 @@ export function FormatsSideBySideCard({
 }) {
   const max = Math.max(...rows.flatMap((r) => r.values.map((v) => v.typical)), 0.0001);
   const legend = brands
-    .map((b, i) => `${["Ink", "pink", "blue"][i] ?? "Ink"} = ${b.name}`)
+    .map((b, i) => `${["Ink", "pink", "blue", "green"][i] ?? "Ink"} = ${b.name}`)
     .join(", ");
   return (
     <Card title="Formats, side by side" className="flex flex-col">
@@ -215,7 +220,7 @@ export function FormatsSideBySideCard({
   );
 }
 
-/** Hashtags: who uses what (06c). 2 brands: Only A · Both · Only B. 3 brands: Only A/B/C · Shared. */
+/** Hashtags: who uses what (06c). 2 brands: Only A · Both · Only B. 3–4 brands: Only each · Shared. */
 export function HashtagOverlapCard({
   columns,
   brands,
@@ -227,14 +232,14 @@ export function HashtagOverlapCard({
   return (
     <Card title="Hashtags: who uses what" className="flex flex-col">
       <div
-        className={`grid grid-cols-[minmax(0,1fr)] gap-3 ${columns.length === 3 ? "md:grid-cols-3" : "md:grid-cols-2"}`}
+        className={`grid grid-cols-[minmax(0,1fr)] gap-3 ${columns.length === 3 ? "md:grid-cols-3" : columns.length > 3 ? "md:grid-cols-2 xl:grid-cols-3" : "md:grid-cols-2"}`}
       >
         {columns.map((col) => {
           const shared = col.brandIds.length > 1;
           return (
             <div
               key={col.key}
-              className={`self-start rounded-control border border-line p-3 ${shared ? "bg-soft" : ""}`}
+              className={`self-start rounded-control border border-line p-3 ${shared ? "bg-soft" : ""} ${shared && columns.length > 4 ? "md:col-span-2" : ""}`}
             >
               <p className="mb-2 flex items-center gap-1.5 text-small">
                 {col.brandIds.map((id) => (

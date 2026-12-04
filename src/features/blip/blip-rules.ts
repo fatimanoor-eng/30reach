@@ -565,6 +565,9 @@ export type Message =
       status: "pending";
       /** Waiting out a rate limit before the one automatic retry ("One sec, catching my breath…"). */
       breather?: boolean;
+      /** When the automatic retry goes (ms since epoch) and the whole wait in seconds: the countdown (3 Dec). */
+      waitUntil?: number;
+      waitTotal?: number;
     }
   | {
       id: number;

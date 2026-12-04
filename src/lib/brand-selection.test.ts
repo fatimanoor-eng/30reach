@@ -6,7 +6,7 @@ describe("brand selection rules", () => {
     expect(selectionMode([])).toBe("all");
   });
 
-  it("one pill = single brand, two or three = compare", () => {
+  it("one pill = single brand, two to four = compare", () => {
     expect(selectionMode(["hims"])).toBe("single");
     expect(selectionMode(["hims", "ro"])).toBe("compare");
     expect(selectionMode(["hims", "ro", "hers"])).toBe("compare");
@@ -16,18 +16,27 @@ describe("brand selection rules", () => {
     expect(toggleBrand(["hims", "ro"], "hims")).toEqual(["ro"]);
   });
 
-  it("blocks a 4th brand and returns the same selection", () => {
-    const three = ["hims", "ro", "hers"];
-    expect(toggleBrand(three, "found")).toBe(three);
-    expect(isBlocked(three, "found")).toBe(true);
-    expect(isBlocked(three, "ro")).toBe(false);
+  it("compares up to 4 on tablet and desktop: a 5th is blocked (same selection back)", () => {
+    const four = ["hims", "ro", "hers", "ww"];
+    expect(toggleBrand(["hims", "ro", "hers"], "ww")).toEqual(four);
+    expect(toggleBrand(four, "found")).toBe(four);
+    expect(isBlocked(four, "found")).toBe(true);
+    expect(isBlocked(four, "ro")).toBe(false);
   });
 
-  it("assigns compare colours in selection order: ink, pop, blue", () => {
-    const sel = ["ro", "hims", "hers"];
+  it("phones compare 2: a 3rd is blocked", () => {
+    const two = ["hims", "ro"];
+    expect(toggleBrand(two, "hers", 2)).toBe(two);
+    expect(isBlocked(two, "hers", 2)).toBe(true);
+    expect(isBlocked(two, "hers")).toBe(false);
+  });
+
+  it("assigns compare colours in selection order: ink, pop, blue, fresh", () => {
+    const sel = ["ro", "hims", "hers", "ww"];
     expect(compareColor(sel, "ro")).toBe("ink");
     expect(compareColor(sel, "hims")).toBe("pop");
     expect(compareColor(sel, "hers")).toBe("blue");
+    expect(compareColor(sel, "ww")).toBe("fresh");
     expect(compareColor(sel, "found")).toBeNull();
   });
 

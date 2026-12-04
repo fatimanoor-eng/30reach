@@ -1,11 +1,5 @@
 import { Check, Plus } from "lucide-react";
-import {
-  type Brand,
-  compareColor,
-  isBlocked,
-  MAX_COMPARE,
-  type CompareColor,
-} from "../lib/brand-selection";
+import { type Brand, compareColor, isBlocked, type CompareColor } from "../lib/brand-selection";
 import { useBrandSelection } from "../lib/brand-selection-context";
 import { Avatar } from "./Avatar";
 import { BrandAvatar } from "./BrandAvatar";
@@ -13,10 +7,11 @@ import { Tooltip } from "./Tooltip";
 import { YouPill } from "./YouPill";
 
 /** Avatar colour on a lit (ink) pill = the brand's compare colour. 1st is ink, so its avatar is white. */
-const avatarTone: Record<CompareColor, "white" | "pop" | "blue"> = {
+const avatarTone: Record<CompareColor, "white" | "pop" | "blue" | "fresh"> = {
   ink: "white",
   pop: "pop",
   blue: "blue",
+  fresh: "fresh",
 };
 
 /**
@@ -35,7 +30,7 @@ const pillOn = "border-ink bg-ink text-white";
  * Mobile: one row that scrolls sideways. Tablet/desktop: wraps.
  */
 export function BrandPills({ brands }: { brands: Brand[] }) {
-  const { selected, toggle, clear } = useBrandSelection();
+  const { selected, max, toggle, clear } = useBrandSelection();
   const all = selected.length === 0;
 
   return (
@@ -57,12 +52,12 @@ export function BrandPills({ brands }: { brands: Brand[] }) {
 
       {brands.map((brand) => {
         const color = compareColor(selected, brand.id);
-        const blocked = isBlocked(selected, brand.id);
+        const blocked = isBlocked(selected, brand.id, max);
         return (
           <Tooltip
             key={brand.id}
             enabled={blocked}
-            content={`Compare up to ${MAX_COMPARE} brands`}
+            content={`Compare up to ${max} brands`}
             className="shrink-0"
           >
             {(tip) => (

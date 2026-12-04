@@ -1,6 +1,11 @@
+import { Copy, Download } from "lucide-react";
 import { Button } from "../../components/Button";
+import { useToast } from "../../components/toast-context";
+import { useClient } from "../../lib/useClient";
+import { saveFile } from "../studio/render/download";
 import type { Brand } from "./brand-rules";
 import { type DesignDna, dnaErrorText, radiusLabel, roleLine } from "./dna-api";
+import { dnaFileName, dnaMarkdown } from "./dna-markdown";
 
 /**
  * Design DNA (2 Dec 2026, item 6): the brand's design rules beyond colours and fonts. Built from the Brand
@@ -151,6 +156,8 @@ export function DesignDnaBody({
         </figure>
       )}
 
+      <DnaExport dna={dna} brand={brand} />
+
       <p className="text-small text-muted">
         Written by Blip from{" "}
         {[
@@ -162,6 +169,49 @@ export function DesignDnaBody({
           .join(", ")}
         . {!!error && !writing && <span className="text-spark-text">{dnaErrorText(error)} </span>}
       </p>
+    </div>
+  );
+}
+
+/** 3 Dec: the Design DNA as Markdown, to copy or save (for docs, Figma notes or another AI tool). */
+function DnaExport({ dna, brand }: { dna: DesignDna; brand: Brand }) {
+  const client = useClient();
+  const toast = useToast();
+  const markdown = () =>
+    dnaMarkdown(dna, {
+      brandName: client.data?.short_name?.trim() || client.data?.name || "Brand",
+      palette: brand.palette,
+      fonts: brand.fonts,
+    });
+  const action =
+    "inline-flex min-h-11 items-center gap-1.5 text-body-sm font-medium hover:underline md:min-h-8";
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-line pt-4">
+      <button
+        type="button"
+        className={action}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(markdown());
+            toast.show({ title: "Design DNA copied as Markdown", pose: "success" });
+          } catch {
+            toast.show({ title: "Couldn’t copy. Try Download .md instead.", pose: "error" });
+          }
+        }}
+      >
+        <Copy size={16} aria-hidden="true" />
+        Copy
+      </button>
+      <button
+        type="button"
+        className={action}
+        onClick={() =>
+          saveFile(markdown(), dnaFileName(client.data?.slug), "text/markdown;charset=utf-8")
+        }
+      >
+        <Download size={16} aria-hidden="true" />
+        Download .md
+      </button>
     </div>
   );
 }

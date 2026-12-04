@@ -19,7 +19,12 @@ export const RATE_HELP =
 const times = (n: number | null) =>
   n === null ? "—" : `${n >= 10 ? Math.round(n) : n.toFixed(1)}×`;
 
-const FILL: Record<CompareColor, string> = { ink: "bg-ink", pop: "bg-pop", blue: "bg-blue" };
+const FILL: Record<CompareColor, string> = {
+  ink: "bg-ink",
+  pop: "bg-pop",
+  blue: "bg-blue",
+  fresh: "bg-fresh",
+};
 const MOBILE_ROWS = 4;
 
 /**

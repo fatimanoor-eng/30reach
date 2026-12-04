@@ -1,3 +1,4 @@
+import { WaitCountdown } from "../../components/WaitCountdown";
 import { addDays, format } from "date-fns";
 import { ArrowUp, CalendarDays, Image as ImageIcon, Sparkles, Upload, X } from "lucide-react";
 import {
@@ -49,6 +50,7 @@ export function BlipComposer({
   onSend,
   busy,
   wait,
+  waitTotal,
   onCancelWait,
   autoFocus = false,
   large = false,
@@ -60,6 +62,8 @@ export function BlipComposer({
   busy: boolean;
   /** Seconds left before a rate-limited message is sent again; null when not waiting. */
   wait: number | null;
+  /** The whole wait, for the countdown ring (3 Dec). */
+  waitTotal?: number;
   onCancelWait: () => void;
   autoFocus?: boolean;
   large?: boolean;
@@ -166,7 +170,10 @@ export function BlipComposer({
       )}
       {wait !== null && (
         <p role="status" className="mt-2 flex items-center gap-3 px-1 text-small text-muted">
-          Blip needs a moment (Groq’s per-minute limit). Sending again in {wait} s.
+          <span>
+            Blip needs a moment (Groq’s per-minute limit). Sending again in{" "}
+            <WaitCountdown seconds={wait} total={waitTotal ?? wait} className="align-middle" />
+          </span>
           <button type="button" onClick={onCancelWait} className="font-medium text-ink underline">
             Cancel
           </button>

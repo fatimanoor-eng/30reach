@@ -6,8 +6,9 @@ import { percentOf, usePull } from "./pull-context";
 const RING = 2 * Math.PI * 20; // circumference for r = 20 in a 44 × 44 box
 
 /**
- * Refresh (04 header). Tablet/desktop: "Refresh" → "Pulling… 58%" with a yellow bar along the bottom
- * (05c) → "Resume pull · 58%". Mobile (M02): round button with a progress ring (M04 annotation).
+ * Refresh (04 header). Tablet/desktop: "Refresh" → "Pulling… 58%" with the progress filling the button
+ * behind the label (05c; 3 Dec) → "Resume pull · 58%". Mobile (M02): round button with a progress ring
+ * (M04 annotation).
  * Click while pulling reopens the 05b card.
  */
 export function RefreshButton() {
@@ -39,20 +40,21 @@ export function RefreshButton() {
         <Button
           onClick={pull.onRefreshClick}
           disabled={disabled}
-          icon={icon(16)}
+          icon={<span className="relative z-10 inline-flex">{icon(16)}</span>}
           title={why}
           aria-description={why}
           className="relative overflow-hidden"
         >
-          {label}
+          {/* 3 Dec: the progress fills the button behind the label (white at 20% on ink), clipped by its corners;
+              no strip along the bottom. */}
           {active && (
-            <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.75 bg-sidebar-2">
-              <span
-                className="block h-full bg-flash transition-[width] duration-500"
-                style={{ width: `${pct}%` }}
-              />
-            </span>
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 bg-white/20 transition-[width] duration-500 ease-out motion-reduce:transition-none"
+              style={{ width: `${pct}%` }}
+            />
           )}
+          <span className="relative z-10">{label}</span>
         </Button>
       </span>
 

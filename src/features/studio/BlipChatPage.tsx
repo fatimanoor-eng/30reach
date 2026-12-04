@@ -480,6 +480,7 @@ function BlipChatPage() {
             onSend={send}
             busy={blip.busy}
             wait={blip.wait}
+            waitTotal={blip.waitTotal}
             onCancelWait={blip.cancel}
           />
         </div>

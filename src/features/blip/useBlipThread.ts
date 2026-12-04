@@ -187,9 +187,18 @@ export function useBlipThread(clientId: string | undefined) {
       }
       const history = historyFrom(current);
       const light = isLightQuestion(q, names);
-      const setBreather = (breather: boolean) =>
+      const setBreather = (breather: boolean, seconds?: number) =>
         setMessages((m) =>
-          m.map((x) => (x.id === id && x.status === "pending" ? { ...x, breather } : x)),
+          m.map((x) =>
+            x.id === id && x.status === "pending"
+              ? {
+                  ...x,
+                  breather,
+                  waitUntil: breather && seconds ? Date.now() + seconds * 1000 : undefined,
+                  waitTotal: breather ? seconds : undefined,
+                }
+              : x,
+          ),
         );
       setMessages((m) => [...m, { id, question: q, status: "pending" }]);
       try {
@@ -198,7 +207,7 @@ export function useBlipThread(clientId: string | undefined) {
             setBreather(false);
             return askBlip(clientId, q, history, light, blipDays);
           },
-          { onWait: () => setBreather(true) },
+          { onWait: (seconds) => setBreather(true, seconds) },
         );
         setMessages((m) =>
           m.map((x) =>

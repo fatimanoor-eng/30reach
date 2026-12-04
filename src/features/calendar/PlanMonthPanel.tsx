@@ -1,3 +1,5 @@
+import { WaitCountdown } from "../../components/WaitCountdown";
+import { useSecondsLeft } from "../../components/useSecondsLeft";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "../../components/Checkbox";
 import { useEffect, useRef, useState } from "react";
@@ -97,6 +99,8 @@ export function PlanMonthPanel({
   const count = chosen ?? suggestion.count;
   // "Writing ideas 16–30…" while a second batch is on its way (or waiting for Groq).
   const [progress, setProgress] = useState<string | null>(null);
+  // Groq's per-minute limit between batches (3 Dec): the countdown until the rest is written.
+  const [planWait, setPlanWait] = useState<{ until: number; total: number } | null>(null);
   const plan = useQuery({
     queryKey: ["plan-month", clientId, range.from, range.to, round, count, platforms.join(",")],
     enabled: open && eventsReady && postsSettled,
@@ -126,8 +130,10 @@ export function PlanMonthPanel({
             break; // keep what the first batch found
           }
           const wait = Math.min(BATCH_WAIT_MAX_S, err.retryAfter ?? 60);
-          setProgress(`Waiting about ${wait} seconds for Groq, then writing the rest…`);
+          setProgress("Waiting for Groq, then writing the rest…");
+          setPlanWait({ until: Date.now() + wait * 1000, total: wait });
           await sleep(wait * 1000);
+          setPlanWait(null);
           setProgress(`Writing ideas ${all[0].ideas.length + 1}–${count}…`);
           try {
             all.push(await call());
@@ -137,6 +143,7 @@ export function PlanMonthPanel({
         }
       }
       setProgress(null);
+      setPlanWait(null);
       return {
         from: range.from,
         to: range.to,
@@ -415,6 +422,7 @@ export function PlanMonthPanel({
           <PlanLoading
             period={period}
             progress={progress}
+            wait={planWait}
             hasPull={!!saved.data?.latest || !saved.isFetched}
           />
         )}
@@ -491,13 +499,16 @@ export function PlanMonthPanel({
 function PlanLoading({
   period,
   progress,
+  wait,
   hasPull,
 }: {
   period: string;
   progress: string | null;
+  wait: { until: number; total: number } | null;
   hasPull: boolean;
 }) {
   const lines = planLoadingLines(period, hasPull);
+  const left = useSecondsLeft(wait?.until);
   const [i, setI] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => setI((n) => (n + 1) % lines.length), PLAN_LINE_MS);
@@ -508,6 +519,12 @@ function PlanLoading({
       <BlipScanning className="h-14 w-auto shrink-0" />
       <p className="text-body-sm text-muted" data-testid="plan-loading-line">
         {progress ?? lines[i]}
+        {wait && left !== null && (
+          <>
+            {" "}
+            <WaitCountdown seconds={left} total={wait.total} className="align-middle" />
+          </>
+        )}
       </p>
     </div>
   );

@@ -11,6 +11,7 @@ import { useCurrentUser } from "../lib/auth/useCurrentUser";
 import { useClientPath } from "../lib/useClient";
 import { creditsSummary, useCredits } from "../lib/useCredits";
 import { RailClientSwitcher } from "./ClientSwitcher";
+import { Collapse } from "../components/Collapse";
 import { navEntries, type NavItem } from "./nav";
 import { useNavSections, usePlatformsGroup } from "./useNav";
 
@@ -99,14 +100,11 @@ export function IconRail({
                       </button>
                     )}
                   </Tooltip>
-                  {platforms.open && (
-                    <ul
-                      id={groupId}
-                      className="flex flex-col items-center gap-1 rounded-control bg-sidebar-2/40 py-1"
-                    >
+                  <Collapse open={platforms.open} id={groupId} innerClassName="-mx-3 px-3">
+                    <ul className="flex flex-col items-center gap-1 rounded-control bg-sidebar-2/40 py-1">
                       {e.items.map(link)}
                     </ul>
-                  )}
+                  </Collapse>
                 </li>
               ),
             )}

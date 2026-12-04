@@ -11,6 +11,7 @@ import { useCurrentUser } from "../lib/auth/useCurrentUser";
 import { SidebarClientSwitcher } from "./ClientSwitcher";
 import { useClientPath } from "../lib/useClient";
 import { useCredits } from "../lib/useCredits";
+import { Collapse } from "../components/Collapse";
 import { navEntries, type NavItem } from "./nav";
 import { useNavSections, usePlatformsGroup } from "./useNav";
 
@@ -84,11 +85,9 @@ export function Sidebar({
                         className={`ml-auto transition-transform motion-reduce:transition-none ${platforms.open ? "rotate-180" : ""}`}
                       />
                     </button>
-                    {platforms.open && (
-                      <ul id={groupId} className="mt-0.5 flex flex-col gap-0.5 pl-4">
-                        {e.items.map(link)}
-                      </ul>
-                    )}
+                    <Collapse open={platforms.open} id={groupId}>
+                      <ul className="mt-0.5 flex flex-col gap-0.5 pl-4">{e.items.map(link)}</ul>
+                    </Collapse>
                   </li>
                 ),
               )}

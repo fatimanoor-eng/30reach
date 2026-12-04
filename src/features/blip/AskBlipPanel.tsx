@@ -1,3 +1,5 @@
+import { WaitCountdown } from "../../components/WaitCountdown";
+import { useSecondsLeft } from "../../components/useSecondsLeft";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronLeft, Info, Send, Square } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -264,7 +266,12 @@ export function AskBlipPanel({
                   (m.breather ? (
                     <p className="flex items-center gap-2.5 text-small text-muted">
                       <BlipThinking className="h-8 w-auto shrink-0" />
-                      {BREATHER_TEXT}
+                      <span>
+                        {BREATHER_TEXT}{" "}
+                        {m.waitUntil && m.waitTotal ? (
+                          <BreatherCountdown until={m.waitUntil} total={m.waitTotal} />
+                        ) : null}
+                      </span>
                     </p>
                   ) : (
                     <BlipSays typing>
@@ -776,5 +783,16 @@ function CaptionDraft({ text, n }: { text: string; n: number }) {
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
+  );
+}
+
+/** Rate-limit wait (3 Dec): asking again by itself in N s, with the countdown ring. */
+function BreatherCountdown({ until, total }: { until: number; total: number }) {
+  const left = useSecondsLeft(until);
+  if (left === null) return null;
+  return (
+    <span className="whitespace-nowrap">
+      Asking again in <WaitCountdown seconds={left} total={total} className="align-middle" />
+    </span>
   );
 }

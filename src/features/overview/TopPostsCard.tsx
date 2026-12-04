@@ -14,8 +14,8 @@ const link =
   "inline-flex min-h-11 items-center gap-1 text-body-sm whitespace-nowrap text-blue hover:underline md:min-h-6";
 
 /**
- * Top posts (04 / M02): top 3 rows on tablet/desktop, 6 sideways cards on mobile, ranked by likes +
- * comments. Never expands here: each platform's "All … posts" opens that platform page with Top posts
+ * Top posts (04 / M02): top 6 rows on desktop, 3 on tablet, 3 sideways cards on phones (3 Dec), ranked
+ * by likes + comments. Never expands here: each platform's "All … posts" opens that platform page with Top posts
  * expanded (?posts=all), keeping the date range and brand selection. Only platforms a competitor has an
  * account on (16b). Phones stack the links under the cards; tablet/desktop show one "See all ▾" that
  * opens a small menu of them (5+ platforms overflowed the header as a row of links).
@@ -42,7 +42,8 @@ export function TopPostsCard({
       brands={brands}
       desktop="rows"
       collapsedCount={3}
-      mobileCount={6}
+      desktopCount={6}
+      mobileCount={3}
       newIds={newIds}
       colorFor={(id) => (selected.length >= 2 ? compareColor(selected, id) : null)}
       footer={() => "Ranked by likes + comments."}
