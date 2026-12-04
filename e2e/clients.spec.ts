@@ -349,15 +349,15 @@ test("no active clients — no loop; Restore, Add client (Close comes back), Set
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await expect(page).toHaveScreenshot("no-active-clients.png", { fullPage: true });
 
-  // Add client: an archived client's site doesn't block (it offers Restore); Close comes back here.
+  // Add client: an archived client's site blocks too (4 Dec 2026), offering Restore; Close comes back here.
   await page.getByRole("link", { name: "Add client" }).click();
   await expect(page).toHaveURL(/\/add-client$/);
   await page.getByLabel("Website").fill("obuhealth.com");
   await expect(
-    page.getByText("OBU Health (archived) uses obuhealth.com.", { exact: false }),
+    page.getByText("OBU Health (archived) already uses obuhealth.com.", { exact: false }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Restore OBU Health" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Scan website" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Scan website" })).toBeDisabled();
   await page.getByLabel("Website").fill("");
   await page.getByRole("button", { name: /Close/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "No active clients" })).toBeVisible();

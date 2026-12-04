@@ -1,5 +1,14 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
+import {
+  noSidewaysScroll,
+  OBU,
+  ready,
+  signInAs,
+  stubClients,
+  stubSupabase,
+  tapTargetsOk,
+  type TestClient,
+} from "./helpers";
 
 /*
  * Slice 17d: Add client from a website (15b–15g, M14–M18). scan-site / suggest-competitors / pull-start
@@ -628,4 +637,186 @@ test("Know any competitors already? goes to the search; names it couldn't find a
   ).toBeVisible();
   // Left empty: nothing extra is sent.
   await page.goto("/add-client");
+});
+
+// ───────────────────────────────────────────── Duplicate clients (4 Dec 2026)
+const BRIGHTSIDE: TestClient = {
+  id: "client-b",
+  slug: "brightside",
+  name: "Brightside",
+  initials: "BR",
+  brand_color: null,
+  is_demo: false,
+  archived_at: "2026-11-01T00:00:00Z",
+  website: "https://brightside.com",
+};
+const DEMO: TestClient = {
+  id: "client-demo",
+  slug: "demo-wellness-co",
+  name: "Demo Wellness Co",
+  initials: "DW",
+  brand_color: null,
+  is_demo: true,
+  archived_at: null,
+  website: "https://example.com",
+};
+const ACME_RACE = { id: "client-r", slug: "acme-race", name: "Acme Race", archived_at: null };
+
+/** The database's "who uses this website": only what a test lists (the loaded client list may be stale). */
+async function stubSiteLookup(page: Page, owners: Record<string, object>) {
+  await page.route("**/rest/v1/rpc/client_for_site", async (r: Route) => {
+    const { p_url } = r.request().postDataJSON() as { p_url: string };
+    const host = p_url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*/, "");
+    await r.fulfill(json(owners[host] ? [owners[host]] : []));
+  });
+}
+
+test("duplicate clients: a website step blocks active and archived sites, never the Demo's; checked again before a scan", async ({
+  page,
+}, info) => {
+  await stubClients(page, [OBU, BRIGHTSIDE, DEMO]);
+  const { calls } = await stubFlow(page);
+  await stubSiteLookup(page, { "acme-race.com": ACME_RACE });
+  await ready(page, "/add-client");
+  const field = page.getByLabel("Website");
+  const scan = page.getByRole("button", { name: "Scan website" });
+
+  // Archived: blocked, with Restore (it keeps its posts and ideas).
+  await field.fill("https://www.brightside.com/about");
+  await expect(
+    page.getByText("Brightside (archived) already uses brightside.com.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore Brightside" })).toBeVisible();
+  await expect(scan).toBeDisabled();
+  await page.evaluate(() => document.fonts.ready);
+  await noSidewaysScroll(page);
+  if (isMobile(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`dup-site-archived-${info.project.name}.png`);
+  if (info.project.name !== "desktop-1440") return;
+
+  // Active: blocked, with Open.
+  await field.fill("obuhealth.com");
+  await expect(page.getByText("OBU Health already uses obuhealth.com.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open OBU Health" })).toHaveAttribute(
+    "href",
+    "/c/obu-health/overview",
+  );
+  await expect(scan).toBeDisabled();
+
+  // The Demo client's made-up site doesn't count.
+  await field.fill("example.com");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(scan).toBeEnabled();
+
+  // Someone added it a moment ago (not in this browser's list yet): the database says so at Scan.
+  await field.fill("acme-race.com");
+  await expect(scan).toBeEnabled();
+  await scan.click();
+  await expect(page.getByText("Acme Race already uses acme-race.com.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Acme Race" })).toBeVisible();
+  expect(calls.scans).toEqual([]);
+});
+
+test("duplicate clients: scan-site refuses a taken site for free; Use another website goes back", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
+  await stubFlow(page);
+  await page.route("**/functions/v1/scan-site", (r: Route) =>
+    r.fulfill(json({ error: "site_taken", client: ACME_RACE }, 409)),
+  );
+  await ready(page, "/add-client");
+  await page.getByLabel("Website").fill("acme-race.com");
+  await page.getByRole("button", { name: "Scan website" }).click();
+  await expect(page.getByText("Acme Race already uses acme-race.com.")).toBeVisible();
+  await expect(page.getByText("Nothing was charged.")).toBeVisible();
+  await page.getByRole("button", { name: "Use another website" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Which client are we adding?" }),
+  ).toBeVisible();
+});
+
+test("duplicate clients: a similar name asks “Is this the same?” until Continue anyway; a site taken at Create says who", async ({
+  page,
+}, info) => {
+  await stubClients(page, [OBU, BRIGHTSIDE, DEMO]);
+  const { calls } = await stubFlow(page);
+  await stubSiteLookup(page, { "obu.health": ACME_RACE });
+  await ready(page, "/add-client");
+  await page.getByRole("button", { name: "No website? Add the details by hand" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Obu Health, Inc.");
+  await page.getByLabel("Website").fill("obu.health");
+  await expect(
+    page.getByText("A client called OBU Health already exists. Is this the same?"),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open OBU Health" })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await noSidewaysScroll(page);
+  if (isMobile(page)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`dup-name-manual-${info.project.name}.png`);
+  if (info.project.name !== "desktop-1440") return;
+
+  // Continue does nothing until the note is answered; the Demo client's name never asks.
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  expect(calls.inserts.clients ?? []).toEqual([]);
+  await page.getByLabel("Name", { exact: true }).fill("Demo Wellness");
+  await expect(page.getByText("Is this the same?", { exact: false })).toHaveCount(0);
+  await page.getByLabel("Name", { exact: true }).fill("Bright side");
+  await expect(
+    page.getByText("A client called Brightside (archived) already exists. Is this the same?"),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore Brightside" })).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("Obu Health, Inc.");
+  await page.getByRole("button", { name: "Continue anyway" }).click();
+  await expect(page.getByText("Is this the same?", { exact: false })).toHaveCount(0);
+
+  // Someone created obu.health a moment ago: the database refuses it and the form says who.
+  await page.route("**/rest/v1/clients**", async (r: Route) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    await r.fulfill(
+      json(
+        {
+          code: "23505",
+          message: 'duplicate key value violates unique constraint "clients_site_host_key"',
+        },
+        409,
+      ),
+    );
+  });
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByText("Acme Race already uses obu.health.")).toBeVisible();
+  await expect(page.getByText("Couldn’t add the client", { exact: false })).toHaveCount(0);
+});
+
+test("duplicate clients: Review asks about a similar name before Create client", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
+  await stubClients(page, [
+    OBU,
+    {
+      ...BRIGHTSIDE,
+      id: "client-a",
+      slug: "all-the-best",
+      name: "All the Best",
+      archived_at: null,
+      website: "https://allthebest.com",
+    },
+  ]);
+  const { calls } = await stubFlow(page);
+  await ready(page, "/add-client");
+  await page.getByLabel("Website").fill("all-the-best.co");
+  await page.getByRole("button", { name: "Scan website" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Review All The Best Co" })).toBeVisible(
+    { timeout: 10_000 },
+  );
+  await expect(
+    page.getByText("A client called All the Best already exists. Is this the same?"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Create client" }).click();
+  await expect(page.getByText("Check the note under the name first.")).toBeVisible();
+  expect(calls.inserts.clients ?? []).toEqual([]);
+  await page.getByRole("button", { name: "Continue anyway" }).click();
+  await page.getByRole("button", { name: "Create client" }).click();
+  await expect.poll(() => (calls.inserts.clients ?? []).length).toBe(1);
 });

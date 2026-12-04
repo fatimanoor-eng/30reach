@@ -104,6 +104,8 @@ export async function stubSupabase(
   );
   // Access check on app open (is_team() also checks the "removed" flag, Slice 12).
   await page.route("**/rest/v1/rpc/is_team", (route) => route.fulfill(ok(true)));
+  // Duplicate clients (4 Dec 2026): the database's "who uses this website" check; free unless a test says.
+  await page.route("**/rest/v1/rpc/client_for_site", (route) => route.fulfill(ok([])));
   // Settings (Slice 12) defaults: just the signed-in person, fixed sizes, no Groq reading yet.
   // settings.spec.ts registers its own (the last registered route wins).
   await page.route("**/rest/v1/rpc/team_members", (route) =>
