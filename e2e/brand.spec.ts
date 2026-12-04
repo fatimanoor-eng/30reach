@@ -234,59 +234,58 @@ test("18f starter looks: arrows move, Enter uses the look; the page opens on it"
       },
     },
   });
-  await expect(
-    page.getByText("Starter look: Warm. Edit anything; Blip and Studio use it."),
-  ).toBeVisible();
-  // No voice yet: the page says Studio needs it.
-  if (isPhone(page)) await page.getByRole("button", { name: /^Voice/ }).click();
+  // The page opens on the brand (18i): the hero, and no voice yet says Studio needs it.
+  await expect(page.getByRole("list", { name: "Colours" }).getByRole("listitem")).toHaveCount(3);
   await expect(
     page.getByText("No voice yet. Studio needs it to write posts that sound like them."),
   ).toBeVisible();
 });
 
-test("18c brand page (M26 on phones): hero, pillars, voice, photos, rules, brand in action", async ({
+test("18i brand page, refined: a bento that shows the brand (phones stack the same tiles)", async ({
   page,
 }, info) => {
   await setup(page, { brand: FULL, photos: 5 });
   await ready(page, "/brand");
   await expect(page.getByRole("heading", { name: "OBU Health", level: 2 })).toBeVisible();
   await expect(page.getByRole("list", { name: "Colours" }).getByRole("listitem")).toHaveCount(5);
+  await expect(page.getByRole("list", { name: "Voice in a few words" })).toContainText("Warm");
+  // Header: History · Scan again · Make a post (Studio).
+  await expect(page.getByRole("link", { name: "Make a post" })).toHaveAttribute(
+    "href",
+    /\/studio$/,
+  );
+  // Voice: the sounds-like line and Use / Avoid chips; the long description is in the Edit drawer.
+  const voice = page.getByRole("region", { name: "Voice" });
+  await expect(voice.getByText("“You don’t need more willpower.", { exact: false })).toBeVisible();
   await expect(
-    page.getByText("Set up by the team. Edit anything; Blip and Studio use it."),
+    voice.getByRole("list", { name: "Words to avoid" }).getByRole("listitem"),
+  ).toHaveCount(4);
+  await expect(voice.getByText(/tired of being judged/)).toHaveCount(0);
+  // Rules: short lines; Pillars: names; Photos: the grid with its count.
+  await expect(
+    page
+      .getByRole("region", { name: "Rules" })
+      .getByText("No before / after photos or guaranteed weight loss"),
   ).toBeVisible();
-  if (isPhone(page)) {
-    await expect(
-      page.getByRole("button", { name: /Content pillars 4 pillars · Myth-busting, Real stories…/ }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /Voice Warm, straight-talking, medically careful/ }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /Photos & assets 5 photos · 0 logos/ }),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: /Rules 2 rules/ })).toBeVisible();
-  } else {
-    await expect(page.getByText("Words we avoid")).toBeVisible();
-    await expect(page.getByText("miracle, quick fix, guaranteed, cheat")).toBeVisible();
-    await expect(
-      page.getByText("No before / after photos or guaranteed weight loss"),
-    ).toBeVisible();
-    await expect(page.getByText("5 photos · 0 logos")).toBeVisible();
-  }
-  // 3 Dec: real posts, not samples. No pull of their own accounts yet and nothing approved: calm, empty.
-  await expect(page.getByText("No posts to show yet").filter({ visible: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Pillars" }).getByText("Myth-busting"),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Photos & assets" }).getByRole("img")).toHaveCount(
+    5,
+  );
+  // No pull yet: one line, and Brand in action's calm empty state.
+  await expect(
+    page.getByText(/After the first Refresh, Blip compares OBU Health’s look/),
+  ).toBeVisible();
+  await expect(page.getByText(/own posts show here after a Refresh/)).toBeVisible();
   await expect(page.getByRole("img", { name: /Sample post/ })).toHaveCount(0);
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`brand-page-${info.project.name}.png`, { fullPage: true });
 
-  if (isPhone(page)) {
-    await page.getByRole("button", { name: /^Voice/ }).click();
-    const sectionPage = page.getByRole("dialog", { name: "Voice" });
-    await expect(sectionPage.getByText("Words we use")).toBeVisible();
-    await sectionPage.getByRole("button", { name: "Edit" }).click();
-    await expect(page.getByRole("dialog", { name: "Edit voice" })).toBeVisible();
-  }
+  // Edit is an icon button with a tooltip; it opens the drawer with the long text.
+  await voice.getByRole("button", { name: "Edit voice" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit voice" })).toBeVisible();
 });
 
 test("18e Edit look: live contrast, required colours, saves palette and fonts", async ({
@@ -338,12 +337,8 @@ test("Edit voice and pillars save their part", async ({ page }) => {
     brand: { ...FULL, voice: {}, pillars: [], confirmed: { look: at } },
   });
   await ready(page, "/brand");
-  if (isPhone(page)) {
-    await page.getByRole("button", { name: /^Voice/ }).click();
-    await page.getByRole("dialog", { name: "Voice" }).getByRole("button", { name: "Edit" }).click();
-  } else {
-    await page.getByRole("button", { name: "Add the voice" }).click();
-  }
+  // 18i: the tiles are on the page at every size (phones stack them).
+  await page.getByRole("button", { name: "Add the voice" }).click();
   const voice = page.getByRole("dialog", { name: "Edit voice" });
   await voice.getByLabel("How they sound").fill("Warm and straight-talking.");
   await voice.getByLabel("In three words").fill("Warm, Straight-talking");
@@ -363,19 +358,7 @@ test("Edit voice and pillars save their part", async ({ page }) => {
       sample: "You need a plan.",
     },
   });
-  if (isPhone(page)) {
-    await page
-      .getByRole("dialog", { name: "Voice" })
-      .getByRole("button", { name: "Brand" })
-      .click();
-    await page.getByRole("button", { name: /^Content pillars/ }).click();
-    await page
-      .getByRole("dialog", { name: "Content pillars" })
-      .getByRole("button", { name: "Edit" })
-      .click();
-  } else {
-    await page.getByRole("button", { name: "Add pillars" }).click();
-  }
+  await page.getByRole("button", { name: "Add pillars" }).click();
   const pillars = page.getByRole("dialog", { name: "Edit pillars" });
   await pillars.getByLabel("Name").first().fill("Myth-busting");
   await pillars.getByRole("button", { name: "Add a pillar" }).click();
@@ -405,15 +388,11 @@ test("a failed save keeps the drawer open and says so", async ({ page }) => {
 test("Rules: Add rule saves to the client's rules; Done confirms them", async ({ page }) => {
   const { saves, clientPatches } = await setup(page, { brand: FULL });
   await ready(page, "/brand");
-  if (isPhone(page)) {
-    await page.getByRole("button", { name: /^Rules/ }).click();
-    await page
-      .getByRole("dialog", { name: "Rules" })
-      .getByRole("button", { name: "Add rule" })
-      .click();
-  } else {
-    await page.getByRole("button", { name: "Add rule" }).click();
-  }
+  // 18i: Add rule is an icon button (tooltip) on the Rules tile.
+  await page
+    .getByRole("region", { name: "Rules" })
+    .getByRole("button", { name: "Add rule" })
+    .click();
   const drawer = page.getByRole("dialog", { name: "Rules", exact: true }).last();
   await drawer.getByLabel("Rule").fill("No promises of guaranteed results");
   await drawer.getByRole("button", { name: "Add rule" }).click();
@@ -428,8 +407,9 @@ test("Rules: Add rule saves to the client's rules; Done confirms them", async ({
 test("Photos: upload compresses and records it; 24 is the most", async ({ page }) => {
   const { uploads, assetInserts } = await setup(page, { brand: FULL, photos: 2 });
   await ready(page, "/brand");
-  if (isPhone(page)) await page.getByRole("button", { name: /^Photos & assets/ }).click();
-  const scope = isPhone(page) ? page.getByRole("dialog", { name: "Photos & assets" }) : page;
+  // 18i: the tile shows the photos; the drawer (pencil) uploads, removes and fetches the logo.
+  await page.getByRole("button", { name: "Manage photos and logos" }).click();
+  const scope = page.getByRole("dialog", { name: "Photos & assets" });
   await scope.locator('input[type="file"][multiple]').setInputFiles(ICON);
   await expect.poll(() => assetInserts.length).toBe(1);
   expect(uploads[0]).toMatch(/^client-1\/[0-9a-f-]{36}\.(webp|jpg)$/);
@@ -443,8 +423,9 @@ test("Photos: upload compresses and records it; 24 is the most", async ({ page }
 test("Photos: the 24-photo limit is explained", async ({ page }) => {
   await setup(page, { brand: FULL, photos: 24 });
   await ready(page, "/brand");
-  if (isPhone(page)) await page.getByRole("button", { name: /^Photos & assets/ }).click();
-  const scope = isPhone(page) ? page.getByRole("dialog", { name: "Photos & assets" }) : page;
+  await expect(page.getByRole("region", { name: "Photos & assets" })).toContainText("· 24");
+  await page.getByRole("button", { name: "Manage photos and logos" }).click();
+  const scope = page.getByRole("dialog", { name: "Photos & assets" });
   await expect(scope.locator('input[type="file"][multiple]')).toBeDisabled();
   await expect(scope.getByText("24 photos · 0 logos")).toBeVisible();
 });
@@ -578,37 +559,18 @@ test("18b finding the brand: live checklist, then 18d check what Blip found", as
   await expect(page.getByText("Blip found OBU Health’s brand 🎉")).toBeVisible();
   expect(scan.calls).toEqual(["site", "voice", "photos", "finish"]);
   await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeVisible();
-  await expect(
-    page.getByText(
-      "Found on obuhealth.com and Instagram, 26 Nov. Edit anything; Blip and Studio use it.",
-    ),
-  ).toBeVisible();
   await page.getByRole("button", { name: "Dismiss" }).click();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`brand-check-${info.project.name}.png`, { fullPage: true });
 
   // Looks right on one part, then Confirm all for the rest.
-  if (isPhone(page)) {
-    await page.getByRole("button", { name: /^Voice/ }).click();
-    await page
-      .getByRole("dialog", { name: "Voice" })
-      .getByRole("button", { name: "Looks right" })
-      .click();
-    await expect.poll(() => saves.at(-1)?.p_part).toBe("voice");
-    await page
-      .getByRole("dialog", { name: "Voice" })
-      .getByRole("button", { name: "Brand" })
-      .click();
-  } else {
-    // The Voice card's own button (2 Dec order: Voice, Photos, Rules, then Pillars).
-    await page
-      .getByRole("heading", { name: "Voice", exact: true })
-      .locator("xpath=ancestor::section[1]")
-      .getByRole("button", { name: "Looks right" })
-      .click();
-    await expect.poll(() => saves.at(-1)?.p_part).toBe("voice");
-  }
+  // The Voice tile's own button (18i: Fix / Looks right in place of the Edit icon).
+  await page
+    .getByRole("region", { name: "Voice" })
+    .getByRole("button", { name: "Looks right" })
+    .click();
+  await expect.poll(() => saves.at(-1)?.p_part).toBe("voice");
   await page.getByRole("button", { name: "Confirm all" }).click();
   await expect(page.getByRole("heading", { name: "Check what Blip found" })).toBeHidden();
   expect(new Set(saves.map((x) => x.p_part))).toEqual(
@@ -657,8 +619,11 @@ test("18g scan with problems: a calm bar, each fix where it belongs", async ({ p
   await expect(
     page.getByRole("button", { name: "Their font (Gilroy) isn’t free. Pick the closest match" }),
   ).toBeVisible();
-  if (!isPhone(page))
-    await expect(page.getByText("No photos yet. Instagram blocked the visit.")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Photos & assets" })
+      .getByText("No photos yet. Instagram blocked the visit."),
+  ).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`brand-problems-${info.project.name}.png`, {
@@ -1272,11 +1237,11 @@ test("Brand in action (3 Dec): the client's own posts from the latest pull, best
   const posts = page
     .getByRole("link", { name: /^OBU Health on Instagram/ })
     .filter({ visible: true });
-  // Best first; a competitor's post never shows here. Phones (M26) show two.
+  // Best first; a competitor's post never shows here. 18i: one row (phones scroll it sideways).
   await expect(posts.first()).toHaveAccessibleName(
     "OBU Health on Instagram, 1.2K likes (opens the post)",
   );
-  await expect(posts).toHaveCount(isPhone(page) ? 2 : 3);
+  await expect(posts).toHaveCount(3);
   await expect(posts.first()).toHaveAttribute("href", "https://instagram.com/p/o2");
   await expect(page.getByText("No posts to show yet")).toHaveCount(0);
   await noSidewaysScroll(page);
@@ -1288,15 +1253,10 @@ test("18c Next to competitors: made once from the latest pull, with pillar stats
   await setup(page, { brand: FULL, photos: 5 });
   const calls = await stubLooks(page);
   await ready(page, "/brand");
-  if (isPhone(page)) {
-    await expect(
-      page.getByRole("button", { name: /Next to competitors Hims, WeightWatchers/ }),
-    ).toBeVisible();
-  } else {
-    await expect(
-      page.getByText("Hims, WeightWatchers and LifeMD all look blue and white.", { exact: false }),
-    ).toBeVisible();
-  }
+  // 18i: palette strips and one Blip line, at every size.
+  await expect(
+    page.getByText("Hims, WeightWatchers and LifeMD all look blue and white.", { exact: false }),
+  ).toBeVisible();
   expect(calls).toHaveLength(1);
   const body = calls[0] as {
     pullId: string;
@@ -1322,31 +1282,33 @@ test("18c Next to competitors: made once from the latest pull, with pillar stats
   expect(body.rows[0]).toMatchObject({ key: "client", colours: "sage + coral", inSheet: true });
   expect(body.captionPostIds).toHaveLength(9);
 
-  if (!isPhone(page)) {
-    const card = page.getByRole("list", { name: "How each brand looks" });
-    await expect(card.getByRole("listitem")).toHaveCount(7); // client + 3 + 3 without pictures
-    await expect(card.getByText("navy + white · studio product shots")).toBeVisible();
-    await expect(card.getByText("sage + coral · warm real photos · serif headlines")).toBeVisible();
-    await expect(card.getByText("No pictures in the latest pull")).toHaveCount(3);
-    await expect(page.getByText("34% of competitors’ top posts")).toBeVisible();
-    await expect(page.getByText("Carousels win · 2.1×")).toBeVisible();
-    await expect(page.getByText("No clear winner")).toBeVisible();
-    await expect(
-      page.getByText("What OBU Health talks about, and what works for competitors in each."),
-    ).toBeVisible();
-  }
+  const card = page.getByRole("list", { name: "How each brand looks" });
+  await expect(card.getByRole("listitem")).toHaveCount(7); // client + 3 + 3 without pictures
+  // The style words stay as each row's tooltip (and for screen readers).
+  await expect(card.getByRole("listitem").nth(1)).toHaveAttribute(
+    "title",
+    "navy + white · studio product shots",
+  );
+  await expect(card.getByRole("listitem").first()).toHaveAttribute(
+    "title",
+    "sage + coral · warm real photos · serif headlines",
+  );
+  await expect(card.getByText("No pictures", { exact: true })).toHaveCount(3);
+  // Pillars: name, bar, %; what wins in each is the tooltip.
+  const pillars = page.getByRole("region", { name: "Pillars" });
+  await expect(pillars.getByText("34%")).toBeVisible();
+  await expect(pillars.getByTitle("Carousels win · 2.1×")).toBeVisible();
+  await expect(pillars.getByTitle("No clear winner")).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`brand-competitors-${info.project.name}.png`, {
     fullPage: true,
   });
 
-  if (isPhone(page)) {
-    await page.getByRole("button", { name: /^Next to competitors/ }).click();
-    const section = page.getByRole("dialog", { name: "Next to competitors" });
-    await expect(section.getByText("navy + white · studio product shots")).toBeVisible();
-    await expect(section.getByRole("link", { name: "See their posts" })).toBeVisible();
-  }
+  await expect(page.getByRole("link", { name: "See their posts" })).toHaveAttribute(
+    "href",
+    /\/instagram$/,
+  );
 
   // Already made: opening the page again doesn't ask again.
   await page.reload();
@@ -1361,12 +1323,11 @@ test("Next to competitors: a rate limit says so; Try again works", async ({ page
     replies: [{ status: 429, body: { error: "rate_limited", retryAfter: 30 } }],
   });
   await ready(page, "/brand");
-  if (isPhone(page)) await page.getByRole("button", { name: /^Next to competitors/ }).click();
   await expect(
     page.getByText("Groq asked Blip to slow down. Try again in a minute."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("navy + white · studio product shots").first()).toBeVisible();
+  await expect(page.getByTitle("navy + white · studio product shots").first()).toBeVisible();
   expect(calls).toHaveLength(2);
 });
 
@@ -1378,11 +1339,8 @@ test("pillar stats: pillars changed since → Update redoes only the pillars", a
   await setup(page, { brand: renamed });
   const calls = await stubLooks(page, { look: LOOK });
   await ready(page, "/brand");
-  if (isPhone(page)) await page.getByRole("button", { name: /^Content pillars/ }).click();
-  await expect(
-    page.getByText("The pillars changed since Blip compared them with competitors."),
-  ).toBeVisible();
-  await expect(page.getByText("34% of competitors’ top posts")).toBeHidden();
+  await expect(page.getByText("Pillars changed since the comparison.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Pillars" }).getByText("34%")).toBeHidden();
   await page.getByRole("button", { name: "Update" }).click();
   await expect.poll(() => calls.length).toBe(1);
   expect(calls[0]).toMatchObject({ only: ["pillars"] });
@@ -1391,11 +1349,8 @@ test("pillar stats: pillars changed since → Update redoes only the pillars", a
 test("no pull yet: says when the comparison comes", async ({ page }) => {
   await setup(page, { brand: FULL });
   await ready(page, "/brand");
-  if (isPhone(page)) await page.getByRole("button", { name: /^Next to competitors/ }).click();
   await expect(
-    page.getByText(
-      "After the first Refresh, Blip compares OBU Health’s look with competitors’ top posts.",
-    ),
+    page.getByText("After the first Refresh, Blip compares OBU Health’s look with competitors."),
   ).toBeVisible();
 });
 
@@ -1459,7 +1414,9 @@ test("Scan again: pick where photos come from", async ({ page }, info) => {
   expect(bodies[0]).toMatchObject({ step: "site", rescan: true, photos: ["website"] });
 });
 
-test("Their website: the homepage screenshot under Look", async ({ page }, info) => {
+test("Their website: the homepage screenshot, in the Design DNA drawer (18i)", async ({
+  page,
+}, info) => {
   await setup(page, { brand: SCANNED, photos: 2 });
   await page.route("**/rest/v1/brand_assets**", (r) =>
     r.fulfill(
@@ -1479,7 +1436,13 @@ test("Their website: the homepage screenshot under Look", async ({ page }, info)
     ),
   );
   await ready(page, "/brand");
-  await expect(page.getByRole("heading", { name: "Their website" })).toBeVisible();
+  // The screenshot isn't a photo: the Photos tile leaves it out.
+  await expect(page.getByRole("region", { name: "Photos & assets" })).toContainText(
+    "No photos yet.",
+  );
+  await page.getByRole("button", { name: "Open Design DNA" }).click();
+  const drawer = page.getByRole("dialog", { name: "Design DNA" });
+  await expect(drawer.getByRole("heading", { name: "Their website" })).toBeVisible();
   await expect(
     page.getByText(
       "Their homepage when Blip last looked, 1 Dec. Studio uses it as a style reference. Scroll to see the whole page.",
@@ -1495,13 +1458,11 @@ test("Their website: the homepage screenshot under Look", async ({ page }, info)
   const open = page.getByRole("link", { name: /Open obuhealth\.com/ });
   await expect(open).toHaveAttribute("href", "https://www.obuhealth.com");
   await expect(open).toHaveAttribute("target", "_blank");
-  // The screenshot isn't a photo: the Photos count leaves it out.
-  if (!isPhone(page)) await expect(page.getByText("0 photos · 0 logos")).toBeVisible();
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   if (!isPhone(page))
     await expect(
-      page.getByRole("heading", { name: "Their website" }).locator("xpath=ancestor::section[1]"),
+      drawer.getByRole("heading", { name: "Their website" }).locator("xpath=ancestor::section[1]"),
     ).toHaveScreenshot(`brand-their-website-${info.project.name}.png`);
 });
 
@@ -1518,7 +1479,8 @@ test("Fetch logo again: reads the homepage for the logo, no rescan, no credits",
     return r.fulfill(json(answer));
   });
   await ready(page, "/brand");
-  if (isPhone(page)) await page.getByRole("button", { name: /Photos & assets/ }).click();
+  // 18i: in the Photos & assets drawer (the tile's pencil).
+  await page.getByRole("button", { name: "Manage photos and logos" }).click();
   await page.getByRole("button", { name: "Fetch logo again" }).click();
   await expect(page.getByText("Found their logo")).toBeVisible();
   await expect(page.getByText("Mark updated · 1 logo added")).toBeVisible();
@@ -1586,28 +1548,29 @@ test("Design DNA: written free from the homepage, shown on the Brand page", asyn
     return r.fulfill(json({ status: "ok", dna: DNA }));
   });
   await ready(page, "/brand");
-  if (isPhone(page)) {
-    await expect(page.getByRole("button", { name: /Design DNA\s*Not written yet/ })).toBeVisible();
-    await page.getByRole("button", { name: /Design DNA/ }).click();
-  }
-  // On phones the section opens full screen (and its row behind repeats the summary).
-  const where = isPhone(page)
-    ? page.getByRole("dialog", { name: "Design DNA" })
-    : page.getByRole("heading", { name: "Design DNA" }).locator("xpath=ancestor::section[1]");
+  // 18i: the tile shows specimens, corners, spacing and one style chip; the drawer has everything.
+  const where = page.getByRole("region", { name: "Design DNA" });
   await expect(
     where.getByText(/Not written yet\. Blip reads their homepage \(free\)/),
   ).toBeVisible();
   await where.getByRole("button", { name: "Write Design DNA" }).click();
-  await expect(where.getByText(DNA.summary)).toBeVisible();
+  await expect(where.getByRole("list", { name: "Type scale" })).toContainText("Display 56");
   // No screenshot stored in this setup: the server reads the page's CSS on its own.
   expect(bodies).toEqual([{ mode: "dna", clientId: "client-1" }]);
-  await expect(where.getByRole("region", { name: "Type scale" })).toContainText("56 px / 700");
-  await expect(where.getByText("8 px / pill · pill buttons, soft cards")).toBeVisible();
-  await expect(where.getByText("No drop shadows")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Write again" })).toBeVisible();
+  await expect(where.getByText(DNA.summary)).toHaveCount(0);
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
   await expect(where).toHaveScreenshot(`brand-design-dna-${info.project.name}.png`);
+
+  await where.getByRole("button", { name: "Open Design DNA" }).click();
+  const drawer = page.getByRole("dialog", { name: "Design DNA" });
+  await expect(drawer.getByText(DNA.summary)).toBeVisible();
+  await expect(drawer.getByRole("region", { name: "Type scale" })).toContainText("56 px / 700");
+  await expect(drawer.getByText("8 px / pill · pill buttons, soft cards")).toBeVisible();
+  await expect(drawer.getByText("No drop shadows")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Write again" })).toBeVisible();
+  await drawer.getByRole("button", { name: "Close" }).first().click();
+  await expect(drawer).toBeHidden();
 
   // 3 Dec: the Design DNA as Markdown, copied or saved as a .md file.
   const download = page.waitForEvent("download");
@@ -1619,6 +1582,6 @@ test("Design DNA: written free from the homepage, shown on the Brand page", asyn
   expect(md).toContain(DNA.summary);
   expect(md).toContain("- No drop shadows");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await where.getByRole("button", { name: "Copy", exact: true }).click();
+  await where.getByRole("button", { name: "Copy as Markdown" }).click();
   await expect(page.getByRole("status").getByText("Design DNA copied as Markdown")).toBeVisible();
 });
