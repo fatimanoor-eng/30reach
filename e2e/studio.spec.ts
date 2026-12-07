@@ -591,10 +591,10 @@ test("live test (3 Dec): a carousel request makes 2 real carousels; strip, swipe
   }
   await noSidewaysScroll(page);
   if (isPhone(page)) await tapTargetsOk(page);
-  // The slide click can leave the sheet scrolled anywhere: start the screenshot from the top.
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll<HTMLElement>('[role="dialog"], [role="dialog"] *'))
-      if (el.scrollHeight > el.clientHeight) el.scrollTop = 0;
+  // Clicking a slide in the strip focuses it, which scrolls the panel holding the post (at tablet it isn't
+  // inside the dialog): scroll every box above the strip back to the top before the screenshot.
+  await strip.evaluate((list) => {
+    for (let el = list.parentElement; el; el = el.parentElement) el.scrollTop = 0;
   });
   await expect(page).toHaveScreenshot(`studio-carousel-${info.project.name}.png`);
 
