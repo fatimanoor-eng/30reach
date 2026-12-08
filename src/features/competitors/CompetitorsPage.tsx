@@ -1,15 +1,13 @@
 import { displayName } from "../../lib/names";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Search } from "lucide-react";
+import { LoaderCircle, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { Tooltip } from "../../components/Tooltip";
 import { BrandAvatar } from "../../components/BrandAvatar";
 import { Button } from "../../components/Button";
-import { Card } from "../../components/Card";
 import { Chip } from "../../components/Chip";
-import { EmptyState } from "../../components/EmptyState";
 import { LoadError } from "../../components/LoadError";
 import { Bone, Skeleton } from "../../components/Skeleton";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -39,6 +37,7 @@ import {
 } from "./competitor-rules";
 import { CompetitorPanel } from "./CompetitorPanel";
 import { FindCompetitors } from "./FindCompetitors";
+import { finderStatus, useFinder } from "./finder-store";
 import { useTrackedPlatforms } from "../../lib/useClientPlatforms";
 import { removeCompetitor } from "./competitors-api";
 
@@ -68,6 +67,9 @@ export function CompetitorsPage() {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const toast = useToast();
+  // Fix 8 Dec: a Find competitors run carries on with its drawer closed; the header button says so.
+  const [finder] = useFinder(client.data?.id ?? "");
+  const finderNow = finderStatus(finder);
   const { selected, toggle } = useBrandSelection();
   const pullBusy = usePull().state.kind !== "idle";
 
@@ -75,9 +77,10 @@ export function CompetitorsPage() {
   const editId = params.get("edit");
   const adding = params.get("add") === "1";
   // 4 Dec: Find competitors (`?find=1`, Overview's empty state links here).
-  const finding = params.get("find") === "1" && !adding && !editId;
   const tracked = useTrackedPlatforms();
   const empty = !!competitors.data && list.length === 0;
+  // No competitors yet: the finder is in the page itself, not a drawer (fix 8 Dec).
+  const finding = params.get("find") === "1" && !adding && !editId && !empty;
   const editing = editId ? (list.find((c) => c.id === editId) ?? null) : null;
   const focusParam = params.get("focus");
   const focus = isPlatform(focusParam) ? focusParam : undefined;
@@ -132,10 +135,16 @@ export function CompetitorsPage() {
           <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
-              icon={<Search size={16} aria-hidden="true" />}
+              icon={
+                finderNow?.busy ? (
+                  <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" />
+                ) : (
+                  <Search size={16} aria-hidden="true" />
+                )
+              }
               onClick={() => openPanel({ find: "1" })}
             >
-              Find competitors
+              {finderNow?.label ?? "Find competitors"}
             </Button>
             <Button
               icon={<Plus size={16} aria-hidden="true" />}
@@ -285,26 +294,13 @@ export function CompetitorsPage() {
       {header}
 
       {list.length === 0 ? (
-        <Card>
-          <EmptyState
-            label="No brands yet"
-            title="Find the competitors to follow"
-            text="Blip searches the web for brands like this client and you tick the ones to track. Or add one by hand: each needs an Instagram, TikTok or X handle or a LinkedIn or Facebook page."
-            actions={
-              <>
-                <Button
-                  icon={<Search size={16} aria-hidden="true" />}
-                  onClick={() => openPanel({ find: "1" })}
-                >
-                  Find competitors
-                </Button>
-                <Button variant="secondary" onClick={() => openPanel({ add: "1" })}>
-                  Add by hand
-                </Button>
-              </>
-            }
-          />
-        </Card>
+        <FindCompetitors
+          inline
+          onAddByHand={() => openPanel({ add: "1" })}
+          client={client.data}
+          competitors={list}
+          platforms={tracked}
+        />
       ) : (
         <>
           {/* Desktop: table (Figma 07) */}

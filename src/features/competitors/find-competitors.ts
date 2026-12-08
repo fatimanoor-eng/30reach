@@ -38,7 +38,7 @@ export type Candidate = {
   accounts: readonly FoundAccount[] | null;
 };
 
-/** "Hims & Hers" → "himsandhers", "Café Zoë" → "cafezoe": names compared without case, accents or punctuation. */
+/** "Acme & Sons" → "acmeandsons", "Café Zoë" → "cafezoe": names compared without case, accents or punctuation. */
 export function brandKey(s: string | null | undefined): string {
   return (s ?? "")
     .normalize("NFKD")
@@ -178,4 +178,25 @@ export function overLimitNote(tracked: number, ticked: number): string | null {
   return ticked > 0 && total > SOFT_MAX_BRANDS
     ? `That makes ${total} brands. Each one adds to every pull’s credit cost.`
     : null;
+}
+
+/** What a brand puts before its name in a domain: forbloom.com (Bloom), getacme.com, tryacme.com. */
+const DOMAIN_PREFIX = /^(for|get|try)(?=.{3,})/;
+
+/**
+ * The name a rival's site gives itself, once the finder reads it (fix 8 Dec: "Forbloom" → "Bloom"), when it
+ * fits: short, not a headline ("Which Pill…", "How to…"), and the domain spells it (forbloom.com → "Bloom",
+ * northwind.com → "Northwind"). Otherwise the name we had.
+ */
+export function siteGivenName(current: string, given: string | null | undefined, domain: string) {
+  const name = (given ?? "").replace(/[®™]/g, "").replace(/\s+/g, " ").trim();
+  if (!name || name.length > 40 || name.split(" ").length > 5) return current;
+  if (/\?$|^(which|how|what|why|when|where|is|are|can|does|do|should|best|top|\d+\s)/i.test(name))
+    return current;
+  const key = brandKey(name);
+  const stem = brandKey(domainStem(domain));
+  const bare = stem.replace(DOMAIN_PREFIX, "");
+  const fits = (s: string) =>
+    key.length >= 2 && (s === key || s.startsWith(key) || key.startsWith(s));
+  return fits(stem) || fits(bare) ? name : current;
 }

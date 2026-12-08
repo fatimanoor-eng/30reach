@@ -23,6 +23,7 @@ import {
 } from "./add-client-api";
 import { clearFlow, type FlowState } from "./add-client-state";
 import { siteHost } from "../../../lib/client-rules";
+import { siteGivenName } from "../../competitors/find-competitors";
 import { SiteTakenNote, type ClientOwner } from "../DuplicateNotes";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -157,9 +158,17 @@ export function ScanningStep({
             if (isFailure(r)) next[i] = { ...next[i], accounts: [], unreadable: true };
             else {
               spent += r.credits;
+              // Fix 8 Dec: the site's own name when it fits ("Bloom", not "Forbloom").
+              const name = siteGivenName(next[i].name, r.name, next[i].domain);
               next[i] = r.accounts
-                ? { ...next[i], accounts: r.accounts, logoPath: r.logoPath, logoUrl: r.logoUrl }
-                : { ...next[i], accounts: [], unreadable: true };
+                ? {
+                    ...next[i],
+                    name,
+                    accounts: r.accounts,
+                    logoPath: r.logoPath,
+                    logoUrl: r.logoUrl,
+                  }
+                : { ...next[i], name, accounts: [], unreadable: true };
             }
           });
           return {

@@ -119,6 +119,36 @@ export async function homepageHtml(url: string): Promise<{ html: string; url: st
 }
 
 /**
+ * Find competitors fix (8 Dec): does this site answer, and what does its home page say? Free (a plain fetch).
+ * Unlike `homepageHtml`, an error page or a bot check ("Just a moment…", status 403) still comes back with
+ * its status: the site is there even when a robot can't read it. Null when nothing answers in 6 s (no such
+ * domain, a timeout). `url` is where the redirects ended (fornorthwind.com → www.northwind.com).
+ */
+export async function homepageProbe(
+  url: string,
+): Promise<{ status: number; html: string; url: string } | null> {
+  const ctrl = new AbortController();
+  const work = (async () => {
+    const res = await fetch(url, {
+      headers: { "User-Agent": UA, Accept: "text/html" },
+      redirect: "follow",
+      signal: ctrl.signal,
+    });
+    const type = res.headers.get("content-type") ?? "";
+    const bytes = type.includes("html") ? await readCapped(res, 200_000, true) : null;
+    if (!bytes) await res.body?.cancel().catch(() => {});
+    return {
+      status: res.status,
+      html: bytes ? new TextDecoder().decode(bytes) : "",
+      url: res.url || url,
+    };
+  })();
+  const page = await deadline(work, 6_000, null);
+  ctrl.abort();
+  return page;
+}
+
+/**
  * A profile picture (Instagram / TikTok) → a 256 px square PNG, or null. Brand scan photos step: the picture
  * came free with the Instagram page; it's kept as a fallback mark for "Fetch logo again" (logo fix 2).
  */

@@ -168,7 +168,7 @@ describe("search results", () => {
         new Set(["carnabyandvine.com"]),
         "obuhealth.com",
       ),
-    ).toEqual([{ name: "Ro", website: "https://ro.co", domain: "ro.co", about: "" }]);
+    ).toEqual([{ name: "Ro", website: "https://ro.co", domain: "ro.co", about: "", country: "" }]);
   });
 });
 

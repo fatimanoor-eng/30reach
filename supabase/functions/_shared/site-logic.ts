@@ -197,17 +197,55 @@ const LISTS_COMPETITORS =
 const PUBLISHER =
   /(^|\.)(usnews|nerdwallet|cnet|businessinsider|insider|thepennyhoarder|kiplinger|investopedia|bankrate|wsj|washingtonpost|theguardian|guardian|huffpost|buzzfeed|usatoday|today|goodhousekeeping|people|time|nbcnews|cbsnews|foxnews|abcnews|npr|reuters|bloomberg|fortune|inc|entrepreneur|fastcompany|mashable|theverge|techradar|tomsguide|wired|zdnet|lifehacker|cosmopolitan|vogue|elle|allure|byrdie|verywellhealth|verywellmind|verywellfit|thespruce|nytimes|consumerreports|moneytalksnews|gobankingrates|cnbc|marketwatch|money|thestreet|fool|dailymail|independent|telegraph|thesun|mirror|metro|standard|refinery29|bustle|popsugar|womansday|realsimple|parents|prevention|menshealth|womenshealth|shape|self|glamour|mindbodygreen|wellandgood|thekitchn|eater|bonappetit|seriouseats|delish|allrecipes|foodandwine|tasteofhome|apartmenttherapy|bhg|architecturaldigest|engadget|gizmodo|pcmag|digitaltrends|androidauthority|9to5mac|macrumors|howtogeek|makeuseof|techcrunch|venturebeat|axios|vox|slate|theatlantic|newyorker|forbes|cnn|bbc|yahoo|msn)\.[a-z.]+$/;
 
-export const isPublisher = (domain: string) => PUBLISHER.test(domain);
+/**
+ * Find competitors fix (8 Dec, a live test): health publishers and reference sites write about brands
+ * (a health news site came back as a rival). Like PUBLISHER: never a rival, still readable as a list page.
+ */
+const HEALTH_PUBLISHER =
+  /(^|\.)(medicalnewstoday|mayoclinic|clevelandclinic|hopkinsmedicine|health|healthdirect|drugs|rxlist|medlineplus|medicinenet|emedicinehealth|medscape|statnews|kff|kffhealthnews|patient|netdoctor|livestrong|eatingwell|psychologytoday|drugwatch|singlecare|wellrx|obesitymedicine|obesityaction|diabetes|heart|cancer|aarp|sharecare)\.[a-z.]+$/;
+
+export const isPublisher = (domain: string) =>
+  PUBLISHER.test(domain) || HEALTH_PUBLISHER.test(domain);
+
+/**
+ * Fix 8 Dec: government and institutional sites are never a competitor: .gov, .mil, .edu, .int (and
+ * gov.uk, nhs.uk, ac.uk, edu.au…), plus NIH, CDC, WHO and the NHS by name.
+ */
+export function isInstitution(domain: string): boolean {
+  const parts = domain.toLowerCase().split(".");
+  const last = parts.at(-1) ?? "";
+  const second = parts.at(-2) ?? "";
+  if (["gov", "mil", "edu", "int"].includes(last)) return true;
+  if (
+    last.length === 2 &&
+    ["gov", "govt", "gob", "gouv", "mil", "edu", "ac", "nhs", "nic", "go"].includes(second)
+  )
+    return true;
+  return /(^|\.)(nih|cdc|who|nhs|fda|ema|europa)\.[a-z.]+$/.test(domain);
+}
+
+/**
+ * Fix 8 Dec: a medicine's or a drug maker's own site informs patients about one product; it
+ * isn't a brand the client competes with on social.
+ */
+const DRUG_INFO =
+  /(^|\.)(wegovy|ozempic|saxenda|rybelsus|victoza|zepbound|mounjaro|trulicity|contrave|qsymia|xenical|alli|plenity|viagra|cialis|levitra|stendra|addyi|vyleesi|propecia|finasteride|valtrex|truvada|descovy|novonordisk|novonordisk-us|lilly|pfizer|astrazeneca|merck|gsk|sanofi|abbvie|bayer|jnj|novartis|roche|takeda|amgen|bms|teva|viatris)\.[a-z.]+$/;
+
+export const isDrugInfo = (domain: string) => DRUG_INFO.test(domain);
 
 export const isNotCompetitor = (domain: string) =>
-  NOT_COMPETITOR.test(domain) || LISTS_COMPETITORS.test(domain) || PUBLISHER.test(domain);
+  NOT_COMPETITOR.test(domain) ||
+  LISTS_COMPETITORS.test(domain) ||
+  isPublisher(domain) ||
+  isInstitution(domain) ||
+  isDrugInfo(domain);
 
 /**
  * Audit 1 Dec: grocers, pharmacies and delivery apps sell a drink brand; they don't compete with it.
  * Blocked unless the client is itself a shop of that kind (see `isRetailClient`).
  */
 const RETAILER =
-  /(^|\.)(instacart|wholefoodsmarket|wholefoods|tesco|sainsburys|asda|ocado|waitrose|morrisons|kroger|safeway|albertsons|publix|wegmans|heb|aldi|lidl|traderjoes|thrivemarket|gopuff|freshdirect|shipt|cvs|walgreens|riteaid|boots|superdrug|sprouts|vitacost|iherb|hollandandbarrett|ubereats|deliveroo|doordash|grubhub|justeat|getir|weezy|samsclub|bjs|meijer|hy-vee|hyvee|foodlion|stopandshop|giantfood|harristeeter|shoprite|tesco-ie|dunnesstores|woolworths|coles|loblaws|metro|sobeys)\.[a-z.]+$/;
+  /(^|\.)(instacart|wholefoodsmarket|wholefoods|tesco|sainsburys|asda|ocado|waitrose|morrisons|kroger|safeway|albertsons|publix|wegmans|heb|aldi|lidl|traderjoes|thrivemarket|gopuff|freshdirect|shipt|cvs|walgreens|riteaid|boots|superdrug|lloydspharmacy|asdapharmacy|sprouts|vitacost|iherb|hollandandbarrett|ubereats|deliveroo|doordash|grubhub|justeat|getir|weezy|samsclub|bjs|meijer|hy-vee|hyvee|foodlion|stopandshop|giantfood|harristeeter|shoprite|tesco-ie|dunnesstores|woolworths|coles|loblaws|metro|sobeys)\.[a-z.]+$/;
 
 /** A client whose category (scan-site's industry) is a grocer, pharmacy, retailer or delivery app. */
 export function isRetailClient(text: string): boolean {
@@ -392,11 +430,12 @@ export function listicleBrands(
   known: ReadonlySet<string>,
   clientDomain: string | null,
   isBlocked: (domain: string) => boolean = isNotCompetitor,
-): { name: string; website: string; domain: string; about: string }[] {
+): { name: string; website: string; domain: string; about: string; country: string }[] {
   const items = Array.isArray((raw as { brands?: unknown })?.brands)
     ? ((raw as { brands: unknown[] }).brands as Record<string, unknown>[])
     : [];
-  const out: { name: string; website: string; domain: string; about: string }[] = [];
+  const out: { name: string; website: string; domain: string; about: string; country: string }[] =
+    [];
   for (const x of items) {
     const domain = domainOf(str(x.website, 200));
     if (!domain || isClientDomain(domain, clientDomain) || known.has(domain) || isBlocked(domain))
@@ -407,6 +446,7 @@ export function listicleBrands(
       website: `https://${domain}`,
       domain,
       about: str(x.about, 80),
+      country: str(x.country, 10),
     });
   }
   return out;
@@ -444,7 +484,9 @@ export const PROFILE_SCHEMA = {
 
 export const LISTICLE_SCHEMA = {
   name: "listicle_brands",
-  schema: obj({ brands: { type: "array", items: obj({ name: S, website: S, about: S }) } }),
+  schema: obj({
+    brands: { type: "array", items: obj({ name: S, website: S, about: S, country: S }) },
+  }),
 };
 
 const FACTS_NEW =
@@ -471,7 +513,7 @@ export const profileUser = (url: string, page: string) => `Website: ${url}\n\n${
 export function listicleSystem(): string {
   return [
     FACTS_NEW,
-    "From this article, list the brands it recommends that compete with the client: name, their own website (domain), about (≤ 6 words). Skip the article's publisher and marketplaces. At most 8. Answer in JSON only.",
+    "From this article, list the brands it recommends that compete with the client: name (as the brand writes it), website (domain), about (≤ 6 words), country (ISO code of its main country, or 'global'). Skip the publisher, marketplaces, government or health info sites and medicines' own sites. At most 8. Answer in JSON only.",
   ].join("\n");
 }
 export const listicleUser = (client: string, page: string) => `Client: ${client}\n\n${page}`;

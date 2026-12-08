@@ -56,6 +56,7 @@ import {
 import {
   baseDomain,
   blockerFor,
+  isClientDomain,
   cleanResults,
   domainOf,
   isRetailClient,
@@ -66,6 +67,8 @@ import {
   pageText,
   type SearchResult,
 } from "../_shared/site-logic.ts";
+import { knownCandidates, knownSiteMatch } from "../_shared/discovery-names.ts";
+import { homepageProbe } from "../_shared/logo-fetch.ts";
 import { groqJson, waitForGroq } from "../_shared/ai-server.ts";
 import { estimateTokens, isUuid } from "../_shared/ai-logic.ts";
 import {
@@ -201,7 +204,31 @@ export default {
       }
     };
 
+    /**
+     * Fix 8 Dec (a live test): a name the team typed → its own site, from the obvious domains first
+     * (name.com, forname.com, getname.com, tryname.com; free plain fetches), checked against the site's own
+     * name. Only the names still without a site are looked for in the search results later.
+     */
+    async function obviousSite(k: Known): Promise<Known> {
+      if (k.domain) return k;
+      for (const cand of knownCandidates(k.name)) {
+        const page = await homepageProbe(`https://${cand}`).catch(() => null);
+        const m = knownSiteMatch(k.name, cand, page);
+        if (!m.ok) continue;
+        // Where it ended up (fornorthwind.com → northwind.com) is the brand's site.
+        const landed = page ? domainOf(page.url) : null;
+        const domain = baseDomain(landed ?? cand);
+        if (isClientDomain(domain, clientDomain)) return k;
+        steps.push({ step: "known", url: cand, ok: true, note: `${k.raw} → ${domain}` });
+        return { ...k, domain, name: m.siteName ?? k.name };
+      }
+      return k;
+    }
+
     try {
+      // 0. Names the team typed: their obvious domains (free), all at once.
+      known = await Promise.all(known.map(obviousSite));
+
       // 1–2. Product + category searches.
       const found = await Promise.all(queries.map((q, i) => search(q, i ? "category" : "product")));
       const ok = found.filter((r): r is SearchResult[] => r !== null);
@@ -239,6 +266,7 @@ export default {
         name: string;
         domain: string;
         about: string;
+        country?: string;
         from?: string;
         fromSite?: string;
       };
@@ -255,6 +283,7 @@ export default {
           listBrands,
           known: known.filter((k): k is Known & { domain: string } => !!k.domain),
           exclude: listHosts,
+          clientCountry: country,
           clientDomain,
           corpus,
           isBlocked,
@@ -294,7 +323,7 @@ export default {
               label: "suggest-competitors hop",
               actor,
               system: hopSystem(),
-              user: hopUser({ name, description }, domains.slice(0, 12)),
+              user: hopUser({ name, description, country }, domains.slice(0, 12)),
               schema: HOP_SCHEMA,
               maxTokens: 1200,
               validate: hasBrands,
@@ -343,6 +372,7 @@ export default {
                 name: b.name,
                 domain: b.domain,
                 about: b.about,
+                country: b.country,
                 // Fix 2 Dec: the why names the list ("On “10 Best Deal Sites” · news-site.com").
                 from: page.title
                   .split(/\s[|–—-]\s/)[0]

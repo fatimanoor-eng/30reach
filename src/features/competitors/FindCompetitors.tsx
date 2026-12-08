@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { BlipIdle, BlipScanning } from "../../components/blip/BlipPoses";
 import { EmptyState } from "../../components/EmptyState";
 import { Button } from "../../components/Button";
+import { Card } from "../../components/Card";
 import { Drawer } from "../../components/Drawer";
 import { useToast } from "../../components/toast-context";
 import { useSecondsLeft } from "../../components/useSecondsLeft";
@@ -35,6 +36,7 @@ import { CompetitorPicker, UnresolvedNote } from "../clients/add/CompetitorPicke
 import { KnownCompetitorsField } from "../clients/add/KnownCompetitorsField";
 import { usePull } from "../pulls/pull-context";
 import { addFoundCompetitors, claimUsage, clientProfile } from "./find-competitors-api";
+import { type FinderPhase, getFinder, resetFinder, useFinder } from "./finder-store";
 import {
   addLabel,
   indexTracked,
@@ -42,15 +44,8 @@ import {
   newSuggestions,
   overLimitNote,
   type SelfBrand,
+  siteGivenName,
 } from "./find-competitors";
-
-type Phase =
-  | { kind: "start" }
-  | { kind: "running"; step: number; of: number; label: string }
-  | { kind: "review" }
-  | { kind: "empty" }
-  /** `retryAt` / `wait`: Firecrawl asked us to slow down (Try again counts down). */
-  | { kind: "error"; message: string; retryAt?: number; wait?: number };
 
 export type FinderClient = {
   id: string;
@@ -67,17 +62,22 @@ export type FinderClient = {
  * home pages (1 each). Only brands the client doesn't track yet are offered, in Add client's list (ticks,
  * Closest rivals / Big in your space, "Add another competitor"). Ticked ones are added as competitors.
  * Drawer from 768 px (600 px wide); a full-screen sheet on phones.
+ * Fixes 8 Dec (a live test): with no competitors yet it's the page's own card (`inline`); closing the drawer
+ * doesn't stop a run or lose its results (finder-store.ts); Discard clears them.
  */
 export function FindCompetitors({
-  open,
-  onClose,
+  inline = false,
+  open = false,
+  onClose = () => {},
   onAddByHand,
   client,
   competitors,
   platforms,
 }: {
-  open: boolean;
-  onClose: () => void;
+  /** No competitors yet: shown in the page itself, not a drawer (fix 8 Dec). */
+  inline?: boolean;
+  open?: boolean;
+  onClose?: () => void;
   /** "Add one by hand": the Add competitor panel. */
   onAddByHand: () => void;
   client: FinderClient;
@@ -91,23 +91,26 @@ export function FindCompetitors({
   const credits = useCredits();
   const tabletUp = useMediaQuery(MQ_TABLET_UP);
   const pullBusy = usePull().state.kind !== "idle";
-  const [known, setKnown] = useState("");
-  const [phase, setPhase] = useState<Phase>({ kind: "start" });
-  const [rows, setRows] = useState<CompetitorDraft[]>([]);
-  const [unresolved, setUnresolved] = useState<string[]>([]);
-  const [spent, setSpent] = useState(0);
-  const [scanId, setScanId] = useState("");
-  const [tried, setTried] = useState(false);
+  // Fix 8 Dec: the run, its results and the typed names live in the finder store (one per client), not in
+  // this drawer: closing it doesn't stop or forget anything.
+  const [f, setF] = useFinder(client.id);
+  const { known, phase, rows, unresolved, spent, scanId, tried } = f;
+  const setKnown = (known: string) => setF({ known });
+  const setPhase = (phase: FinderPhase) => setF({ phase });
+  const setRows = (next: CompetitorDraft[] | ((rows: CompetitorDraft[]) => CompetitorDraft[])) =>
+    setF((s) => ({ rows: typeof next === "function" ? next(s.rows) : next }));
+  const setSpent = (next: number | ((n: number) => number)) =>
+    setF((s) => ({ spent: typeof next === "function" ? next(s.spent) : next }));
+  const setTried = (tried: boolean) => setF({ tried });
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   // The client's own accounts (from the scan), so the client is never suggested as its own rival.
-  const [self, setSelf] = useState<SelfBrand>({
+  const self: SelfBrand = f.self ?? {
     name: client.name,
     short_name: client.short_name,
     aliases: client.aliases,
     website: client.website,
-  });
-  const stopped = useRef(false);
+  };
   const secondsLeft = useSecondsLeft(phase.kind === "error" ? phase.retryAt : null);
 
   const host = (client.website ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
@@ -115,9 +118,15 @@ export function FindCompetitors({
     credits.status === "ready" ? ` · ${formatNumber(credits.credits.remaining)} left` : "";
   const fieldPlatforms: Platform[] = platforms?.length ? platforms : ["instagram", "tiktok"];
 
-  const close = () => {
-    stopped.current = true; // a running search stops after the step it's on
-    onClose();
+  // Closing only hides the finder: a run carries on, and its results wait here (fix 8 Dec).
+  const close = onClose;
+  /** Stop: the run stops after the step it's on (its credits are spent), and the finder starts again. */
+  const stop = () => setF((s) => ({ run: s.run + 1, phase: { kind: "start" } }));
+  /** Discard: the results go (the typed names too); a closed drawer has nothing waiting. */
+  const discard = () => {
+    resetFinder(client.id);
+    setAddError(null);
+    if (!inline) onClose();
   };
 
   function failed(r: ScanFailure, used: number) {
@@ -142,15 +151,13 @@ export function FindCompetitors({
 
   async function run() {
     if (pullBusy) return;
-    stopped.current = false;
+    const myRun = getFinder(client.id).run + 1;
+    /** Stopped (or discarded, or a newer run): this run writes nothing more. */
+    const gone = () => getFinder(client.id).run !== myRun;
     const id = crypto.randomUUID();
-    setScanId(id);
-    setRows([]);
-    setUnresolved([]);
-    setTried(false);
+    setF({ run: myRun, scanId: id, rows: [], unresolved: [], tried: false, spent: 0, self: null });
     setAddError(null);
     let used = 0;
-    setSpent(0);
     const of = client.website ? 3 : 2;
     const finish = () => {
       void claimUsage(id, client.id).catch(() => null);
@@ -168,7 +175,7 @@ export function FindCompetitors({
       if (client.website) {
         setPhase({ kind: "running", step: 1, of, label: "Reading the website" });
         const scan = await scanSite(client.website, id);
-        if (stopped.current) return finish();
+        if (gone()) return finish();
         if (isFailure(scan)) {
           if (scan.kind === "unreadable") used += scan.credits;
           else if (scan.kind !== "failed") {
@@ -182,14 +189,14 @@ export function FindCompetitors({
         }
         setSpent(used);
       }
-      setSelf(me);
+      setF({ self: me });
       profile ??= await clientProfile(client.id);
-      if (stopped.current) return finish();
+      if (gone()) return finish();
 
       // 2. Competitor suggestions (Discovery 2.0), then only the brands not added yet.
       setPhase({ kind: "running", step: of - 1, of, label: "Finding competitors" });
       const found = await suggestCompetitors(id, profile, known);
-      if (stopped.current) return finish();
+      if (gone()) return finish();
       if (isFailure(found)) {
         finish();
         return failed(found, used);
@@ -198,7 +205,7 @@ export function FindCompetitors({
       setSpent(used);
       const rivals = newSuggestions(found.suggestions, competitors, me);
       const big = newSuggestions(found.big, competitors, me);
-      setUnresolved(found.unresolved);
+      setF({ unresolved: found.unresolved });
       if (rivals.length === 0 && big.length === 0) {
         finish();
         return setPhase({ kind: "empty" });
@@ -212,15 +219,17 @@ export function FindCompetitors({
       for (let k = 0; k < todo.length; k += 2) {
         const batch = todo.slice(k, k + 2);
         const results = await Promise.all(batch.map(([x]) => readAccounts(id, x.website, x.name)));
-        if (stopped.current) return finish();
+        if (gone()) return finish();
         batch.forEach(([, i], j) => {
           const r = results[j];
           if (isFailure(r)) read[i] = { ...read[i], accounts: [], unreadable: true };
           else {
             used += r.credits;
+            // Fix 8 Dec: the site's own name ("Bloom", not "Forbloom").
+            const name = siteGivenName(read[i].name, r.name, read[i].domain);
             read[i] = r.accounts
-              ? { ...read[i], accounts: r.accounts, logoPath: r.logoPath, logoUrl: r.logoUrl }
-              : { ...read[i], accounts: [], unreadable: true };
+              ? { ...read[i], name, accounts: r.accounts, logoPath: r.logoPath, logoUrl: r.logoUrl }
+              : { ...read[i], name, accounts: [], unreadable: true };
           }
         });
         setSpent(used);
@@ -233,10 +242,10 @@ export function FindCompetitors({
         me,
       );
       if (drafts.length === 0) return setPhase({ kind: "empty" });
-      setRows(drafts);
-      setPhase({ kind: "review" });
+      setF({ rows: drafts, phase: { kind: "review" } });
     } catch {
       finish();
+      if (gone()) return;
       setPhase({
         kind: "error",
         message: `Blip couldn’t look for competitors just now. Try again, or add one by hand.${used ? ` ${plural(used, "credit")} used.` : ""}`,
@@ -284,6 +293,7 @@ export function FindCompetitors({
         detail: "Their posts come in with the next Refresh.",
         pose: "success",
       });
+      resetFinder(client.id);
       onClose();
     } catch (e) {
       setAddError(
@@ -297,10 +307,7 @@ export function FindCompetitors({
   }
 
   const tryAgain = () => setPhase({ kind: "start" });
-  const byHand = () => {
-    stopped.current = true;
-    onAddByHand();
-  };
+  const byHand = onAddByHand;
 
   let body;
   let footer;
@@ -309,7 +316,8 @@ export function FindCompetitors({
       body = (
         <div className="flex flex-col items-center text-center">
           <BlipIdle className="h-auto w-20 md:w-24" />
-          <p className="mt-5 text-body-sm text-muted">
+          {inline && <h2 className="mt-5 text-heading">Find the competitors to follow</h2>}
+          <p className={`${inline ? "mt-2" : "mt-5"} max-w-prose text-body-sm text-muted`}>
             {host
               ? `Blip reads ${host}, searches the web and suggests brands ${client.name} doesn’t track yet.`
               : `Blip searches the web and suggests brands ${client.name} doesn’t track yet.`}{" "}
@@ -333,10 +341,16 @@ export function FindCompetitors({
         </div>
       );
       footer = (
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={close}>
-            Cancel
-          </Button>
+        <div className={`flex gap-2 ${inline ? "flex-wrap justify-center" : "justify-end"}`}>
+          {inline ? (
+            <Button variant="secondary" onClick={byHand}>
+              Add by hand
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={close}>
+              Cancel
+            </Button>
+          )}
           <Button
             icon={<Search size={16} aria-hidden="true" />}
             disabled={pullBusy}
@@ -355,15 +369,18 @@ export function FindCompetitors({
           <p className="mt-3 ui-label text-muted" aria-live="polite">
             Step {phase.step} of {phase.of} · <span className="text-ink">{phase.label}</span>
           </p>
-          <p className="mt-2 text-small text-muted">
+          <p className="mt-2 max-w-prose text-small text-muted">
             This usually takes under a minute. Nothing is added until you tick and add.
+            {inline
+              ? ""
+              : " You can close this: it carries on, and Find competitors shows when it’s done."}
           </p>
         </div>
       );
       footer = (
         <div className="flex items-center justify-between gap-4">
           <p className="mono-label text-muted">{plural(spent, "credit")} used so far</p>
-          <Button variant="secondary" onClick={close}>
+          <Button variant="secondary" onClick={stop}>
             Stop
           </Button>
         </div>
@@ -407,8 +424,8 @@ export function FindCompetitors({
             <p className="mono-label text-muted">{plural(spent, "credit")} used</p>
             <div className="flex gap-2">
               {tabletUp && (
-                <Button variant="secondary" onClick={close} disabled={adding}>
-                  Cancel
+                <Button variant="secondary" onClick={discard} disabled={adding}>
+                  Discard
                 </Button>
               )}
               <Button
@@ -473,6 +490,22 @@ export function FindCompetitors({
     }
   }
 
+  // Fix 8 Dec: no competitors yet → the finder is the Competitors page's own card (start, progress and
+  // results in place); with competitors, a drawer.
+  if (inline)
+    return (
+      <Card>
+        {/* A readable column (the drawer's width), not the page's: a names field 1,000 px wide is hard to use. */}
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+          {body}
+          {footer && (
+            <div className={phase.kind === "start" ? "" : "border-t border-line pt-4"}>
+              {footer}
+            </div>
+          )}
+        </div>
+      </Card>
+    );
   return (
     <Drawer open={open} onClose={close} title="Find competitors" wide footer={footer}>
       {body}

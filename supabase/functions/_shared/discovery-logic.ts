@@ -9,6 +9,18 @@
 // plus Groq's own proposals, kept only when a search result names them (no invented brands).
 import { parseFollowers } from "./pull-logic.ts";
 import { domainOf, isClientDomain, isPublisher, type SearchResult } from "./site-logic.ts";
+import {
+  displayName,
+  domainStem,
+  isForeign,
+  looksLikeHeadline,
+  nameFromDomain,
+  nameKey,
+  normName,
+  resultIsKnown,
+} from "./discovery-names.ts";
+
+export { domainStem, normName };
 
 export type CleanResult = SearchResult & { domain: string; blocked: boolean };
 
@@ -45,18 +57,6 @@ export const LIST_PAGE_BELOW = 8;
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-/** "The Deal Finder" → "deal finder"; "Acme Deals" → "acme deals". */
-export function normName(name: string): string {
-  return name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/^the /, "")
-    .trim();
-}
-
 /**
  * Does a domain stem or handle plausibly name this brand? (27 Nov, the Scribd case.) Its name joined
  * ("fastnuces"), a name word of 4+ letters, the initials (2+: "nust"), or the text inside the name (3+).
@@ -91,9 +91,6 @@ export function looksLikeBrandSite(
   if (!name.trim()) return true;
   return resemblesName(domainStem(domain), name) || handles.some((h) => resemblesName(h, name));
 }
-
-/** "worthepenny.com" → "worthepenny"; "www.coupons.com" → "coupons". */
-export const domainStem = (domain: string) => domain.replace(/^www\./, "").split(".")[0] ?? "";
 
 // ───────────────────────────────────────────── the second hop
 /** Sites whose pages list a domain's competitors (their search snippets name them). */
@@ -175,7 +172,7 @@ export function namedInResults(
 }
 
 // ───────────────────────────────────────────── Groq's answers → suggestions
-type Model = { model?: string; same_model?: boolean; short_name?: string };
+type Model = { model?: string; same_model?: boolean; short_name?: string; country?: string };
 type SortItem = Model & {
   i: number;
   kind: string;
@@ -244,7 +241,10 @@ export function assembleDiscovery(input: {
     about: string;
     from?: string;
     fromSite?: string;
+    country?: string;
   }[];
+  /** Fix 8 Dec: the client's country (ISO); brands from another country aren't suggested. */
+  clientCountry?: string;
   /** Fix 2 Dec: competitors the team named in Add client, first and pre-ticked. */
   known?: readonly { name: string; domain: string }[];
   /** Fix 2 Dec: list articles' own sites (the page that lists brands isn't one of them). */
@@ -256,18 +256,33 @@ export function assembleDiscovery(input: {
   generic?: ReadonlySet<string>;
 }): { rivals: Found[]; big: Found[] } {
   const seen = new Set<string>(input.clientDomain ? [input.clientDomain] : []);
+  // Fix 8 Dec: one brand once, whatever its domain (one came back twice: its own site and a wrong match).
+  const seenNames = new Set<string>();
   const rivals: Found[] = [];
   const big: Found[] = [];
-  const add = (f: Omit<Found, "website"> & { website?: string }, named = false) => {
+  const add = (
+    f: Omit<Found, "website"> & { website?: string; country?: unknown },
+    named = false,
+  ) => {
     if (!f.domain || seen.has(f.domain)) return;
     if (!named && (input.isBlocked(f.domain) || input.exclude?.has(f.domain))) return;
     if (isClientDomain(f.domain, input.clientDomain)) return; // its own subdomains (audit 1 Dec)
+    // Fix 8 Dec: no UK chains for a US client (a name the team typed is theirs to judge).
+    if (!named && input.clientCountry && isForeign(input.clientCountry, f)) return;
     const list = f.group === "big" ? big : rivals;
     if (list.length >= (f.group === "big" ? MAX_BIG : MAX_RIVALS)) return;
+    // Fix 2 Dec: the brand's name, not its page title (a name the team typed is kept, capitalised).
+    // Fix 8 Dec: never an article's or a question's title ("Which Pill"): the domain's name instead.
+    let name = named ? f.name : brandNameFrom(f.name || "", f.domain);
+    if (!named && looksLikeHeadline(name)) name = nameFromDomain(f.domain);
+    if (!name || looksLikeHeadline(name)) return;
+    const key = nameKey(name);
+    if (key && seenNames.has(key)) return;
     seen.add(f.domain);
-    // Fix 2 Dec: the brand's name, not its page title (a name the team typed is kept as typed).
-    const name = named ? f.name : brandNameFrom(f.name || "", f.domain);
-    list.push({ ...f, website: `https://${f.domain}`, name: name || f.domain });
+    if (key) seenNames.add(key);
+    const rest: Omit<typeof f, "country"> & { country?: unknown } = { ...f };
+    delete rest.country; // Groq's country only decides; Review doesn't show it
+    list.push({ ...rest, website: `https://${f.domain}`, name });
   };
 
   // 0. The ones the team named (Add client, fix 2 Dec): always first, ticked.
@@ -301,6 +316,7 @@ export function assembleDiscovery(input: {
           .slice(0, 60),
       domain: r.domain,
       about,
+      country: x.country,
       ...modelFields(
         x,
         specificWhy(str(x.why, 100), { about, found: `Their site comes up for the same searches` }),
@@ -318,9 +334,10 @@ export function assembleDiscovery(input: {
       const x = named.get(d);
       if (x && x.group === "skip") continue;
       add({
-        name: str(x?.name, 60) || domainStem(d),
+        name: str(x?.name, 60) || nameFromDomain(d),
         domain: d,
         about: str(x?.about, 80),
+        country: x?.country,
         ...modelFields(x, `Listed as a competitor of ${input.hop.rival}`),
         group: asGroup(x?.group) ?? "rival",
       });
@@ -339,6 +356,7 @@ export function assembleDiscovery(input: {
       name,
       domain,
       about,
+      country: p.country,
       ...modelFields(
         p,
         specificWhy(str(p.why, 100), { about, found: "Named in the search results" }),
@@ -413,12 +431,14 @@ export function brandNameFrom(raw: string, domain: string): string {
   const squash = (p: string) => normName(p).replace(/ /g, "");
   const match = parts.find((p) => {
     const sq = squash(p);
-    return sq.length >= 3 && (stem.includes(sq) || sq.includes(stem));
+    return sq.length >= 3 && (stem.includes(sq) || sq.includes(stem)) && !looksLikeHeadline(p);
   });
   if (match) return match.slice(0, 60);
   const first = parts[0];
-  if (first && first.split(/\s+/).length <= 4) return first.slice(0, 60);
-  return siteName(domain);
+  // Fix 8 Dec: "Which Pill Is Best…" is a question, not a brand.
+  if (first && first.split(/\s+/).length <= 4 && !looksLikeHeadline(first))
+    return first.slice(0, 60);
+  return nameFromDomain(domain);
 }
 
 /** Why lines that say nothing ("Same kind of product", "A competitor"): replaced with what we know. */
@@ -586,7 +606,16 @@ export const DISCOVER_SCHEMA = {
         i: { type: "integer" },
         kind: {
           type: "string",
-          enum: ["competitor", "listicle", "marketplace", "forum", "news", "other"],
+          enum: [
+            "competitor",
+            "listicle",
+            "marketplace",
+            "forum",
+            "news",
+            "institution",
+            "drug_info",
+            "other",
+          ],
         },
         name: S,
         about: S,
@@ -595,6 +624,7 @@ export const DISCOVER_SCHEMA = {
         model: S,
         same_model: B,
         short_name: S,
+        country: S,
       }),
     },
     brands: {
@@ -608,6 +638,7 @@ export const DISCOVER_SCHEMA = {
         model: S,
         same_model: B,
         short_name: S,
+        country: S,
       }),
     },
     client_model: S,
@@ -627,6 +658,7 @@ export const HOP_SCHEMA = {
         model: S,
         same_model: B,
         short_name: S,
+        country: S,
       }),
     },
   }),
@@ -639,8 +671,13 @@ const FACTS =
 const MODEL = [
   "First decide the client's business model in 2–4 words (client_model): how it makes money, e.g. 'Coupon platform', 'Telehealth clinic', 'Gift box shop'.",
   "For every brand also give short_name: what people call it if the name is long (e.g. 'ABCU'), else ''.",
-  "For every brand give model (its own business model, same style: e.g. 'Coupon platform' vs 'Retailer with coupons') and same_model: true ONLY if it makes money the same way as the client. A store that merely offers coupons is not a coupon platform.",
+  "For every brand give model (same style, e.g. 'Retailer with coupons') and same_model: true ONLY if it makes money the same way as the client. A store that merely offers coupons is not a coupon platform.",
+  "country: ISO code of its main country, or 'global'.",
 ].join("\n");
+
+/** Fix 8 Dec (a live test): what is never a competitor, whatever the searches say. */
+const NEVER =
+  "Never: government or institutional sites, health or news publishers, a medicine's own site, businesses only in another country.";
 
 const GROUPS = [
   "- rival: sells the same kind of product to the same shoppers (the closest competitors).",
@@ -651,10 +688,10 @@ export function discoverSystem(): string {
   return [
     FACTS,
     MODEL,
-    "You get web search results. For each result give i, kind and, for competitors, name (the brand, e.g. 'RetailMeNot', not the page title), about (what they sell, ≤ 6 words), why (what overlaps with the client, specific: 'Cash-back coupons for the same shoppers', not 'Same kind of product'), group, model and same_model.",
-    "- competitor: the home or shop page of one business in the client's space. listicle: an article ranking several ('8 Best Coupon Sites', 'X vs Y'), never a competitor. marketplace: many sellers or a directory. forum: Reddit, Quora. news: press, blogs, reviews. other: anything else.",
+    "You get web search results. For each result give i, kind and, for competitors, name (the brand, e.g. 'RetailMeNot', not the page title), about (what they sell, ≤ 6 words), why (what overlaps, specific: 'Cash-back coupons for the same shoppers'), group, model, same_model, country.",
+    "- competitor: one business's own site in the client's space. listicle: an article ranking several ('8 Best X'). marketplace: many sellers, directories. forum: Reddit, Quora. news: press, blogs, publishers. institution: government, NHS, universities. drug_info: a medicine's site. other.",
     GROUPS,
-    "Then list up to 12 more brands you know compete with the client (brands: name, website domain, about, why, group, model, same_model), same business model first, then big names in the space. Only real brands with their real website. Never the client itself.",
+    `Then list up to 12 more rivals you know (brands: name, website domain, about, why, group, model, same_model, country), same model first, then big names. Only real brands. Never the client. ${NEVER}`,
     "Answer in JSON only.",
   ].join("\n");
 }
@@ -678,17 +715,18 @@ export const discoverUser = (
 export function hopSystem(): string {
   return [
     FACTS,
-    "These websites were named as competitors of one of the client's rivals. For each: domain, name (the brand's own name, e.g. acmedeals.com → Acme Deals), about (≤ 6 words), model (its business model in 2–4 words), same_model (true only if it makes money the same way as the client) and group:",
+    "These sites were named as competitors of a client's rival. For each: domain, name (the brand's own, e.g. forbloom.com → Bloom), about (≤ 6 words), model (business model, 2–4 words), same_model (true only if it makes money like the client), country (ISO code of its main country, or 'global') and group:",
     GROUPS,
-    "- skip: not in the client's space (agencies, tools, unrelated sites).",
+    `- skip: not in the client's space (agencies, tools). ${NEVER}`,
     "Answer in JSON only.",
   ].join("\n");
 }
 
 export const hopUser = (
-  client: { name: string; description: string },
+  client: { name: string; description: string; country?: string },
   domains: readonly string[],
-) => `Client: ${client.name} · ${client.description}\n\n${domains.join("\n")}`;
+) =>
+  `Client: ${client.name}${client.country ? ` (${client.country})` : ""} · ${client.description}\n\n${domains.join("\n")}`;
 
 // ───────────────────────────────────────────── fixes 2 Dec (a real discovery run)
 
@@ -733,7 +771,8 @@ export function parseKnown(v: unknown, clientDomain: string | null): Known[] {
     const looksLikeSite = /^\S+\.[a-z]{2,}(\/\S*)?$/i.test(raw) || /^https?:\/\//i.test(raw);
     const domain = looksLikeSite ? domainOf(raw) : null;
     if (domain && isClientDomain(domain, clientDomain)) continue;
-    const name = domain ? siteName(domain) : raw;
+    // Fix 8 Dec: "northwind" → "Northwind"; "forbloom.com" → "Forbloom" (until its own site gives the real name).
+    const name = domain ? nameFromDomain(domain) : displayName(raw);
     if (out.some((k) => (domain && k.domain === domain) || normName(k.name) === normName(name)))
       continue;
     out.push({ raw, name, domain });
@@ -742,15 +781,10 @@ export function parseKnown(v: unknown, clientDomain: string | null): Known[] {
   return out;
 }
 
-/** "simplycodes.com" → "Simplycodes" (until its own site gives the real name). */
-function siteName(domain: string): string {
-  const stem = domain.split(".")[0] ?? domain;
-  return stem.charAt(0).toUpperCase() + stem.slice(1);
-}
-
 /**
- * Named competitors without a website → a site from what the run found (search and hop results, list
- * pages, Groq's labels): a domain stem or a title that carries the name. Unmatched ones stay without one.
+ * Named competitors still without a website (the obvious domains didn't answer) → a site from what the run
+ * found (search and hop results, list pages): a domain that spells the name, or a result whose own brand
+ * name is it. Fix 8 Dec: whole names only (see `resultIsKnown`). Unmatched ones stay without one.
  */
 export function matchKnown(
   known: readonly Known[],
@@ -758,13 +792,7 @@ export function matchKnown(
 ): Known[] {
   return known.map((k) => {
     if (k.domain) return k;
-    const want = normName(k.name).replace(/ /g, "");
-    if (want.length < 3) return k;
-    const hit = found.find((f) => {
-      const stem = domainStem(f.domain);
-      const title = normName(`${f.name ?? ""} ${f.title ?? ""}`).replace(/ /g, "");
-      return stem === want || stem.startsWith(want) || title.includes(want);
-    });
+    const hit = found.find((f) => resultIsKnown(k.name, f));
     return hit ? { ...k, domain: hit.domain } : k;
   });
 }

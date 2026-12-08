@@ -4,6 +4,7 @@ import { siteHost } from "../../../lib/client-rules";
 import { findCompetitor, isFailure, readAccounts } from "./add-client-api";
 import type { CompetitorDraft } from "./add-client-rules";
 import type { CompetitorActions } from "./CompetitorPicker";
+import { siteGivenName } from "../../competitors/find-competitors";
 
 export function makeCompetitorActions({
   scanId,
@@ -45,6 +46,8 @@ export function makeCompetitorActions({
           {
             scanning: false,
             scanned: true,
+            // Fix 8 Dec: the site's own name when it fits ("Bloom", not "Forbloom").
+            name: siteGivenName(row.name, r.name, row.domain),
             accounts: r.accounts,
             logoPath: r.logoPath,
             logoUrl: r.logoUrl,

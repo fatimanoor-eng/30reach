@@ -8,6 +8,7 @@ import {
   overLimitNote,
   type Candidate,
   type TrackedBrand,
+  siteGivenName,
 } from "./find-competitors";
 
 const s = (name: string, domain: string, accounts: Candidate["accounts"] = null): Candidate => ({
@@ -149,5 +150,21 @@ describe("labels", () => {
       "That makes 9 brands. Each one adds to every pull’s credit cost.",
     );
     expect(overLimitNote(12, 0)).toBeNull();
+  });
+});
+
+describe("siteGivenName (fix 8 Dec: the site's own name)", () => {
+  it("takes the site's name when the domain spells it", () => {
+    expect(siteGivenName("Forhers", "Hers", "forhers.com")).toBe("Hers");
+    expect(siteGivenName("hims", "Hims", "hims.com")).toBe("Hims");
+    expect(siteGivenName("Promescent", "Promescent®", "promescent.com")).toBe("Promescent");
+  });
+  it("keeps what we had for a headline, a long title or another brand's name", () => {
+    expect(siteGivenName("Glp1guide", "Which GLP-1 Is Right For You?", "glp1guide.com")).toBe(
+      "Glp1guide",
+    );
+    expect(siteGivenName("Hims", "TelyRx", "hims.com")).toBe("Hims");
+    expect(siteGivenName("Hims", "", "hims.com")).toBe("Hims");
+    expect(siteGivenName("Hims", null, "hims.com")).toBe("Hims");
   });
 });
