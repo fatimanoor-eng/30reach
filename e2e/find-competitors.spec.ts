@@ -172,13 +172,19 @@ async function open(page: Page, path: string) {
 
 const isMobile = (name: string) => name === "mobile-390";
 
-test("no competitors: Find competitors is the main action", async ({ page }, info) => {
+test("no competitors: the finder is the page itself, Find competitors its main action", async ({
+  page,
+}, info) => {
   const { calls } = await setup(page, { tracked: [] });
   await open(page, "/competitors");
   const empty = page.getByText("Find the competitors to follow");
   await expect(empty).toBeVisible();
+  // Fix 8 Dec: in the page, not a drawer: the names field and the cost are right there.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByLabel("Know any competitors already? (optional)")).toBeVisible();
+  await expect(page.getByText(/About 15–18 Firecrawl credits · 588 left/)).toBeVisible();
   const find = page.getByRole("button", { name: "Find competitors" });
-  await expect(find).toHaveCount(1); // the empty state's, not the header's
+  await expect(find).toHaveCount(1); // the page's, not the header's
   await expect(find).toHaveClass(/bg-ink/);
   await expect(page.getByRole("button", { name: "Add by hand" })).toBeVisible();
   await noSidewaysScroll(page);
@@ -312,5 +318,94 @@ test("Overview with no competitors points to Find competitors", async ({ page },
   const link = page.getByRole("link", { name: "Find competitors" });
   await expect(link).toHaveAttribute("href", "/c/obu-health/competitors?find=1");
   await link.click();
-  await expect(page.getByRole("dialog", { name: "Find competitors" })).toBeVisible();
+  // No competitors: the finder is the page itself (fix 8 Dec), no drawer.
+  await expect(page.getByText("Find the competitors to follow")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+// ───────────────────────────── fixes 8 Dec (a live test)
+
+test("no competitors: search, progress and results stay in the page", async ({ page }, info) => {
+  const { calls, release } = await setup(page, { tracked: [], hold: true });
+  await open(page, "/competitors");
+  await page.getByLabel("Know any competitors already? (optional)").fill("hims, hers, promescent");
+  await page.getByRole("button", { name: "Find competitors" }).click();
+  await expect(page.getByText("Step 2 of 3 · Finding competitors")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(calls.suggest[0]).toMatchObject({ known: "hims, hers, promescent" });
+  release();
+  await expect(page.getByText(/Tick the ones to track/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Track Brightpath Health" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Track Mega Wellness" })).not.toBeChecked();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await noSidewaysScroll(page);
+  if (isMobile(info.project.name)) await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`find-inline-review-${info.project.name}.png`, {
+    fullPage: true,
+  });
+});
+
+test("closing the drawer loses nothing: the run carries on, and its results wait", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
+  const { calls, release } = await setup(page, { hold: true });
+  await open(page, "/competitors?find=1");
+  const dialog = page.getByRole("dialog", { name: "Find competitors" });
+  const names = dialog.getByLabel("Know any competitors already? (optional)");
+
+  // Typed names stay when it's closed before running.
+  await names.fill("hims, hers, promescent");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Find competitors" }).click();
+  await expect(names).toHaveValue("hims, hers, promescent");
+
+  // Closed while it runs: it carries on; the header button says so.
+  await dialog.getByRole("button", { name: "Find competitors" }).click();
+  await expect(dialog.getByText("Step 2 of 3 · Finding competitors")).toBeVisible();
+  await expect(dialog.getByText(/You can close this: it carries on/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  const header = page.getByRole("button", { name: "Finding competitors…" });
+  await expect(header).toBeVisible();
+  release();
+  // Brightpath, Northside and Mega Wellness (Leafwell and Peak Clinic are tracked already).
+  const review = page.getByRole("button", { name: "Review 3 found" });
+  await expect(review).toBeVisible();
+  expect(calls.suggest).toHaveLength(1);
+
+  // Reopened: the results, as they were (no second run, no credits).
+  await review.click();
+  await expect(dialog.getByText(/Tick the ones to track/)).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Track Brightpath Health" })).toBeChecked();
+  expect(calls.suggest).toHaveLength(1);
+  await dialog.getByRole("checkbox", { name: "Track Northside Care" }).uncheck({ force: true });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Review 3 found" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Track Northside Care" })).not.toBeChecked();
+
+  // Discard clears them: the header is back to Find competitors.
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Find competitors" }).click();
+  await expect(names).toHaveValue("");
+});
+
+test("Stop: the run stops and the finder starts again, names kept", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
+  const { release } = await setup(page, { hold: true });
+  await open(page, "/competitors?find=1");
+  const dialog = page.getByRole("dialog", { name: "Find competitors" });
+  await dialog.getByLabel("Know any competitors already? (optional)").fill("hims");
+  await dialog.getByRole("button", { name: "Find competitors" }).click();
+  await expect(dialog.getByText("Step 2 of 3 · Finding competitors")).toBeVisible();
+  await dialog.getByRole("button", { name: "Stop" }).click();
+  await expect(dialog.getByLabel("Know any competitors already? (optional)")).toHaveValue("hims");
+  release();
+  // The stopped run's answer is ignored.
+  await page.waitForTimeout(300);
+  await expect(dialog.getByText(/Tick the ones to track/)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Find competitors" })).toBeVisible();
 });
