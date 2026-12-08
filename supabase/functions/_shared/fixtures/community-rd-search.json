@@ -1,0 +1,47 @@
+{
+  "success": true,
+  "data": {
+    "alexandria": [
+      {
+        "provider": "scrapecreators",
+        "capability": "reddit/search-posts",
+        "creditsCost": 1,
+        "data": {
+          "success": true,
+          "posts": [
+            {
+              "id": "1ybazqk",
+              "name": "t3_1ybazqk",
+              "author": "rd_user1",
+              "subreddit": "compoundedtirzepatide",
+              "title": "Back on it and feeling sick",
+              "selftext": "Day two, how long does nausea last?",
+              "ups": 36,
+              "score": 36,
+              "num_comments": 134,
+              "url": "https://www.reddit.com/r/compoundedtirzepatide/comments/1ybazqk/post_1/",
+              "created_utc": 1796246328,
+              "is_video": false
+            },
+            {
+              "id": "1yd4drh",
+              "name": "t3_1yd4drh",
+              "author": "rd_user2",
+              "subreddit": "SemaglutideCompound",
+              "title": "Is there a cheaper option?",
+              "selftext": "",
+              "ups": 17,
+              "score": 17,
+              "num_comments": 24,
+              "url": "https://www.reddit.com/r/SemaglutideCompound/comments/1yd4drh/post_2/",
+              "created_utc": 1796431617,
+              "is_video": false
+            }
+          ],
+          "after": "eyJ0eXBlIjoicmVkZGl0X2d1ZXN0X3NlYXJjaCIsImZpbHRlciI6InBvc3RzIiwiY3Vyc29yIjoiTWpRPSIsIm9mZnNldCI6MjV9"
+        }
+      }
+    ],
+    "creditsCost": 1
+  }
+}

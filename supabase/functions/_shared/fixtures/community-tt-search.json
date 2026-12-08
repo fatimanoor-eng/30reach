@@ -1,0 +1,88 @@
+{
+  "success": true,
+  "data": {
+    "alexandria": [
+      {
+        "provider": "scrapecreators",
+        "capability": "tiktok/search-videos",
+        "creditsCost": 1,
+        "data": {
+          "success": true,
+          "search_item_list": [
+            {
+              "aweme_id": "7716173688965483806",
+              "desc": "#metabolichealth #glp1",
+              "statistics": {
+                "digg_count": 148,
+                "comment_count": 11
+              },
+              "video": {
+                "cover": {
+                  "url_list": [
+                    "https://p19.tiktokcdn-us.com/c0~tplv.heic?x=1",
+                    "https://p19.tiktokcdn-us.com/c0~tplv.jpeg?x=1"
+                  ]
+                }
+              },
+              "author": {
+                "unique_id": "tt_user1",
+                "nickname": "TT Person 1"
+              },
+              "create_time": 1796561741,
+              "is_ad": false,
+              "url": "https://www.tiktok.com/@tt_user1/video/7716173688965483806"
+            },
+            {
+              "aweme_id": "7714528474819480862",
+              "desc": "My first month on semaglutide",
+              "statistics": {
+                "digg_count": 707,
+                "comment_count": 52
+              },
+              "video": {
+                "cover": {
+                  "url_list": [
+                    "https://p19.tiktokcdn-us.com/c1~tplv.heic?x=1",
+                    "https://p19.tiktokcdn-us.com/c1~tplv.jpeg?x=1"
+                  ]
+                }
+              },
+              "author": {
+                "unique_id": "tt_user2",
+                "nickname": "TT Person 2"
+              },
+              "create_time": 1796178643,
+              "is_ad": false,
+              "url": "https://www.tiktok.com/@tt_user2/video/7714528474819480862"
+            },
+            {
+              "aweme_id": "1",
+              "desc": "My first month on semaglutide",
+              "statistics": {
+                "digg_count": 707,
+                "comment_count": 52
+              },
+              "video": {
+                "cover": {
+                  "url_list": [
+                    "https://p19.tiktokcdn-us.com/c1~tplv.heic?x=1",
+                    "https://p19.tiktokcdn-us.com/c1~tplv.jpeg?x=1"
+                  ]
+                }
+              },
+              "author": {
+                "unique_id": "tt_user2",
+                "nickname": "TT Person 2"
+              },
+              "create_time": 1796178643,
+              "is_ad": true,
+              "url": "https://www.tiktok.com/@tt_user2/video/7714528474819480862"
+            }
+          ],
+          "cursor": "x"
+        }
+      }
+    ],
+    "creditsCost": 1
+  }
+}

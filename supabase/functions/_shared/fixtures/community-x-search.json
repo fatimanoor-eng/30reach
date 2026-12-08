@@ -1,0 +1,167 @@
+{
+  "success": true,
+  "data": {
+    "alexandria": [
+      {
+        "provider": "anyapi",
+        "capability": "twitter/search",
+        "creditsCost": 5,
+        "data": {
+          "output": {
+            "data": {
+              "items": [
+                {
+                  "id": "101",
+                  "url": "https://x.com/i/web/status/101",
+                  "text": "Week 3 on #GLP1 and the nausea is finally easing",
+                  "authorUsername": "x_person1",
+                  "authorName": "Person One",
+                  "authorFollowers": 1739,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "102",
+                  "url": "https://x.com/i/web/status/102",
+                  "text": "$NVO raises its price target after the semaglutide data",
+                  "authorUsername": "stockwatch_x",
+                  "authorName": "Stock Watch",
+                  "authorFollowers": 284,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "103",
+                  "url": "https://x.com/i/web/status/103",
+                  "text": "GLP1 drugs suppress appetite first; fat loss comes later",
+                  "authorUsername": "x_person2",
+                  "authorName": "Person Two",
+                  "authorFollowers": 4562,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "104",
+                  "url": "https://x.com/i/web/status/104",
+                  "text": "Semaglutide will be available on the NHS in 2027",
+                  "authorUsername": "bignews",
+                  "authorName": "Big Outlet",
+                  "authorFollowers": 4312963,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "105",
+                  "url": "https://x.com/i/web/status/105",
+                  "text": "🚨NEWS: semaglutide prescriptions rise again",
+                  "authorUsername": "x_person3",
+                  "authorName": "Person Three",
+                  "authorFollowers": 900,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "106",
+                  "url": "https://x.com/i/web/status/106",
+                  "text": "@someone yes GLP1 helped me",
+                  "authorUsername": "x_person4",
+                  "authorName": "Person Four",
+                  "authorFollowers": 500,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": true,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "107",
+                  "url": "https://x.com/i/web/status/107",
+                  "text": "RT @x_person1: Week 3 on #GLP1",
+                  "authorUsername": "x_person5",
+                  "authorName": "Person Five",
+                  "authorFollowers": 500,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                },
+                {
+                  "id": "108",
+                  "url": "https://x.com/i/web/status/108",
+                  "text": "A play on the growing GLP-1 opportunity?",
+                  "authorUsername": "equity_ed",
+                  "authorName": "M T | Equity Education",
+                  "authorFollowers": 4994,
+                  "authorVerified": false,
+                  "createdUtc": 1796727660,
+                  "isReply": false,
+                  "lang": "en",
+                  "likeCount": 40,
+                  "replyCount": 3,
+                  "retweetCount": 1,
+                  "quoteCount": 0,
+                  "viewCount": 900,
+                  "media": []
+                }
+              ],
+              "nextCursor": "n2"
+            },
+            "found": 8
+          }
+        }
+      }
+    ],
+    "creditsCost": 5
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "success": true,
+  "data": {
+    "alexandria": [
+      {
+        "provider": "scrapecreators",
+        "capability": "reddit/subreddit-posts",
+        "creditsCost": 1,
+        "data": {
+          "success": true,
+          "posts": [
+            {
+              "id": "1yfw43j",
+              "name": "t3_1yfw43j",
+              "author": "rd_user1",
+              "subreddit": "Semaglutide",
+              "title": "Back on it and feeling sick",
+              "selftext": "Day two, how long does nausea last?",
+              "ups": 1,
+              "score": 1,
+              "num_comments": 3,
+              "url": "https://www.reddit.com/r/Semaglutide/comments/1yfw43j/post_1/",
+              "created_utc": 1796732730,
+              "is_video": false
+            },
+            {
+              "id": "1yftyne",
+              "name": "t3_1yftyne",
+              "author": "rd_user2",
+              "subreddit": "Semaglutide",
+              "title": "Is there a cheaper option?",
+              "selftext": "",
+              "ups": 0,
+              "score": 0,
+              "num_comments": 1,
+              "url": "https://www.reddit.com/r/Semaglutide/comments/1yftyne/post_2/",
+              "created_utc": 1796724897,
+              "is_video": false
+            }
+          ],
+          "after": "t3_1yenx3u"
+        }
+      }
+    ],
+    "creditsCost": 1
+  }
+}

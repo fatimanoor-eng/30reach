@@ -16,6 +16,7 @@ import {
   parseTerm,
   sameTerm,
   TERM_HINT,
+  X_HINT,
   termLabel,
   watchlistCostLine,
   type CommunityPlatform,
@@ -48,7 +49,7 @@ export function WatchlistSetup({
   onSaved,
 }: {
   saved: WatchTermRow[];
-  /** "Save and find posts" once Find posts exists (19c); "Save" before. */
+  /** "Save and find posts" (21b): saving opens the Find posts cost dialog. */
   saveLabel: string;
   onSaved: () => void;
 }) {
@@ -158,7 +159,9 @@ export function WatchlistSetup({
             }}
             placeholder={TERM_HINT[platform]}
             aria-invalid={!!error || undefined}
-            aria-describedby={error ? "watch-term-error" : undefined}
+            aria-describedby={
+              error ? "watch-term-error" : platform === "x" ? "watch-term-hint" : undefined
+            }
             autoComplete="off"
             className={`min-h-11 min-w-0 flex-1 rounded-control border bg-surface px-3 text-body outline-none placeholder:text-muted md:min-h-10 ${
               error ? "border-spark" : "border-line focus:border-ink"
@@ -168,10 +171,16 @@ export function WatchlistSetup({
             Add
           </Button>
         </form>
-        {error && (
+        {error ? (
           <p id="watch-term-error" role="alert" className="mt-2 text-small text-spark-text">
             {error}
           </p>
+        ) : (
+          platform === "x" && (
+            <p id="watch-term-hint" className="mt-2 text-small text-muted">
+              {X_HINT}
+            </p>
+          )
         )}
 
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

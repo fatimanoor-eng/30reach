@@ -6,17 +6,22 @@ import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useClient } from "../../lib/useClient";
 import { useWatchTerms } from "./community-api";
+import { FindPostsButton, FindPostsDialog } from "./FindPosts";
+import { useFindPosts } from "./useFindPosts";
 import { WatchlistSetup } from "./WatchlistSetup";
 
 /**
  * Community (Slice 19, Figma 21a / 21b / M21): conversations to join for the current client. Team only.
  * The watchlist (21b) shows on the first visit (no terms yet) and from the Watchlist button (?watchlist).
+ * Find posts (19c): cost dialog first; "Save and find posts" opens it too.
  */
 export function CommunityPage() {
   const client = useClient();
   const terms = useWatchTerms();
   const [params, setParams] = useSearchParams();
   const name = client.data?.name ?? "the client";
+  const clientId = client.data?.id ?? null;
+  const find = useFindPosts(clientId);
   const showWatchlist = params.has("watchlist") || (terms.data?.length ?? 0) === 0;
 
   if (terms.isError) {
@@ -36,6 +41,15 @@ export function CommunityPage() {
     );
   }
 
+  const dialog = clientId && (
+    <FindPostsDialog
+      clientId={clientId}
+      open={find.dialogOpen}
+      onClose={find.close}
+      onStarted={(runId, taskIds) => void find.drive(runId, taskIds)}
+    />
+  );
+
   if (showWatchlist) {
     return (
       <>
@@ -45,9 +59,13 @@ export function CommunityPage() {
         />
         <WatchlistSetup
           saved={terms.data}
-          saveLabel="Save"
-          onSaved={() => setParams({}, { replace: true })}
+          saveLabel="Save and find posts"
+          onSaved={() => {
+            setParams({}, { replace: true });
+            if (!find.running) find.open();
+          }}
         />
+        {dialog}
       </>
     );
   }
@@ -58,17 +76,21 @@ export function CommunityPage() {
         title="Community"
         description={`Conversations to join for ${name}`}
         actions={
-          <Button variant="secondary" onClick={() => setParams({ watchlist: "" })}>
-            Watchlist
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setParams({ watchlist: "" })}>
+              Watchlist
+            </Button>
+            <FindPostsButton progress={find.progress} onClick={find.open} />
+          </>
         }
       />
-      {/* Slice 19c adds Find posts, 19d the feed. */}
+      {/* Slice 19d adds the feed. */}
       <EmptyState
         label="Community"
         title="No posts yet"
-        text="The watchlist is saved. Finding posts arrives in the next update."
+        text="Press Find posts to look for new conversations on the watchlist."
       />
+      {dialog}
     </>
   );
 }

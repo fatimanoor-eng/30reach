@@ -1,0 +1,96 @@
+{
+  "success": true,
+  "data": {
+    "alexandria": [
+      {
+        "provider": "scrapecreators",
+        "capability": "instagram/hashtag-posts",
+        "creditsCost": 1,
+        "data": {
+          "success": true,
+          "hashtag": "glp1",
+          "posts": [
+            {
+              "id": "4047052576382248827",
+              "shortcode": "DgqBOBCl-d7",
+              "url": "https://www.instagram.com/p/DgqBOBCl-d7/",
+              "caption": "How to start a GLP-1: goals, side effects and follow-up. #GLP1",
+              "thumbnail_src": "https://scontent.cdninstagram.com/v/t51/thumb0.jpg?oe=1",
+              "is_video": false,
+              "owner": {
+                "id": "10",
+                "username": "ig_user1",
+                "full_name": "IG Person 1",
+                "is_verified": false
+              },
+              "taken_at": "2026-12-07T17:58:08.000Z",
+              "is_ad": false,
+              "like_count": 445,
+              "is_paid_partnership": false,
+              "comment_count": 3
+            },
+            {
+              "id": "4042884627492068107",
+              "shortcode": "DgbNiYJjVsL",
+              "url": "https://www.instagram.com/p/DgbNiYJjVsL/",
+              "caption": "Week 6 update on my journey #glp1",
+              "thumbnail_src": "https://scontent.cdninstagram.com/v/t51/thumb1.jpg?oe=1",
+              "is_video": false,
+              "owner": {
+                "id": "11",
+                "username": "ig_user2",
+                "full_name": "IG Person 2",
+                "is_verified": false
+              },
+              "taken_at": "2026-12-01T23:57:10.000Z",
+              "is_ad": false,
+              "like_count": 62,
+              "is_paid_partnership": false,
+              "comment_count": 0
+            },
+            {
+              "id": "4047052576382248827",
+              "shortcode": "DgqBOBCl-d7",
+              "url": "https://www.instagram.com/p/DgqBOBCl-d7/",
+              "caption": "How to start a GLP-1: goals, side effects and follow-up. #GLP1",
+              "thumbnail_src": "https://scontent.cdninstagram.com/v/t51/thumb0.jpg?oe=1",
+              "is_video": false,
+              "owner": {
+                "id": "10",
+                "username": "ig_user1",
+                "full_name": "IG Person 1",
+                "is_verified": false
+              },
+              "taken_at": "2026-12-07T17:58:08.000Z",
+              "is_ad": false,
+              "like_count": 445,
+              "is_paid_partnership": false,
+              "comment_count": 3
+            },
+            {
+              "id": "999",
+              "shortcode": "AD1",
+              "url": "https://www.instagram.com/p/AD1/",
+              "caption": "Week 6 update on my journey #glp1",
+              "thumbnail_src": "https://scontent.cdninstagram.com/v/t51/thumb1.jpg?oe=1",
+              "is_video": false,
+              "owner": {
+                "id": "11",
+                "username": "ig_user2",
+                "full_name": "IG Person 2",
+                "is_verified": false
+              },
+              "taken_at": "2026-12-01T23:57:10.000Z",
+              "is_ad": true,
+              "like_count": 62,
+              "is_paid_partnership": false,
+              "comment_count": 0
+            }
+          ],
+          "cursor": "c2"
+        }
+      }
+    ],
+    "creditsCost": 1
+  }
+}

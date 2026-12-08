@@ -119,6 +119,12 @@ export const TERM_HINT: Record<CommunityPlatform, string> = {
   x: "A hashtag or search term",
 };
 
+/**
+ * Under the input while X is picked (spike, 8 Dec): a single word on X finds stock talk and news, an exact
+ * phrase finds people.
+ */
+export const X_HINT = "X works best with exact phrases.";
+
 /** "4 picked · about 8 credits each time you find posts" (21b footer). */
 export function watchlistCostLine(terms: readonly { platform: CommunityPlatform }[]): string {
   if (terms.length === 0) return "Pick at least one to find posts";

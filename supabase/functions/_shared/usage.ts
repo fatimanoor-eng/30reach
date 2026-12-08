@@ -1,7 +1,8 @@
 // Usage events (Slice 17a): what each client costs in Firecrawl credits and Groq tokens. Pure, tested in
 // usage.test.ts; written by server.ts › recordUsage (service role). Table: public.usage_events.
 
-export type UsageKind = "pull" | "handle_check" | "scan" | "competitor_search" | "groq" | "scene";
+export type UsageKind =
+  "pull" | "handle_check" | "scan" | "competitor_search" | "groq" | "scene" | "community";
 /** workers_ai (Design with Blip, 2 Dec): FLUX scenes, counted in `units` (neurons). */
 export type UsageProvider = "firecrawl" | "groq" | "workers_ai";
 

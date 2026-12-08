@@ -537,3 +537,19 @@ entrypoint = "./functions/make-options/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/design-chat/index.ts"
+
+# Community "Find posts" (Slice 19c): team only, same locks as the pull functions. Firecrawl key only here.
+[functions.community-start]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/community-start/index.ts"
+
+[functions.community-task]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/community-task/index.ts"
+
+[functions.community-finish]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/community-finish/index.ts"

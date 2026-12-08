@@ -145,6 +145,13 @@ describe("weekly chart", () => {
       "15 credits · scan (2) + checks (13)",
     );
     expect(tooltipLines(series[0], "2026-10-05", rows).detail).toBe("No credits");
+    // Find posts (Slice 19c) has its own part.
+    expect(
+      tooltipLines(series[0], "2026-11-23", [
+        ...rows,
+        { week: "2026-11-23", client_id: "obu", kind: "community", credits: 8, pulls: 0 },
+      ]).detail,
+    ).toBe("85 credits · 1 pull (77) + community (8)");
   });
 });
 

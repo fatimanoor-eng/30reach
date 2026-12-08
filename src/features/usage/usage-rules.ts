@@ -46,7 +46,7 @@ export type UsagePerson = {
 export type UsageWeekRow = {
   week: string; // Monday, YYYY-MM-DD (US Eastern)
   client_id: string | null;
-  kind: "pull" | "handle_check" | "scan" | "competitor_search";
+  kind: "pull" | "handle_check" | "scan" | "competitor_search" | "community";
   credits: number;
   pulls: number;
   /** A deleted client's name (client_id null), or an unfinished scan (27 Nov). */
@@ -253,6 +253,8 @@ const KIND_LABEL: Record<UsageWeekRow["kind"], string> = {
   handle_check: "checks",
   scan: "scan",
   competitor_search: "scan",
+  // Find posts (Slice 19c)
+  community: "community",
 };
 
 /**
@@ -277,7 +279,7 @@ export function tooltipLines(
     if (r.kind === "pull") pulls += r.pulls;
   }
   const total = [...by.values()].reduce((a, b) => a + b, 0);
-  const parts = ["pull", "scan", "checks"]
+  const parts = ["pull", "scan", "community", "checks"]
     .filter((k) => by.get(k))
     .map((k) =>
       k === "pull" ? `${plural(pulls || 1, "pull")} (${by.get(k)})` : `${k} (${by.get(k)})`,

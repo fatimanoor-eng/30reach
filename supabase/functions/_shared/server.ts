@@ -178,6 +178,18 @@ export function scrapeXUserPosts(handle: string) {
   });
 }
 
+/**
+ * Community "Find posts" (Slice 19c): one page for one watch term, built by community-logic's
+ * communityRequest (ScrapeCreators 1 credit; AnyAPI X search 5; a missing subreddit 0).
+ */
+export function scrapeCommunity(request: {
+  provider: string;
+  capability: string;
+  options: unknown;
+}) {
+  return alexandria(request);
+}
+
 /** One Alexandria call through Firecrawl /v2/scrape. 429 → FirecrawlRateLimited, other non-2xx → FirecrawlHttpError. */
 async function alexandria(request: { provider: string; capability: string; options: unknown }) {
   const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
