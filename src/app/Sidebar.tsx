@@ -59,7 +59,12 @@ export function Sidebar({
 
       <SidebarClientSwitcher />
 
-      <nav aria-label="Main" className="mt-6 flex flex-col gap-6">
+      {/* Slice 19: with the Platforms group open and Engage added, the list can be taller than a 900 px
+          screen; the list scrolls, Ask Blip / credits / account stay at the bottom. */}
+      <nav
+        aria-label="Main"
+        className="-mx-1 mt-6 flex min-h-0 flex-1 [scrollbar-width:thin] flex-col gap-6 overflow-y-auto px-1 pb-2"
+      >
         {navSections.map((section) => (
           <div key={section.label}>
             <p className="mb-2 px-2 ui-label text-sidebar-text">{section.label}</p>
@@ -96,7 +101,7 @@ export function Sidebar({
         ))}
       </nav>
 
-      <div className="mt-auto flex flex-col gap-4">
+      <div className="mt-4 flex shrink-0 flex-col gap-4">
         <button
           type="button"
           onClick={onAskBlip}

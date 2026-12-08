@@ -11,6 +11,7 @@ import { SettingsPage } from "../features/settings/SettingsPage";
 import { CalendarPage } from "../features/calendar/CalendarPage";
 import { IdeasPage } from "../features/ideas/IdeasPage";
 import { BrandPage } from "../features/brand/BrandPage";
+import { CommunityPage } from "../features/community/CommunityPage";
 import { BlipChatRoute } from "../features/studio/BlipChatPage";
 import { BlipChatsPage } from "../features/studio/BlipChatsPage";
 import { PostMaker } from "../features/studio/PostMaker";
@@ -100,6 +101,7 @@ const appRoutes: RouteObject[] = [
       { path: "studio/chats", element: <BlipChatsPage /> },
       { path: "studio/posts", element: <PostsPage /> },
       { path: "studio/:visualId", element: <PostMaker /> },
+      { path: "community", element: <CommunityPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "client-settings", element: <ClientSettingsPage /> },
       { path: "usage", element: <UsagePage /> },

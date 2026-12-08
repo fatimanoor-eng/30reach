@@ -1,4 +1,12 @@
-import { ChevronRight, SlidersVertical, Users, Gauge, Palette, WandSparkles } from "lucide-react";
+import {
+  ChevronRight,
+  Gauge,
+  MessageSquare,
+  Palette,
+  SlidersVertical,
+  Users,
+  WandSparkles,
+} from "lucide-react";
 import { Link, Navigate } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { Avatar } from "../../components/Avatar";
@@ -11,7 +19,7 @@ import { plural } from "../../lib/format";
 import { useCredits } from "../../lib/useCredits";
 import { useClientPath } from "../../lib/useClient";
 
-/** Mobile "More" tab (Figma M12): Competitors, Brand (M26), Studio, Usage, Settings, credits, account. Tablet/desktop use the nav. */
+/** Mobile "More" tab (Figma M12): Competitors, Brand (M26), Studio, Community (Slice 19), Usage, Settings, credits, account. Tablet/desktop use the nav. */
 export function MorePage() {
   const tabletUp = useMediaQuery(MQ_TABLET_UP);
   const path = useClientPath();
@@ -29,6 +37,12 @@ export function MorePage() {
     },
     { to: path("/brand"), icon: Palette, title: "Brand", text: "Look, voice, pillars, rules" },
     { to: path("/studio"), icon: WandSparkles, title: "Studio", text: "Posts in the brand’s look" },
+    {
+      to: path("/community"),
+      icon: MessageSquare,
+      title: "Community",
+      text: "Conversations to join as the brand",
+    },
     { to: path("/usage"), icon: Gauge, title: "Usage", text: "Free-tier meters, cost per client" },
     { to: path("/settings"), icon: SlidersVertical, title: "Settings", text: "Team, data" },
   ];

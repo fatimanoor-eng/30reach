@@ -44,6 +44,11 @@ const TABLES = [
   "visual_versions",
   "visual_reviews", // Studio S4
   "visual_comments", // review flow (3 Dec)
+  "watch_terms", // Community (Slice 19)
+  "community_runs",
+  "community_tasks",
+  "community_posts",
+  "community_seen",
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 

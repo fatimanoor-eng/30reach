@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { platformsWithAccounts } from "../lib/platforms";
 import {
+  mobileTabs,
   navEntries,
   platformOfPath,
   platformsOpen,
@@ -48,6 +49,17 @@ describe("nav (Slice 16b)", () => {
       "Competitors",
     ]);
     expect(plan.items.map((i) => i.label)).toEqual(["Calendar", "Idea board"]);
+  });
+  it("Engage (Community) comes after Create; phones reach it through More (Slice 19)", () => {
+    const labels = visibleNavSections([]).map((s) => s.label);
+    expect(labels.slice(-2)).toEqual(["Create", "Engage"]);
+    expect(
+      visibleNavSections([])
+        .at(-1)
+        ?.items.map((i) => i.to),
+    ).toEqual(["/community"]);
+    expect(mobileTabs).toHaveLength(5);
+    expect(mobileTabs.at(-1)?.match).toContain("/community");
   });
   it("Social tab opens the first visible platform", () => {
     expect(socialTabTarget(["linkedin", "facebook"])).toBe("/linkedin");

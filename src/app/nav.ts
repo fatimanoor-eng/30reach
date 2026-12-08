@@ -2,6 +2,7 @@ import {
   Calendar,
   LayoutGrid,
   Lightbulb,
+  MessageSquare,
   Palette,
   SlidersVertical,
   Users,
@@ -59,6 +60,11 @@ export const navSections: { label: string; items: NavItem[] }[] = [
       { to: "/studio", label: "Studio", icon: WandSparkles },
     ],
   },
+  // Community (Slice 19, Figma 21a): proactive engagement, team only (every route is behind RequireTeam).
+  {
+    label: "Engage",
+    items: [{ to: "/community", label: "Community", icon: MessageSquare }],
+  },
 ];
 
 /** Mobile bottom tabs (Figma M02). `match` = routes that light the tab up. */
@@ -76,7 +82,7 @@ export const mobileTabs: (NavItem & { match: string[] })[] = [
     to: "/more",
     label: "More",
     icon: SlidersVertical,
-    match: ["/more", "/competitors", "/settings", "/brand", "/studio"],
+    match: ["/more", "/competitors", "/settings", "/brand", "/studio", "/community"],
   },
 ];
 
