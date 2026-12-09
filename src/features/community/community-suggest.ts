@@ -27,6 +27,11 @@ export type Suggestion = {
   source: SuggestionSource;
   /** "4 posts · avg 120" · "12 posts" · "3 → 9 posts" · "Meal prep" · "Breakout" / "+250%" */
   detail: string;
+  /** The numbers behind it (Worth watching's reasons, 11 Dec): posts now, posts in the pull before, average
+   * likes + comments a post (yours). */
+  posts?: number;
+  was?: number;
+  avg?: number;
 };
 
 /** Pulled platforms whose hashtags Community can watch. */
@@ -114,6 +119,8 @@ export function risingTags(
       term: c.tag,
       source: "rising" as const,
       detail: was === 0 ? `new · ${posts(c.posts)}` : `${was} → ${posts(c.posts)}`,
+      posts: c.posts,
+      was,
     }));
 }
 
@@ -135,6 +142,7 @@ export function topCompetitorTags(
       term: c.tag,
       source: "competitors" as const,
       detail: posts(c.posts),
+      posts: c.posts,
     }));
 }
 
@@ -226,6 +234,8 @@ export function ownTags(
       term: c.tag,
       source: "yours" as const,
       detail: `${plural(c.posts, "post")} · avg ${formatCompact(c.avg)}`,
+      posts: c.posts,
+      avg: c.avg,
     }));
 }
 

@@ -1,6 +1,6 @@
-// What Community remembers in this browser (9 Dec): the feed's platform filter and the platforms ticked when
-// adding a term (per person) and the rising hashtags already offered (per client). Google Trends checks are
-// shared in the database instead (community_trends). localStorage only: never blocks the page if storage is full or off.
+// What Community remembers in this browser (9 Dec): the feed's platform filter (per person) and the rising
+// hashtags already offered (per client). Google Trends checks are shared in the database instead
+// (community_trends). localStorage only: never blocks the page if storage is full or off.
 import { COMMUNITY_PLATFORMS, type CommunityPlatform } from "./community-rules";
 
 const read = (key: string): string | null => {
@@ -31,21 +31,6 @@ export function readPlatformFilter(userId: string | null): PlatformFilter {
 }
 export const savePlatformFilter = (userId: string | null, v: PlatformFilter) =>
   write(platformFilterKey(userId), v);
-
-/** Platforms ticked when adding a term; first time: Instagram (as before). */
-export const addPlatformsKey = (userId: string | null) =>
-  `30reach:community-add-on:${userId ?? "anon"}`;
-export function readAddPlatforms(userId: string | null): CommunityPlatform[] {
-  try {
-    const v = JSON.parse(read(addPlatformsKey(userId)) ?? "null");
-    const list = Array.isArray(v) ? COMMUNITY_PLATFORMS.filter((p) => v.includes(p)) : [];
-    return list.length ? list : ["instagram"];
-  } catch {
-    return ["instagram"];
-  }
-}
-export const saveAddPlatforms = (userId: string | null, v: CommunityPlatform[]) =>
-  write(addPlatformsKey(userId), JSON.stringify(v));
 
 /** Rising hashtags already offered in a toast for a client (each is offered once). */
 export const offeredKey = (clientId: string) => `30reach:community-rising-offered:${clientId}`;

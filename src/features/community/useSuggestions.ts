@@ -10,6 +10,7 @@ import {
   type Idea,
   newlyRising,
   ownTags,
+  risingTags,
   type Suggestion,
   suggestionKey,
   suggestions,
@@ -31,13 +32,17 @@ export function useTagSuggestions(watched: readonly WatchTermRow[]): {
   competitors: Suggestion[];
   hasPull: boolean;
   hasSelf: boolean;
+  /** Every hashtag on the client's own posts / rising in competitors' (watched or not): the rows' tags (21c). */
+  own: ReadonlySet<string>;
+  rising: ReadonlySet<string>;
 } {
   const pulls = useSavedPulls();
   const latest = usePullPosts(pulls.data?.latest?.id);
   const previous = usePullPosts(pulls.data?.previous?.id);
   const brands = useBrandsWithSelf();
   const groups = useMemo(() => {
-    if (!latest.data || !brands.data) return { yours: [], competitors: [] };
+    if (!latest.data || !brands.data)
+      return { yours: [], competitors: [], own: new Set<string>(), rising: new Set<string>() };
     const selfIds = new Set(brands.data.filter((b) => b.is_self).map((b) => b.id));
     const posts = latest.data as TagPost[];
     const yours = ownTags(posts, selfIds, watched);
@@ -48,7 +53,10 @@ export function useTagSuggestions(watched: readonly WatchTermRow[]): {
       selfIds,
       watched,
     ).filter((s) => !mine.has(suggestionKey(s)));
-    return { yours, competitors };
+    const prev = (previous.data as TagPost[] | undefined) ?? null;
+    const own = new Set(ownTags(posts, selfIds, [], 50).map((s) => s.term));
+    const rising = new Set(risingTags(posts, prev, selfIds, 50).map((s) => s.term));
+    return { yours, competitors, own, rising };
   }, [latest.data, previous.data, brands.data, watched]);
   return {
     ...groups,

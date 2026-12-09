@@ -29,9 +29,12 @@ const TITLE = "Find new posts?";
 export function FindPostsButton({
   progress,
   onClick,
+  disabled = false,
 }: {
   progress: FindProgress | null;
   onClick: () => void;
+  /** Nothing to find yet (an empty watchlist). */
+  disabled?: boolean;
 }) {
   const label = progress ? `Finding posts… ${progress.done} of ${progress.total}` : "Find posts";
   const icon = (size: number) => (
@@ -47,7 +50,7 @@ export function FindPostsButton({
       <span className="hidden md:inline-flex">
         <Button
           onClick={onClick}
-          disabled={progress !== null}
+          disabled={disabled || progress !== null}
           aria-busy={progress !== null || undefined}
           icon={icon(16)}
         >
@@ -57,7 +60,7 @@ export function FindPostsButton({
       <button
         type="button"
         onClick={onClick}
-        disabled={progress !== null}
+        disabled={disabled || progress !== null}
         aria-busy={progress !== null || undefined}
         aria-label={label}
         className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink hover:bg-soft disabled:opacity-60 md:hidden"
