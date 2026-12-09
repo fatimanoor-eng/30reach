@@ -85,6 +85,7 @@ const TERMS = [
     kind: "hashtag",
     term: "glp1",
     source: "person",
+    sort: "newest",
     status: "ok",
     last_found_at: null,
     created_at: "2026-12-08T10:00:00Z",
@@ -95,6 +96,7 @@ const TERMS = [
     kind: "subreddit",
     term: "Semaglutide",
     source: "person",
+    sort: "newest",
     status: "ok",
     last_found_at: null,
     created_at: "2026-12-08T10:01:00Z",
@@ -105,6 +107,7 @@ const TERMS = [
     kind: "search",
     term: "compounded semaglutide",
     source: "person",
+    sort: "newest",
     status: "unchecked",
     last_found_at: null,
     created_at: "2026-12-08T10:02:00Z",
@@ -122,9 +125,12 @@ async function setup(page: Page, terms: unknown[], posts: unknown[] = [], run: u
   await page.route("**/rest/v1/community_runs**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(run) }),
   );
-  // The team's Google Trends checks (9 Dec): none unless a test says.
+  // The team's Google Trends checks (9 Dec) and Blip's ideas (10 Dec): none unless a test says.
   await page.route("**/rest/v1/community_trends**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
+  await page.route("**/rest/v1/community_ideas**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "null" }),
   );
   const writes: { method: string; url: string; body: string | null }[] = [];
   await page.route("**/rest/v1/watch_terms**", (route) => {
@@ -232,7 +238,9 @@ test("first visit: the watchlist like 21b; add terms, see the cost, save", async
   // r/… is a subreddit whatever is ticked.
   await input.fill("r/Semaglutide");
   await input.press("Enter");
-  await expect(page.getByRole("button", { name: "r/Semaglutide on Reddit" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "r/Semaglutide on Reddit", exact: true }),
+  ).toBeVisible();
   // Only Reddit ticked: its hint, and a #tag says why it can't be watched there.
   await on.getByRole("button", { name: "Instagram" }).click();
   await on.getByRole("button", { name: "Reddit" }).click();
@@ -260,9 +268,9 @@ test("first visit: the watchlist like 21b; add terms, see the cost, save", async
   });
 
   // Unpicking a chip drops it from the cost.
-  await page.getByRole("button", { name: "#glp1 on Instagram" }).click();
+  await page.getByRole("button", { name: "#glp1 on Instagram", exact: true }).click();
   await expect(page.getByText("2 picked · about 6 credits each time you find posts")).toBeVisible();
-  await page.getByRole("button", { name: "#glp1 on Instagram" }).click();
+  await page.getByRole("button", { name: "#glp1 on Instagram", exact: true }).click();
 
   await stubFind(page);
   await page.getByRole("button", { name: "Save and find posts" }).click();
@@ -295,15 +303,14 @@ test("with terms: the feed page, and Watchlist opens the saved list", async ({ p
     await expect(page.getByText("Conversations to join for OBU Health")).toBeVisible();
     await page.getByRole("button", { name: "Watchlist" }).click();
   }
-  await expect(page.getByRole("button", { name: "r/Semaglutide on Reddit" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    page.getByRole("button", { name: "r/Semaglutide on Reddit", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("3 picked · about 7 credits each time you find posts")).toBeVisible();
   await noSidewaysScroll(page);
 
   // Unpick and save → one delete.
-  await page.getByRole("button", { name: '"compounded semaglutide" on X' }).click();
+  await page.getByRole("button", { name: '"compounded semaglutide" on X', exact: true }).click();
   await page.getByRole("button", { name: "Save and find posts" }).click();
   await expect.poll(() => writes.map((w) => w.method)).toEqual(["DELETE"]);
   expect(decodeURIComponent(writes[0].url)).toContain("id=in.(t3)");
@@ -385,7 +392,10 @@ test("one term on several platforms: one watch term each; skipped ones say why",
   await input.fill("#glp1");
   await input.press("Enter");
   for (const name of ["#glp1 on Instagram", "#glp1 on TikTok", "#glp1 on X"])
-    await expect(page.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   // A phrase can't be watched on Instagram (hashtags only): added on the others, with why.
   await input.fill("first week tips");
   await input.press("Enter");
@@ -424,7 +434,7 @@ test("nav: Engage › Community after Create; on phones it's in More", async ({ 
   );
 });
 
-test("feed like 21a / M21: chips, tabs, cards, the last Find posts, This week", async ({
+test("feed like 21a / M21: chips, tabs, cards, Last found by Find posts, This week on top", async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(NOW);
@@ -440,8 +450,13 @@ test("feed like 21a / M21: chips, tabs, cards, the last Find posts, This week", 
   await expect(list.getByRole("listitem").first()).toContainText("@first_timer");
   await expect(list.getByText("r/Semaglutide · u/curious_reader")).toBeVisible();
   await expect(list.getByText("Found via r/Semaglutide")).toBeVisible();
-  await expect(page.getByText("Found 18 posts on 8 Dec")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "This week" }).first()).toBeVisible();
+  // One copy shows per size: under the title on phones, next to Find posts from tablet up.
+  await expect(
+    page.getByText(/^Last found 8 Dec, \d\d:\d\d · 8 credits$/).filter({ visible: true }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "This week" })).toBeVisible();
+  // Desktop (10 Dec): no panel until a post is opened; the feed uses the full width.
+  await expect(page.getByRole("complementary", { name: "The post" })).toHaveCount(0);
 
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await noSidewaysScroll(page);
@@ -455,6 +470,17 @@ test("feed like 21a / M21: chips, tabs, cards, the last Find posts, This week", 
   await chips.getByRole("button", { name: /^All/ }).click();
   await page.getByRole("radio", { name: "Commented (1)" }).click();
   await expect(page.getByText("Commented by Fatima")).toBeVisible();
+
+  // Skipped (10 Dec check): visible and working at every size.
+  const skipped = page.getByRole("radio", { name: "Skipped (1)" });
+  await expect(skipped).toBeInViewport();
+  await skipped.click();
+  await expect(skipped).toBeChecked();
+  await expect(page.getByRole("list", { name: "Skipped posts" }).getByRole("listitem")).toHaveCount(
+    1,
+  );
+  await expect(page.getByRole("list", { name: "Skipped posts" })).toContainText("@skipped_one");
+  await noSidewaysScroll(page);
 });
 
 test("platform filter: All · Instagram · Reddit · X with counts, remembered", async ({
@@ -590,6 +616,12 @@ test("open a post: Blip drafts, Shorter, Copy and open post, mark as commented, 
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => rpc.length).toBe(2);
   expect(rpc[1]).toEqual({ p_post: "p1", p_status: "new" });
+
+  if (info.project.name === "desktop-1440") {
+    // The panel closes with its X, and the feed takes the full width again (10 Dec).
+    await where.getByRole("button", { name: "Close" }).click();
+    await expect(where).toHaveCount(0);
+  }
 });
 
 test("Blip can't draft (Groq busy): Blip says so, Try again works", async ({ page }) => {
@@ -687,8 +719,28 @@ test("while Find posts runs: Blip scans with the progress line; few posts → a 
   ).toBeVisible();
 });
 
-/** Two saved pulls: #mealprep rises (1 → 3 posts), #wellness is steady on 2; the client's own posts don't count. */
+/**
+ * Two saved pulls: #mealprep rises (1 → 3 posts), #wellness is steady on 2. The client's own account (c-self)
+ * uses #ourrecipes on 2 posts: "Your hashtags" only, never a competitor suggestion.
+ */
 async function stubPulls(page: Page) {
+  await page.route("**/rest/v1/competitors**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([
+        { id: "c-a", name: "Hers", initials: "He", instagram_handle: "hers" },
+        { id: "c-b", name: "Ro", initials: "Ro", instagram_handle: "ro" },
+        {
+          id: "c-self",
+          name: "OBU Health",
+          initials: "OB",
+          instagram_handle: "obu",
+          is_self: true,
+        },
+      ]),
+    }),
+  );
   const pulls = [
     { id: "pull-new", started_at: "2026-12-07T10:00:00Z", status: "done", carried: null },
     { id: "pull-old", started_at: "2026-11-30T10:00:00Z", status: "done", carried: null },
@@ -715,6 +767,8 @@ async function stubPulls(page: Page) {
       p("n1", "c-a", "instagram", ["mealprep", "wellness"]),
       p("n2", "c-b", "instagram", ["mealprep", "wellness"]),
       p("n3", "c-a", "instagram", ["mealprep"]),
+      p("s1", "c-self", "instagram", ["ourrecipes"]),
+      p("s2", "c-self", "instagram", ["ourrecipes", "fyp"]),
     ],
     "pull-old": [
       p("o1", "c-a", "instagram", ["mealprep", "wellness"]),
@@ -746,7 +800,7 @@ async function stubPulls(page: Page) {
   });
 }
 
-test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Trends on request", async ({
+test("Blip suggests (19f, groups 10 Dec): yours, from competitors, Blip's ideas, Google Trends", async ({
   page,
 }, info) => {
   const writes = await setup(page, []);
@@ -788,18 +842,79 @@ test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Tr
       }),
     });
   });
+  // Blip's ideas (10 Dec): saved per client by the function; only checked subreddits come back.
+  const ideaCalls: unknown[] = [];
+  let savedIdeas: unknown = null;
+  const IDEAS = [
+    { kind: "hashtag", term: "highprotein", pillar: "Meal prep" },
+    { kind: "subreddit", term: "Semaglutide", pillar: "First weeks", weekPosts: 25, members: null },
+  ];
+  await page.route("**/rest/v1/community_ideas**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(savedIdeas),
+    }),
+  );
+  await page.route("**/functions/v1/community-ideas**", (route) => {
+    ideaCalls.push(JSON.parse(route.request().postData() ?? "{}"));
+    savedIdeas = {
+      ideas: IDEAS,
+      credits_used: 1,
+      made_at: NOW.toISOString(),
+      made_by: TEAMMATE_ID,
+    };
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ideas: IDEAS,
+        creditsUsed: 1,
+        madeAt: NOW.toISOString(),
+        unchecked: 0,
+      }),
+    });
+  });
   await ready(page, "/community");
-  const watchlist = page.getByRole("list", { name: "Watchlist" });
-  const rising = watchlist.getByRole("button", {
+
+  // Your hashtags: the client's own, with average engagement; never offered as a competitor's.
+  const yours = page.getByRole("list", { name: "Your hashtags" });
+  await expect(
+    yours.getByRole("button", { name: "#ourrecipes on Instagram (Yours · 2 posts · avg 11)" }),
+  ).toBeVisible();
+  const competitors = page.getByRole("list", { name: "From competitors" });
+  await expect(competitors.getByRole("button")).toHaveCount(2);
+  await expect(
+    competitors.getByRole("button", { name: "#wellness on Instagram (Competitors · 2 posts)" }),
+  ).toBeVisible();
+  const rising = competitors.getByRole("button", {
     name: "#mealprep on Instagram (Rising · 1 → 3 posts)",
   });
-  await expect(rising).toHaveAttribute("aria-pressed", "false");
-  await expect(
-    watchlist.getByRole("button", { name: "#wellness on Instagram (Competitors · 2 posts)" }),
-  ).toBeVisible();
   await rising.click();
-  await expect(rising).toHaveAttribute("aria-pressed", "true");
+  const watchlist = page.getByRole("list", { name: "Watchlist" });
+  await expect(
+    watchlist.getByRole("button", { name: "#mealprep on Instagram (Rising · 1 → 3 posts)" }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("1 picked · about 1 credit each time you find posts")).toBeVisible();
+  // Instagram hashtags can only list newest: no Newest / Top there.
+  await expect(watchlist.getByRole("button", { name: /Switch to/ })).toHaveCount(0);
+
+  // Blip's ideas only on a button press (Groq is free; checking subreddits costs up to 3 credits).
+  expect(ideaCalls).toEqual([]);
+  await expect(page.getByText("Free. Checking subreddits costs up to 3 credits.")).toBeVisible();
+  await page.getByRole("button", { name: "Get Blip’s ideas" }).click();
+  const ideas = page.getByRole("list", { name: "Blip’s ideas" });
+  await expect(
+    ideas.getByRole("button", { name: "#highprotein (Blip · Meal prep)" }),
+  ).toBeVisible();
+  const sub = ideas.getByRole("button", {
+    name: "r/Semaglutide on Reddit (Blip · 25+ posts this week)",
+  });
+  await expect(sub).toBeVisible();
+  await expect(
+    page.getByText(/From OBU Health’s pillars and voice · .* by Fatima · 1 credit/),
+  ).toBeVisible();
+  expect(ideaCalls).toHaveLength(1);
 
   // Google Trends only on a button press, with its cost on the button.
   expect(trends).toEqual([]);
@@ -814,12 +929,29 @@ test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Tr
     fullPage: true,
   });
 
+  // A subreddit idea goes on Reddit; there it can find Top posts instead of Newest.
+  await sub.click();
+  const subOn = watchlist.getByRole("button", {
+    name: "r/Semaglutide on Reddit (Blip · 25+ posts this week)",
+  });
+  await expect(subOn).toHaveAttribute("aria-pressed", "true");
+  const sort = watchlist.getByRole("button", {
+    name: "r/Semaglutide on Reddit: finds newest posts. Switch to Top",
+  });
+  await expect(sort).toHaveText("Newest");
+  await sort.click();
+  await expect(
+    watchlist.getByRole("button", {
+      name: "r/Semaglutide on Reddit: finds top posts. Switch to Newest",
+    }),
+  ).toHaveText("Top");
+
   // A Trends chip adds the phrase on the ticked platforms (TikTok here; Instagram can't watch phrases).
   const on = page.getByRole("group", { name: "Watch on" });
   await on.getByRole("button", { name: "TikTok" }).click();
   await results.getByRole("button", { name: /high protein meal prep/ }).click();
   await expect(
-    watchlist.getByRole("button", { name: '"high protein meal prep" on TikTok' }),
+    watchlist.getByRole("button", { name: '"high protein meal prep" on TikTok', exact: true }),
   ).toBeVisible();
 
   await stubFind(page);
@@ -833,6 +965,15 @@ test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Tr
       kind: "hashtag",
       term: "mealprep",
       source: "blip",
+      sort: "newest",
+    },
+    {
+      client_id: expect.any(String),
+      platform: "reddit",
+      kind: "subreddit",
+      term: "Semaglutide",
+      source: "blip",
+      sort: "top",
     },
     {
       client_id: expect.any(String),
@@ -840,8 +981,37 @@ test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Tr
       kind: "search",
       term: "high protein meal prep",
       source: "person",
+      sort: "newest",
     },
   ]);
+});
+
+test("Newest or Top on a saved term: saved on its own; Instagram has no choice (10 Dec)", async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== "desktop-1440",
+    "data behaviour; the layout is in the screenshots",
+  );
+  const writes = await setup(page, TERMS);
+  await ready(page, "/community?watchlist");
+  const watchlist = page.getByRole("list", { name: "Watchlist" });
+  await expect(watchlist.getByRole("button", { name: /#glp1 on Instagram: / })).toHaveCount(0);
+  await watchlist
+    .getByRole("button", { name: "r/Semaglutide on Reddit: finds newest posts. Switch to Top" })
+    .click();
+  // X: Top is its own search, so the cost line counts a second X search.
+  await watchlist
+    .getByRole("button", {
+      name: '"compounded semaglutide" on X: finds newest posts. Switch to Top',
+    })
+    .click();
+  await expect(page.getByText("3 picked · about 7 credits each time you find posts")).toBeVisible();
+  await page.getByRole("button", { name: "Save and find posts" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].method).toBe("PATCH");
+  expect(decodeURIComponent(writes[0].url)).toContain("id=in.(t2,t3)");
+  expect(JSON.parse(writes[0].body ?? "{}")).toEqual({ sort: "top" });
 });
 
 test("Google Trends checks are shared by the team for 7 days (9 Dec)", async ({ page }, info) => {
