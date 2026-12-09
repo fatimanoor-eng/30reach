@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import { useClient } from "../../lib/useClient";
+import type { CommunityPost, CommunityRun, CommunityStatus } from "./community-feed";
 import type { CommunityPlatform, TermKind, WatchTerm } from "./community-rules";
 
 export type WatchTermRow = WatchTerm & {
@@ -78,4 +79,122 @@ export function useSaveWatchlist() {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["watch-terms", clientId] }),
   });
+}
+
+// ───────────────────────────────────────────── feed (Slice 19d)
+
+const POST_COLUMNS =
+  "id, platform, url, author, author_name, community, title, body, likes, comments, posted_at, thumb_path, " +
+  "found_via, first_found_at, status, status_by, status_at, draft";
+/** Posts are kept 14 days (new / skipped) or 90 days (commented): a few hundred at most per client. */
+const POST_LIMIT = 1000;
+
+export const communityKey = (clientId: string | null | undefined) =>
+  ["community", clientId] as const;
+const postsKey = (clientId: string | null | undefined) =>
+  [...communityKey(clientId), "posts"] as const;
+
+/** Every kept post of the current client (the page filters, sorts and tallies them in the browser). */
+export function useCommunityPosts() {
+  const client = useClient();
+  const clientId = client.data?.id;
+  return useQuery({
+    queryKey: postsKey(clientId),
+    enabled: !!clientId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("community_posts")
+        .select(POST_COLUMNS)
+        .eq("client_id", clientId!)
+        .order("first_found_at", { ascending: false })
+        .limit(POST_LIMIT);
+      if (error) throw error;
+      return (data ?? []) as unknown as CommunityPost[];
+    },
+  });
+}
+
+/** The latest finished Find posts (feed footer: "Found 18 posts on 8 Dec, 14:20 · 8 credits"). */
+export function useLastCommunityRun() {
+  const client = useClient();
+  const clientId = client.data?.id;
+  return useQuery({
+    queryKey: [...communityKey(clientId), "last-run"],
+    enabled: !!clientId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("community_runs")
+        .select("status, found, credits_used, finished_at")
+        .eq("client_id", clientId!)
+        .neq("status", "running")
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      return (data ?? null) as CommunityRun | null;
+    },
+  });
+}
+
+/**
+ * Mark as commented / Skip / back to New (set_community_status records who and when). Optimistic: the post
+ * moves tab at once and moves back if the database refuses.
+ */
+export function useSetCommunityStatus() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const clientId = client.data?.id;
+  const key = postsKey(clientId);
+  return useMutation({
+    mutationFn: async ({
+      id,
+      status,
+      comment,
+    }: {
+      id: string;
+      status: CommunityStatus;
+      me: string | null;
+      /** Mark as commented: the text that was copied (kept on the post as comment_text). */
+      comment?: string;
+    }) => {
+      const { error } = await supabase.rpc("set_community_status", {
+        p_post: id,
+        p_status: status,
+        ...(comment ? { p_comment: comment.slice(0, 2000) } : {}),
+      });
+      if (error) throw error;
+    },
+    onMutate: async ({ id, status, me }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const before = queryClient.getQueryData<CommunityPost[]>(key);
+      queryClient.setQueryData<CommunityPost[]>(key, (list) =>
+        list?.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                status,
+                status_by: status === "new" ? null : me,
+                status_at: status === "new" ? null : new Date().toISOString(),
+              }
+            : p,
+        ),
+      );
+      return { before };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.before) queryClient.setQueryData(key, ctx.before);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
+/** After draft-comment: the post in the cached feed carries its new draft (reopening it costs nothing). */
+export function useRememberDraft() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const key = postsKey(client.data?.id);
+  return (postId: string, draft: CommunityPost["draft"]) =>
+    queryClient.setQueryData<CommunityPost[]>(key, (list) =>
+      list?.map((p) => (p.id === postId ? { ...p, draft } : p)),
+    );
 }

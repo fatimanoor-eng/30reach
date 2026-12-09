@@ -1,19 +1,18 @@
 import { useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
-import { Button } from "../../components/Button";
-import { EmptyState } from "../../components/EmptyState";
 import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useClient } from "../../lib/useClient";
 import { useWatchTerms } from "./community-api";
-import { FindPostsButton, FindPostsDialog } from "./FindPosts";
+import { CommunityFeed } from "./CommunityFeed";
+import { FindPostsDialog } from "./FindPosts";
 import { useFindPosts } from "./useFindPosts";
 import { WatchlistSetup } from "./WatchlistSetup";
 
 /**
  * Community (Slice 19, Figma 21a / 21b / M21): conversations to join for the current client. Team only.
  * The watchlist (21b) shows on the first visit (no terms yet) and from the Watchlist button (?watchlist).
- * Find posts (19c): cost dialog first; "Save and find posts" opens it too.
+ * Find posts (19c): cost dialog first; "Save and find posts" opens it too. The feed (19d): CommunityFeed.
  */
 export function CommunityPage() {
   const client = useClient();
@@ -71,26 +70,12 @@ export function CommunityPage() {
   }
 
   return (
-    <>
-      <PageHeader
-        title="Community"
-        description={`Conversations to join for ${name}`}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => setParams({ watchlist: "" })}>
-              Watchlist
-            </Button>
-            <FindPostsButton progress={find.progress} onClick={find.open} />
-          </>
-        }
-      />
-      {/* Slice 19d adds the feed. */}
-      <EmptyState
-        label="Community"
-        title="No posts yet"
-        text="Press Find posts to look for new conversations on the watchlist."
-      />
-      {dialog}
-    </>
+    <CommunityFeed
+      name={name}
+      terms={terms.data}
+      find={find}
+      onWatchlist={() => setParams({ watchlist: "" })}
+      dialog={dialog}
+    />
   );
 }

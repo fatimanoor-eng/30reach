@@ -134,7 +134,7 @@ const PROBLEM_TEXT: Record<string, string> = {
   budget: "was skipped to stay in budget",
 };
 
-/** "r/Pageants doesn’t exist." · "2 terms didn’t load." */
+/** "r/name doesn’t exist." · "2 terms didn’t load." */
 export function problemLine(problems: readonly FindProblem[]): string {
   if (problems.length === 0) return "";
   if (problems.length === 1) {
@@ -144,11 +144,16 @@ export function problemLine(problems: readonly FindProblem[]): string {
   return `${plural(problems.length, "term")} didn’t load.`;
 }
 
-/** The toast when Find posts ends (title + mono detail). */
+/** Under this many posts found, the toast suggests a wider watchlist (Fatima, 8 Dec). */
+export const FEW_POSTS = 2;
+export const FEW_POSTS_HINT = "Add more terms or a subreddit to find more.";
+
+/** The toast when Find posts ends (title + mono detail). Blip celebrates a run that worked. */
 export function findResultToast(r: FindFinishResponse): {
   title: string;
   detail: string;
   pose: "success" | "error";
+  celebrate: boolean;
 } {
   const used = `${plural(r.creditsUsed, "credit")} used`;
   if (r.status === "failed") {
@@ -156,14 +161,20 @@ export function findResultToast(r: FindFinishResponse): {
       title: "Couldn’t find posts. Nothing changed.",
       detail: problemLine(r.problems) || used,
       pose: "error",
+      celebrate: false,
     };
   }
   const title =
     r.newPosts > 0 ? `Found ${plural(r.newPosts, "new post")}` : "No new posts this time";
-  const detail = [used, r.status === "partial" ? problemLine(r.problems) : null]
+  const detail = [
+    used,
+    r.status === "partial" ? problemLine(r.problems) : null,
+    r.found <= FEW_POSTS ? FEW_POSTS_HINT : null,
+  ]
     .filter(Boolean)
     .join(" · ");
-  return { title, detail, pose: r.status === "partial" ? "error" : "success" };
+  const pose = r.status === "partial" ? "error" : "success";
+  return { title, detail, pose, celebrate: pose === "success" };
 }
 
 /** Why a Find posts couldn't start or stopped (toast title). */

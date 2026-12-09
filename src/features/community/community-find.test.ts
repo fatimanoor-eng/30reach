@@ -95,6 +95,7 @@ describe("words", () => {
       title: "Found 4 new posts",
       detail: "2 credits used",
       pose: "success",
+      celebrate: true,
     });
     expect(findResultToast({ ...finished, newPosts: 0 }).title).toBe("No new posts this time");
     expect(
@@ -107,9 +108,23 @@ describe("words", () => {
       title: "Found 4 new posts",
       detail: "2 credits used · r/Nope doesn’t exist.",
       pose: "error",
+      celebrate: false,
     });
     expect(findResultToast({ ...finished, status: "failed", problems: [] }).title).toBe(
       "Couldn’t find posts. Nothing changed.",
     );
+  });
+
+  it("0–2 posts found: suggests more terms", () => {
+    expect(findResultToast({ ...finished, found: 1, newPosts: 1, creditsUsed: 1 })).toEqual({
+      title: "Found 1 new post",
+      detail: "1 credit used · Add more terms or a subreddit to find more.",
+      pose: "success",
+      celebrate: true,
+    });
+    expect(findResultToast({ ...finished, found: 0, newPosts: 0 }).detail).toBe(
+      "2 credits used · Add more terms or a subreddit to find more.",
+    );
+    expect(findResultToast({ ...finished, found: 3 }).detail).toBe("2 credits used");
   });
 });

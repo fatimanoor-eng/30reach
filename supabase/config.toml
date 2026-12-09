@@ -488,6 +488,11 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/suggest-caption/index.ts"
 
+[functions.draft-comment]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/draft-comment/index.ts"
+
 [functions.shorten-text]
 enabled = true
 verify_jwt = true

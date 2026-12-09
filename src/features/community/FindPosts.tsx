@@ -3,7 +3,8 @@ import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../components/Button";
 import { ResponsiveDialog } from "../../components/ResponsiveDialog";
-import { creditsOf, formatNumber } from "../../lib/format";
+import { BlipScanning } from "../../components/blip/BlipPoses";
+import { creditsOf, formatNumber, plural } from "../../lib/format";
 import {
   findCostLine,
   type FindProgress,
@@ -13,7 +14,10 @@ import {
 
 const TITLE = "Find new posts?";
 
-/** "Find posts" in the page header; "Finding posts… 2 of 5" while it runs. */
+/**
+ * "Find posts" in the page header; "Finding posts… 2 of 5" while it runs. Phones (M21): a round outlined
+ * button with the icon only, spinning while it runs.
+ */
 export function FindPostsButton({
   progress,
   onClick,
@@ -21,15 +25,73 @@ export function FindPostsButton({
   progress: FindProgress | null;
   onClick: () => void;
 }) {
+  const label = progress ? `Finding posts… ${progress.done} of ${progress.total}` : "Find posts";
+  const icon = (size: number) => (
+    <RefreshCw
+      size={size}
+      aria-hidden="true"
+      className={progress ? "motion-safe:animate-spin" : ""}
+    />
+  );
   return (
-    <Button
-      onClick={onClick}
-      disabled={progress !== null}
-      aria-busy={progress !== null || undefined}
-      icon={<RefreshCw size={16} aria-hidden="true" className={progress ? "animate-spin" : ""} />}
+    <>
+      {/* The wrapper hides it: Button always sets inline-flex, which would beat `hidden`. */}
+      <span className="hidden md:inline-flex">
+        <Button
+          onClick={onClick}
+          disabled={progress !== null}
+          aria-busy={progress !== null || undefined}
+          icon={icon(16)}
+        >
+          {label}
+        </Button>
+      </span>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={progress !== null}
+        aria-busy={progress !== null || undefined}
+        aria-label={label}
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink hover:bg-soft disabled:opacity-60 md:hidden"
+      >
+        {icon(20)}
+      </button>
+    </>
+  );
+}
+
+/**
+ * While Find posts runs (Fatima, 8 Dec): Blip's Scanning pose with the progress line, like Find competitors
+ * and the brand check. `big` = the page has no posts yet (centred); otherwise a strip above the feed.
+ */
+export function FindingPosts({ progress, big = false }: { progress: FindProgress; big?: boolean }) {
+  const line = `${progress.done} of ${plural(progress.total, "search", "searches")} · ${plural(
+    progress.newPosts,
+    "new post",
+  )} so far`;
+  if (big) {
+    return (
+      <div role="status" className="flex flex-col items-center py-10 text-center md:py-16">
+        <BlipScanning className="h-auto w-24 md:w-28" />
+        <h2 className="mt-5 text-card">Finding posts…</h2>
+        <p className="mt-3 ui-label text-muted">{line}</p>
+        <p className="mt-2 max-w-96 text-small text-muted">
+          Keep using 30reach; the posts show here when it’s done.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div
+      role="status"
+      className="mb-4 flex items-center gap-4 rounded-card border border-line bg-surface px-4 py-3"
     >
-      {progress ? `Finding posts… ${progress.done} of ${progress.total}` : "Find posts"}
-    </Button>
+      <BlipScanning className="h-auto w-12 shrink-0" />
+      <div className="min-w-0">
+        <p className="text-body-sm font-medium">Finding posts…</p>
+        <p className="mt-0.5 ui-label text-muted">{line}</p>
+      </div>
+    </div>
   );
 }
 

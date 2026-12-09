@@ -235,3 +235,11 @@ export const suggestNames = (clientId: string) =>
 /** Lines that no longer fit a re-flowed version, shortened by Blip; null = keep that line as it is. */
 export const shortenText = (clientId: string, lines: { text: string; max: number }[]) =>
   call<{ lines: (string | null)[] }>("shorten-text", { clientId, lines });
+
+/** Community (19e): Blip's comment for a found post. Mirrors supabase/functions/_shared/comment-logic.ts. */
+export type CommentMode = "draft" | "rewrite" | "shorter" | "warmer" | "question";
+export type CommentDraft = { text: string; mode: CommentMode; at: string; by: string | null };
+
+/** Draft (or change) a comment; the function also saves it on the post. */
+export const draftComment = (postId: string, mode: CommentMode = "draft", current = "") =>
+  call<{ draft: CommentDraft }>("draft-comment", { postId, mode, current });

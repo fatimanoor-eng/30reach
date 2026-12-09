@@ -1,0 +1,445 @@
+import { Plus } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
+import { PageHeader } from "../../app/PageHeader";
+import { BottomSheet } from "../../components/BottomSheet";
+import { Button } from "../../components/Button";
+import { Card } from "../../components/Card";
+import { Drawer } from "../../components/Drawer";
+import { EmptyState } from "../../components/EmptyState";
+import { LoadError } from "../../components/LoadError";
+import { ModalPresence } from "../../components/ModalPresence";
+import { SegmentedControl } from "../../components/SegmentedControl";
+import { SkeletonCard } from "../../components/Skeleton";
+import { useToast } from "../../components/toast-context";
+import { useAuth } from "../../lib/auth/auth-context";
+import { firstNameFrom } from "../../lib/client-rules";
+import { MQ_DESKTOP_UP, MQ_TABLET_UP, useMediaQuery } from "../../lib/useMediaQuery";
+import { useThumbnails } from "../overview/useOverviewData";
+import { useTeam } from "../settings/settings-api";
+import { memberInitials } from "../settings/settings-rules";
+import {
+  type WatchTermRow,
+  useCommunityPosts,
+  useLastCommunityRun,
+  useSetCommunityStatus,
+} from "./community-api";
+import {
+  type CommunityPost,
+  type CommunityStatus,
+  EMPTY_TAB,
+  type FeedSort,
+  filterByTerm,
+  lastRunLine,
+  panelTitle,
+  sortPosts,
+  statusCounts,
+  type TermFilter,
+  termCounts,
+  weekTally,
+} from "./community-feed";
+import { COMMUNITY_PLATFORM_NAME, termLabel } from "./community-rules";
+import { FindingPosts, FindPostsButton } from "./FindPosts";
+import { PostCard } from "./PostCard";
+import { BlipDraft, PostActions, PostQuote, type TallyRow, ThisWeek } from "./PostPanel";
+import { useCommentDraft } from "./useCommentDraft";
+import type { useFindPosts } from "./useFindPosts";
+import { COMMUNITY_ICON } from "./WatchlistSetup";
+
+const STATUS_LABEL: Record<CommunityStatus, string> = {
+  new: "New",
+  commented: "Commented",
+  skipped: "Skipped",
+};
+
+const DONE_TOAST: Record<CommunityStatus, string> = {
+  new: "Moved back to New",
+  commented: "Marked as commented",
+  skipped: "Skipped",
+};
+
+/**
+ * The Community feed (Slice 19d, Figma 21a / M21): term chips with counts (phones scroll them sideways),
+ * New / Commented / Skipped, Newest / Top, post cards, the last Find posts underneath.
+ * Desktop: the open post and "This week" in a panel on the right. Tablet: the post in a side drawer.
+ * Phones: a bottom sheet (M21 annotation). "This week" sits under the feed below desktop.
+ */
+export function CommunityFeed({
+  name,
+  terms,
+  find,
+  onWatchlist,
+  dialog,
+}: {
+  name: string;
+  terms: WatchTermRow[];
+  find: ReturnType<typeof useFindPosts>;
+  onWatchlist: () => void;
+  dialog: ReactNode;
+}) {
+  const posts = useCommunityPosts();
+  const lastRun = useLastCommunityRun();
+  const setStatus = useSetCommunityStatus();
+  const team = useTeam();
+  const me = useAuth().user?.id ?? null;
+  const toast = useToast();
+  const desktop = useMediaQuery(MQ_DESKTOP_UP);
+  const tablet = useMediaQuery(MQ_TABLET_UP);
+
+  const [filter, setFilter] = useState<TermFilter>("all");
+  const [tab, setTab] = useState<CommunityStatus>("new");
+  const [sort, setSort] = useState<FeedSort>("newest");
+  const [openId, setOpenId] = useState<string | null>(null);
+  // The post a closing drawer / sheet still shows while it slides out.
+  const [shownId, setShownId] = useState<string | null>(null);
+  if (openId && openId !== shownId) setShownId(openId);
+
+  const all = useMemo(() => posts.data ?? [], [posts.data]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh clock whenever the posts change
+  const now = useMemo(() => new Date(), [posts.data]);
+  const counts = useMemo(() => termCounts(all, terms), [all, terms]);
+  const inFilter = useMemo(() => filterByTerm(all, terms, filter), [all, terms, filter]);
+  const tabs = statusCounts(inFilter);
+  const list = useMemo(
+    () =>
+      sortPosts(
+        inFilter.filter((p) => p.status === tab),
+        sort,
+      ),
+    [inFilter, tab, sort],
+  );
+  const thumbPaths = useMemo(
+    () => list.map((p) => p.thumb_path).filter((p): p is string => !!p),
+    [list],
+  );
+  const thumbs = useThumbnails(thumbPaths);
+
+  const people = useMemo(() => new Map((team.data ?? []).map((m) => [m.id, m])), [team.data]);
+  const firstName = (id: string | null) => {
+    const m = id ? people.get(id) : undefined;
+    return m ? firstNameFrom(m.full_name, m.email) || null : null;
+  };
+  const tally = useMemo(() => weekTally(all, now), [all, now]);
+  const tallyRows: TallyRow[] = tally.people.map((p) => {
+    const m = p.id ? people.get(p.id) : undefined;
+    return {
+      key: p.id ?? "gone",
+      name: m ? firstNameFrom(m.full_name, m.email) : "Former member",
+      initials: m ? memberInitials(m) : "?",
+      comments: p.comments,
+      skipped: p.skipped,
+    };
+  });
+
+  const open = all.find((p) => p.id === openId) ?? null;
+  const shown = all.find((p) => p.id === shownId) ?? null;
+  // Blip's draft for the open post (19e); on phones / tablets the closing sheet keeps showing it.
+  const draft = useCommentDraft(desktop ? open : shown, !!open);
+
+  function changeStatus(post: CommunityPost, status: CommunityStatus, comment?: string) {
+    const before = post.status;
+    if (before === status) return;
+    // Desktop: the panel moves on to the next post of this tab; tablet / phone: the sheet closes.
+    if (post.id === openId) {
+      if (desktop) {
+        const i = list.findIndex((p) => p.id === post.id);
+        const next = list[i + 1] ?? list[i - 1] ?? null;
+        setOpenId(status === tab ? post.id : (next?.id ?? null));
+      } else setOpenId(null);
+    }
+    setStatus.mutate(
+      { id: post.id, status, me, comment },
+      {
+        onError: () => toast.show({ title: "Couldn’t save that. Try again.", pose: "error" }),
+      },
+    );
+    toast.show({
+      title: DONE_TOAST[status],
+      pose: status === "commented" ? "success" : undefined,
+      action: {
+        label: "Undo",
+        onClick: () => setStatus.mutate({ id: post.id, status: before, me }),
+      },
+    });
+  }
+
+  const running = find.progress;
+  const header = (
+    <PageHeader
+      title="Community"
+      description={<span className="hidden md:inline">Conversations to join for {name}</span>}
+      actions={
+        <>
+          <span className="hidden md:inline-flex">
+            <Button variant="secondary" onClick={onWatchlist}>
+              Watchlist
+            </Button>
+          </span>
+          <FindPostsButton progress={running} onClick={find.open} />
+        </>
+      }
+    />
+  );
+
+  const chips = (
+    <TermChips
+      terms={terms}
+      counts={counts}
+      value={filter}
+      onChange={setFilter}
+      onAdd={onWatchlist}
+    />
+  );
+  let body: ReactNode;
+  if (posts.isError) {
+    body = <LoadError title="Couldn’t load the posts" onRetry={() => void posts.refetch()} />;
+  } else if (!posts.data) {
+    body = (
+      <div aria-busy="true" aria-label="Loading posts" className="flex flex-col gap-3">
+        <SkeletonCard className="h-36" />
+        <SkeletonCard className="h-36" />
+      </div>
+    );
+  } else if (all.length === 0) {
+    // The chips stay, so phones (no Watchlist button, M21) reach the watchlist from "+ Add".
+    body = (
+      <>
+        {chips}
+        {running ? (
+          <FindingPosts progress={running} big />
+        ) : (
+          <EmptyState
+            label="Community"
+            title="No posts yet"
+            text="Press Find posts to look for new conversations on the watchlist."
+          />
+        )}
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {chips}
+        <div className="mt-4 mb-4 flex flex-wrap items-center justify-between gap-3 md:mt-6">
+          <SegmentedControl
+            label="Show"
+            value={tab}
+            onChange={setTab}
+            options={(["new", "commented", "skipped"] as const).map((s) => ({
+              value: s,
+              label: (
+                <>
+                  {STATUS_LABEL[s]} <span className="ml-1 font-mono text-muted">{tabs[s]}</span>
+                </>
+              ),
+              ariaLabel: `${STATUS_LABEL[s]} (${tabs[s]})`,
+            }))}
+          />
+          {/* M21: phones show Newest only (the wrapper hides it: the control sets inline-flex). */}
+          <span className="hidden md:block">
+            <SegmentedControl
+              label="Sort"
+              value={sort}
+              onChange={setSort}
+              options={[
+                { value: "newest", label: "Newest" },
+                { value: "top", label: "Top" },
+              ]}
+            />
+          </span>
+        </div>
+        {running && <FindingPosts progress={running} />}
+        {list.length === 0 ? (
+          <div className="rounded-card border border-line bg-surface px-4 py-10 text-center">
+            <h2 className="text-card">{EMPTY_TAB[tab].title}</h2>
+            <p className="mt-2 text-body-sm text-muted">{EMPTY_TAB[tab].text}</p>
+          </div>
+        ) : (
+          <ul className="flex flex-col gap-3" aria-label={`${STATUS_LABEL[tab]} posts`}>
+            {list.map((p) => (
+              <li key={p.id}>
+                <PostCard
+                  post={p}
+                  thumbUrl={(p.thumb_path && thumbs.data?.get(p.thumb_path)) || undefined}
+                  selected={desktop && p.id === openId}
+                  byName={firstName(p.status_by)}
+                  onOpen={() => setOpenId(p.id)}
+                  onStatus={(s) => changeStatus(p, s)}
+                  now={now}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {lastRun.data && (
+          <p className="mt-4 text-small text-muted">{lastRunLine(lastRun.data, now)}</p>
+        )}
+      </>
+    );
+  }
+
+  const actions = (p: CommunityPost) => (
+    <PostActions
+      post={p}
+      byName={firstName(p.status_by)}
+      comment={draft.text}
+      onStatus={(s) => changeStatus(p, s, s === "commented" ? draft.text : undefined)}
+      onCopied={(ok) =>
+        toast.show(
+          ok
+            ? { title: "Copied. Paste it as your comment.", pose: "success" }
+            : { title: "Couldn’t copy. Select the text in the box and copy it.", pose: "error" },
+        )
+      }
+      now={now}
+    />
+  );
+  const thisWeek = <ThisWeek tally={tally} rows={tallyRows} />;
+
+  return (
+    <div className="xl:-my-10 xl:-mr-10 xl:grid xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-12">
+      <div className="min-w-0 xl:py-10">
+        {header}
+        {body}
+        {posts.data && all.length > 0 && <Card className="mt-6 xl:hidden">{thisWeek}</Card>}
+      </div>
+
+      {/* Desktop only (not just hidden): the draft box's id must exist once on the page. */}
+      {desktop && (
+        <aside
+          aria-label="The post"
+          className="sticky top-0 hidden h-dvh flex-col gap-6 overflow-y-auto border-l border-line bg-surface px-6 py-10 xl:flex"
+        >
+          {open ? (
+            <div className="flex flex-col gap-5">
+              <PanelTitle post={open} />
+              <PostQuote post={open} />
+              <BlipDraft post={open} draft={draft} />
+              {actions(open)}
+            </div>
+          ) : (
+            <p className="text-body-sm text-muted">
+              Pick a post: Blip drafts a comment in {name}’s voice. Copy it, comment on the post,
+              then mark it as commented.
+            </p>
+          )}
+          <hr className="border-line" />
+          {thisWeek}
+        </aside>
+      )}
+
+      {!desktop && (
+        <ModalPresence open={!!open}>
+          {shown &&
+            (tablet ? (
+              <Drawer
+                open={!!open}
+                onClose={() => setOpenId(null)}
+                title={panelTitle(shown)}
+                footer={actions(shown)}
+              >
+                <div className="flex flex-col gap-5">
+                  <PostQuote post={shown} />
+                  <BlipDraft post={shown} draft={draft} />
+                </div>
+              </Drawer>
+            ) : (
+              <BottomSheet
+                open={!!open}
+                onClose={() => setOpenId(null)}
+                title={panelTitle(shown)}
+                cancelLabel={null}
+              >
+                <div className="flex flex-col gap-5">
+                  <PostQuote post={shown} />
+                  <BlipDraft post={shown} draft={draft} />
+                  {actions(shown)}
+                </div>
+              </BottomSheet>
+            ))}
+        </ModalPresence>
+      )}
+      {dialog}
+    </div>
+  );
+}
+
+function PanelTitle({ post }: { post: CommunityPost }) {
+  const Icon = COMMUNITY_ICON[post.platform];
+  return (
+    <h2 className="flex items-center gap-2 text-body-sm font-medium">
+      <Icon size={16} className="shrink-0" />
+      <span className="sr-only">{COMMUNITY_PLATFORM_NAME[post.platform]}:</span>
+      <span className="min-w-0 truncate">{panelTitle(post)}</span>
+    </h2>
+  );
+}
+
+/** 21a chips: All + every watch term with its count; "+ Add" opens the watchlist. Phones scroll sideways. */
+function TermChips({
+  terms,
+  counts,
+  value,
+  onChange,
+  onAdd,
+}: {
+  terms: WatchTermRow[];
+  counts: { all: number; byTerm: Map<string, number> };
+  value: TermFilter;
+  onChange: (v: TermFilter) => void;
+  onAdd: () => void;
+}) {
+  const chip = (on: boolean) =>
+    `inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-3.5 text-body-sm whitespace-nowrap md:min-h-9 ${
+      on ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink hover:bg-soft"
+    }`;
+  const count = (on: boolean, n: number) => (
+    <span className={`font-mono text-small ${on ? "text-white/70" : "text-muted"}`}>{n}</span>
+  );
+  return (
+    <ul
+      aria-label="Watch terms"
+      className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:overflow-visible md:px-0"
+    >
+      <li className="shrink-0">
+        <button
+          type="button"
+          aria-pressed={value === "all"}
+          onClick={() => onChange("all")}
+          className={chip(value === "all")}
+        >
+          All {count(value === "all", counts.all)}
+        </button>
+      </li>
+      {terms.map((t) => {
+        const Icon = COMMUNITY_ICON[t.platform];
+        const on = value === t.id;
+        const label = termLabel(t);
+        return (
+          <li key={t.id} className="shrink-0">
+            <button
+              type="button"
+              aria-pressed={on}
+              aria-label={`${label} on ${COMMUNITY_PLATFORM_NAME[t.platform]} (${counts.byTerm.get(t.id) ?? 0})`}
+              onClick={() => onChange(on ? "all" : t.id)}
+              className={chip(on)}
+            >
+              <Icon size={16} />
+              <span className="max-w-60 truncate">{label}</span>
+              {count(on, counts.byTerm.get(t.id) ?? 0)}
+            </button>
+          </li>
+        );
+      })}
+      <li className="shrink-0">
+        <button
+          type="button"
+          onClick={onAdd}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-dashed border-line px-3.5 text-body-sm text-muted hover:bg-soft hover:text-ink md:min-h-9"
+        >
+          <Plus size={16} aria-hidden="true" />
+          Add
+        </button>
+      </li>
+    </ul>
+  );
+}

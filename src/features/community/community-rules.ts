@@ -32,7 +32,7 @@ export const PAGE_COST: Record<CommunityPlatform, number> = {
 };
 export const MAX_TERMS = 20;
 
-/** '#glp1' · 'r/Semaglutide' · '"compounded semaglutide"' (chips, "Found via", found_via). */
+/** '#hashtag' · 'r/subreddit' · '"a phrase"' (chips, "Found via", found_via). */
 export function termLabel(t: { kind: TermKind; term: string }): string {
   if (t.kind === "hashtag") return `#${t.term}`;
   if (t.kind === "subreddit") return `r/${t.term}`;
@@ -111,12 +111,15 @@ export const COMMUNITY_PLATFORM_NAME: Record<CommunityPlatform, string> = {
   x: "X",
 };
 
-/** Placeholder under the platform picker: what this platform can watch. */
+/**
+ * Placeholder in the term input: what this platform can watch. Generic on purpose (Fatima, 8 Dec): never a
+ * fixed brand or topic; examples from the client's own data (pillars) arrive with Blip's suggestions (19f).
+ */
 export const TERM_HINT: Record<CommunityPlatform, string> = {
-  instagram: "A hashtag, e.g. #glp1",
-  tiktok: "A hashtag or search term",
-  reddit: "A subreddit (r/…) or search term",
-  x: "A hashtag or search term",
+  instagram: "e.g. #hashtag",
+  tiktok: "e.g. #hashtag or a phrase",
+  reddit: "e.g. r/subreddit or a phrase",
+  x: "e.g. #hashtag or a phrase",
 };
 
 /**
