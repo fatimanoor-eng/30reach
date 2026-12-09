@@ -4,7 +4,77 @@ import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from ".
 /*
  * Slice 19b: Community watchlist (Figma 21b) and the Engage group in the nav. watch_terms is stubbed.
  * Slice 19c: Find posts (cost first, like Refresh); community-start / -task / -finish are stubbed.
+ * Slice 19d: the feed (21a / M21); community_posts, community_runs and set_community_status are stubbed.
+ * Slice 19e: Blip's drafts; draft-comment, the clipboard and window.open are stubbed.
  */
+
+const NOW = new Date("2026-12-08T14:30:00Z"); // a Tuesday
+const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
+const FATIMA = "00000000-0000-4000-8000-000000000001";
+
+const post = (id: string, over: Record<string, unknown>) => ({
+  id,
+  platform: "instagram",
+  url: `https://example.com/${id}`,
+  author: "someone",
+  author_name: "Someone",
+  community: null,
+  title: "",
+  body: "A caption",
+  likes: 10,
+  comments: 2,
+  posted_at: ago(2),
+  thumb_path: null,
+  found_via: ["#glp1"],
+  first_found_at: ago(1),
+  status: "new",
+  status_by: null,
+  status_at: null,
+  draft: null,
+  ...over,
+});
+
+const POSTS = [
+  post("p1", {
+    author: "first_timer",
+    body: "Week three and the side effects finally eased. Anyone else find mornings easier?",
+    likes: 1200,
+    comments: 86,
+  }),
+  post("p2", {
+    platform: "reddit",
+    author: "curious_reader",
+    community: "Semaglutide",
+    title: "What do you eat on the first day of a new dose?",
+    body: "Trying to plan ahead this time.",
+    likes: 148,
+    comments: 61,
+    posted_at: ago(5),
+    found_via: ["r/Semaglutide"],
+  }),
+  post("p3", {
+    author: "coach_daily",
+    body: "Three questions to ask before you start a new plan.",
+    likes: 4800,
+    comments: 213,
+    posted_at: ago(9),
+    status: "commented",
+    status_by: FATIMA,
+    status_at: ago(1),
+  }),
+  post("p4", {
+    platform: "x",
+    author: "plain_talk",
+    body: "Is compounded semaglutide the same thing? Asking before my appointment.",
+    likes: 342,
+    comments: 57,
+    posted_at: ago(26),
+    found_via: ['"compounded semaglutide"'],
+  }),
+  post("p5", { author: "skipped_one", status: "skipped", status_by: FATIMA, status_at: ago(3) }),
+];
+
+const RUN = { status: "done", found: 18, credits_used: 8, finished_at: "2026-12-08T14:20:00Z" };
 
 const TERMS = [
   {
@@ -39,8 +109,14 @@ const TERMS = [
   },
 ];
 
-async function setup(page: Page, terms: unknown[]) {
+async function setup(page: Page, terms: unknown[], posts: unknown[] = [], run: unknown = null) {
   await stubSupabase(page);
+  await page.route("**/rest/v1/community_posts**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(posts) }),
+  );
+  await page.route("**/rest/v1/community_runs**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(run) }),
+  );
   const writes: { method: string; url: string; body: string | null }[] = [];
   await page.route("**/rest/v1/watch_terms**", (route) => {
     const req = route.request();
@@ -169,12 +245,20 @@ test("first visit: the watchlist like 21b; add terms, see the cost, save", async
   ]);
 });
 
-test("with terms: the feed page, and Watchlist opens the saved list", async ({ page }) => {
+test("with terms: the feed page, and Watchlist opens the saved list", async ({ page }, info) => {
   const writes = await setup(page, TERMS);
   await ready(page, "/community");
-  await expect(page.getByText("Conversations to join for OBU Health")).toBeVisible();
   await expect(page.getByRole("heading", { name: "No posts yet" })).toBeVisible();
-  await page.getByRole("button", { name: "Watchlist" }).click();
+  if (info.project.name === "mobile-390") {
+    // M21: no Watchlist button on phones; "+ Add" after the chips opens it.
+    await page
+      .getByRole("list", { name: "Watch terms" })
+      .getByRole("button", { name: "Add" })
+      .click();
+  } else {
+    await expect(page.getByText("Conversations to join for OBU Health")).toBeVisible();
+    await page.getByRole("button", { name: "Watchlist" }).click();
+  }
   await expect(page.getByRole("button", { name: "r/Semaglutide on Reddit" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -229,4 +313,233 @@ test("nav: Engage › Community after Create; on phones it's in More", async ({ 
     "aria-current",
     "page",
   );
+});
+
+test("feed like 21a / M21: chips, tabs, cards, the last Find posts, This week", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, TERMS, POSTS, RUN);
+  await ready(page, "/community");
+
+  const chips = page.getByRole("list", { name: "Watch terms" });
+  await expect(chips.getByRole("button", { name: /^All/ })).toHaveText("All 5");
+  await expect(chips.getByRole("button", { name: "#glp1 on Instagram (3)" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "New (3)" })).toBeChecked();
+  const list = page.getByRole("list", { name: "New posts" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list.getByRole("listitem").first()).toContainText("@first_timer");
+  await expect(list.getByText("r/Semaglutide · u/curious_reader")).toBeVisible();
+  await expect(list.getByText("Found via r/Semaglutide")).toBeVisible();
+  await expect(page.getByText("Found 18 posts on 8 Dec")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This week" }).first()).toBeVisible();
+
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(page).toHaveScreenshot(`community-feed-${info.project.name}.png`, {
+    fullPage: true,
+  });
+
+  // A chip filters; Commented shows who.
+  await chips.getByRole("button", { name: /Semaglutide on Reddit/ }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await chips.getByRole("button", { name: /^All/ }).click();
+  await page.getByRole("radio", { name: "Commented (1)" }).click();
+  await expect(page.getByText("Commented by Fatima")).toBeVisible();
+});
+
+/** draft-comment: a fixed comment per mode; records each call's body. */
+async function stubDraft(page: Page) {
+  const calls: { postId: string; mode: string; current: string }[] = [];
+  const TEXT: Record<string, string> = {
+    draft:
+      "Mornings got easier for a lot of people around week three. Glad it’s happening for you too!",
+    shorter: "Glad mornings got easier!",
+    warmer: "So glad mornings feel easier now. That’s a real win.",
+    question: "Glad mornings got easier! What helped most?",
+    rewrite: "Week three is often when it settles. Thanks for sharing how it went.",
+  };
+  await page.route("**/functions/v1/draft-comment**", (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}");
+    calls.push({ postId: body.postId, mode: body.mode, current: body.current });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        draft: { text: TEXT[body.mode], mode: body.mode, at: NOW.toISOString(), by: FATIMA },
+      }),
+    });
+  });
+  return calls;
+}
+
+/** No real pop-ups or clipboard in tests: window.open and writeText are recorded on window. */
+async function recordCopyAndOpen(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __opened: string[]; __copied: string[] };
+    w.__opened = [];
+    w.__copied = [];
+    window.open = (url?: string | URL) => {
+      w.__opened.push(String(url));
+      return null;
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (t: string) => void w.__copied.push(t) },
+    });
+  });
+}
+
+test("open a post: Blip drafts, Shorter, Copy and open post, mark as commented, Undo", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  await recordCopyAndOpen(page);
+  // The stub keeps each change, like the database: the refetch after a change must agree with it.
+  const posts = structuredClone(POSTS);
+  await setup(page, TERMS, posts, RUN);
+  const drafts = await stubDraft(page);
+  const rpc: Record<string, string>[] = [];
+  await page.route("**/rest/v1/rpc/set_community_status", (route) => {
+    const call = JSON.parse(route.request().postData() ?? "{}");
+    rpc.push(call);
+    const p = posts.find((x) => x.id === call.p_post);
+    if (p) Object.assign(p, { status: call.p_status, status_by: FATIMA, status_at: ago(0) });
+    return route.fulfill({ status: 204, body: "" });
+  });
+  await ready(page, "/community");
+
+  await page.getByRole("button", { name: /side effects finally eased/ }).click();
+  const where =
+    info.project.name === "desktop-1440"
+      ? page.getByRole("complementary", { name: "The post" })
+      : page.getByRole("dialog", { name: "@first_timer on Instagram" });
+  const box = where.getByRole("textbox", { name: /Comment to post/ });
+  await expect(box).toHaveValue(/Mornings got easier for a lot of people/);
+  expect(drafts[0]).toEqual({ postId: "p1", mode: "draft", current: "" });
+  await expect(where.getByText("Helpful first, no hard sell.")).toBeVisible();
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`community-post-${info.project.name}.png`);
+
+  // Shorter works on the text as it is now (edits included).
+  await box.fill("My own edit, kept long enough to shorten.");
+  await where.getByRole("button", { name: "Shorter" }).click();
+  await expect(box).toHaveValue("Glad mornings got easier!");
+  expect(drafts[1]).toEqual({
+    postId: "p1",
+    mode: "shorter",
+    current: "My own edit, kept long enough to shorten.",
+  });
+
+  await where.getByRole("button", { name: "Copy and open post" }).click();
+  await expect(page.getByText("Copied. Paste it as your comment.")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual(
+    ["Glad mornings got easier!"],
+  );
+  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(
+    ["https://example.com/p1"],
+  );
+
+  await where.getByRole("button", { name: "Mark as commented" }).click();
+  await expect
+    .poll(() => rpc)
+    .toEqual([{ p_post: "p1", p_status: "commented", p_comment: "Glad mornings got easier!" }]);
+  await expect(page.getByRole("radio", { name: "New (2)" })).toBeChecked();
+  await expect(page.getByText("Marked as commented")).toBeVisible();
+  if (info.project.name === "desktop-1440") {
+    // The panel moves on to the next new post, and Blip drafts for it.
+    await expect(where.getByText("u/curious_reader in r/Semaglutide")).toBeVisible();
+    await expect.poll(() => drafts.map((d) => d.postId)).toContain("p2");
+  }
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => rpc.length).toBe(2);
+  expect(rpc[1]).toEqual({ p_post: "p1", p_status: "new" });
+});
+
+test("Blip can't draft (Groq busy): Blip says so, Try again works", async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, TERMS, POSTS, RUN);
+  let calls = 0;
+  await page.route("**/functions/v1/draft-comment**", (route) => {
+    calls += 1;
+    return calls === 1
+      ? route.fulfill({
+          status: 429,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "rate_limited", retryAfter: 30, scope: "minute" }),
+        })
+      : route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            draft: {
+              text: "Thanks for sharing this.",
+              mode: "draft",
+              at: NOW.toISOString(),
+              by: null,
+            },
+          }),
+        });
+  });
+  await ready(page, "/community");
+  await page.getByRole("button", { name: /first day of a new dose/ }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Groq asked me to slow down" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("textbox", { name: /Comment to post/ })).toHaveValue(
+    "Thanks for sharing this.",
+  );
+  await expect(page.getByText("Reddit removes comments that read like ads.")).toBeVisible();
+});
+
+test("while Find posts runs: Blip scans with the progress line; few posts → a hint", async ({
+  page,
+}) => {
+  await setup(page, TERMS);
+  const calls = await stubFind(page);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/functions/v1/community-task**", async (route) => {
+    const { taskId } = JSON.parse(route.request().postData() ?? "{}");
+    calls.push(`task ${taskId}`);
+    if (taskId === 2) await gate;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        taskId,
+        status: "done",
+        found: 1,
+        newPosts: 1,
+        credits: 1,
+        errorCode: null,
+      }),
+    });
+  });
+  await page.route("**/functions/v1/community-finish**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "done",
+        found: 2,
+        newPosts: 2,
+        creditsUsed: 3,
+        credits: null,
+        problems: [],
+        finishedAt: "2026-12-08T14:20:00Z",
+      }),
+    }),
+  );
+  await ready(page, "/community");
+  await page.getByRole("button", { name: "Find posts" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Find posts" }).click();
+  const status = page.getByRole("status").filter({ hasText: "Finding posts…" });
+  await expect(status).toContainText("1 of 3 searches · 1 new post so far");
+  release();
+  await expect(page.getByText("Found 2 new posts")).toBeVisible();
+  await expect(
+    page.getByText("3 credits used · Add more terms or a subreddit to find more."),
+  ).toBeVisible();
 });
