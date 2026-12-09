@@ -711,3 +711,102 @@ test("nothing to pull: the Refresh dialog explains (pull-start no_accounts)", as
   await dialog.getByRole("button", { name: "Add competitors" }).click();
   await expect(page).toHaveURL(/\/c\/obu-health\/competitors\?add=1$/);
 });
+
+test("19f: after a pull, a hashtag newly rising in competitors' posts → “Watch it in Community?”", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
+  await setup(page);
+  await page.route("**/rest/v1/pull_tasks**", (r) => r.fulfill(json(tasks(11))));
+  await page.route("**/rest/v1/pulls**", (r) =>
+    r.fulfill(
+      json(
+        r.request().url().includes("status=eq.running")
+          ? null
+          : [
+              { id: "pull-new", started_at: "2026-11-17T10:00:00Z", status: "done" },
+              { id: "pull-old", started_at: "2026-11-06T10:00:00Z", status: "done" },
+            ],
+      ),
+    ),
+  );
+  // #mealprep: 1 post in the pull before, 3 now.
+  await page.route("**/rest/v1/posts**", (r) =>
+    r.fulfill(
+      json([
+        {
+          pull_id: "pull-new",
+          competitor_id: "c-Ro",
+          platform: "instagram",
+          hashtags: ["mealprep"],
+        },
+        {
+          pull_id: "pull-new",
+          competitor_id: "c-Hims",
+          platform: "instagram",
+          hashtags: ["mealprep"],
+        },
+        {
+          pull_id: "pull-new",
+          competitor_id: "c-Hers",
+          platform: "instagram",
+          hashtags: ["mealprep"],
+        },
+        {
+          pull_id: "pull-old",
+          competitor_id: "c-Ro",
+          platform: "instagram",
+          hashtags: ["mealprep"],
+        },
+      ]),
+    ),
+  );
+  const watched: string[] = [];
+  await page.route("**/rest/v1/watch_terms**", (r) => {
+    if (r.request().method() === "POST") {
+      watched.push(r.request().postData() ?? "");
+      return r.fulfill({ status: 201, body: "" });
+    }
+    return r.fulfill(json([]));
+  });
+  await page.route("**/functions/v1/pull-start**", (r) => {
+    const body = r.request().postDataJSON();
+    return r.fulfill(
+      json(
+        body.preview ? preview(1021) : { ...preview(1021), status: "started", pullId: "pull-new" },
+      ),
+    );
+  });
+  gatePullTask(page, 99);
+  await page.route("**/functions/v1/pull-finish**", (r) =>
+    r.fulfill(
+      json({
+        status: "done",
+        isTest: false,
+        postsFound: 169,
+        creditsUsed: 48,
+        credits: null,
+        problems: [],
+        deleted: 1,
+      }),
+    ),
+  );
+  await openRefresh(page);
+  await page.getByRole("button", { name: "Pull now" }).click();
+  const toast = page.getByRole("status");
+  await expect(toast).toContainText("Pull complete");
+  // The pull's own toast first; the rising tag when it goes.
+  await toast.getByRole("button", { name: "Dismiss" }).click();
+  await expect(toast).toContainText(
+    "#mealprep is rising in competitors’ posts. Watch it in Community?",
+  );
+  await expect(toast).toContainText("Instagram · 1 → 3 posts");
+  await toast.getByRole("button", { name: "Watch" }).click();
+  await expect(toast).toContainText("Watching #mealprep on Instagram");
+  expect(JSON.parse(watched[0])).toMatchObject({
+    platform: "instagram",
+    kind: "hashtag",
+    term: "mealprep",
+    source: "blip",
+  });
+});
