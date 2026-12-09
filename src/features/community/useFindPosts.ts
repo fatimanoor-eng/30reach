@@ -3,25 +3,32 @@ import { useCallback, useRef, useState } from "react";
 import { useToast } from "../../components/toast-context";
 import { supabase } from "../../lib/supabase";
 import { CREDITS_QUERY_KEY } from "../../lib/useCredits";
+import { communityKey } from "./community-api";
 import {
   findFinish,
   FindInterrupted,
   type FindProgress,
   findResultToast,
   findTask,
+  type FindTaskInfo,
   interruptedText,
   runFind,
 } from "./community-find";
+import { type CommunityPlatform, type TermKind, termLabel } from "./community-rules";
 
-/** Task ids of a run that's already going (another tab, or a reload): Find posts carries it on. */
-async function runTaskIds(runId: string): Promise<number[]> {
+/** The searches of a run that's already going (another tab, or a reload): Find posts carries it on. */
+async function runTasks(runId: string): Promise<FindTaskInfo[]> {
   const { data, error } = await supabase
     .from("community_tasks")
-    .select("id")
+    .select("id, platform, terms")
     .eq("run_id", runId)
     .order("id");
   if (error) throw error;
-  return (data ?? []).map((t) => t.id as number);
+  return (data ?? []).map((t) => ({
+    id: t.id as number,
+    platform: t.platform as CommunityPlatform,
+    terms: ((t.terms ?? []) as { kind: TermKind; term: string }[]).map(termLabel),
+  }));
 }
 
 /**
@@ -34,20 +41,34 @@ export function useFindPosts(clientId: string | null) {
   const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [progress, setProgress] = useState<FindProgress | null>(null);
+  const [tasks, setTasks] = useState<FindTaskInfo[]>([]);
   const driving = useRef(false);
 
   const drive = useCallback(
-    async (runId: string, taskIds?: number[]) => {
+    async (runId: string, started?: FindTaskInfo[]) => {
       if (driving.current) return;
       driving.current = true;
       setDialogOpen(false);
+      // The checklist shows at once; a resumed run reads its searches first.
+      setProgress({ done: 0, total: started?.length ?? 0, newPosts: 0, credits: 0, tasks: {} });
       try {
-        const ids = taskIds ?? (await runTaskIds(runId));
+        const list = started?.length ? started : await runTasks(runId);
+        setTasks(list);
+        let shown = 0;
         const result = await runFind(
           runId,
-          ids,
+          list.map((t) => t.id),
           { task: findTask, finish: findFinish },
-          setProgress,
+          (p) => {
+            setProgress(p);
+            // New posts fill in while it runs (9 Dec): refetch the feed when a search brought some.
+            if (p.newPosts > shown) {
+              shown = p.newPosts;
+              void queryClient.invalidateQueries({
+                queryKey: [...communityKey(clientId), "posts"],
+              });
+            }
+          },
         );
         await Promise.all(
           [CREDITS_QUERY_KEY, ["watch-terms", clientId], ["community", clientId]].map((queryKey) =>
@@ -74,6 +95,8 @@ export function useFindPosts(clientId: string | null) {
     close: () => setDialogOpen(false),
     running: progress !== null,
     progress,
+    /** The run's searches, in order (the checklist's rows). */
+    tasks,
     drive,
   };
 }

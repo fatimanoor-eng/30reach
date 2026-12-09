@@ -4,11 +4,20 @@ import { type CreditsReading, callFunction, type FnResult } from "../../lib/pull
 import { plural } from "../../lib/format";
 import type { CommunityPlatform } from "./community-rules";
 
+/** One platform's row in the Find posts dialog (9 Dec): its terms and the most it can cost. */
+export type PlatformCost = { platform: CommunityPlatform; terms: number; credits: number };
+
+/** One search of a run, for the live checklist: the terms it looks for ("#tag", "r/name", '"a phrase"'). */
+export type FindTaskInfo = { id: number; platform: CommunityPlatform; terms: string[] };
+
 export type FindStartResponse = {
   status: "preview" | "insufficient" | "started" | "running" | "pull_running" | "other_running";
-  /** Most this Find posts can spend (one page per term; X terms share one search). */
+  /** Most this Find posts can spend on the platforms picked (one page per term; X terms share one search). */
   estimate: number;
   terms: number;
+  /** Every watched platform with its terms and cost (all of them, whatever was picked). */
+  byPlatform?: PlatformCost[];
+  tasks?: FindTaskInfo[];
   credits: CreditsReading;
   lastRun: { started_at: string; credits_used: number; found: number; new_posts: number } | null;
   runId?: string;
@@ -27,6 +36,8 @@ export type FindTaskResponse = {
 };
 
 export type FindProblem = { term: string; platform: CommunityPlatform; code: string };
+/** A search that worked but found nothing: "empty" (the source sent nothing) / "none_recent". */
+export type FindNote = { term: string; platform: CommunityPlatform; code: string };
 
 export type FindFinishResponse = {
   status: "done" | "partial" | "failed";
@@ -35,11 +46,20 @@ export type FindFinishResponse = {
   creditsUsed: number;
   credits: CreditsReading | null;
   problems: FindProblem[];
+  notes?: FindNote[];
   finishedAt: string | null;
 };
 
-export const findStart = (clientId: string, preview = false) =>
-  callFunction<FindStartResponse>("community-start", { clientId, preview });
+export const findStart = (
+  clientId: string,
+  preview = false,
+  platforms: CommunityPlatform[] | null = null,
+) =>
+  callFunction<FindStartResponse>("community-start", {
+    clientId,
+    preview,
+    ...(platforms ? { platforms } : {}),
+  });
 export const findTask = (taskId: number) =>
   callFunction<FindTaskResponse>("community-task", { taskId });
 export const findFinish = (runId: string) =>
@@ -57,7 +77,21 @@ export type FindDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-export type FindProgress = { done: number; total: number; newPosts: number; credits: number };
+/** Where each search is (the live checklist, 9 Dec): its result once done. */
+export type TaskState =
+  | { state: "todo" }
+  | { state: "running" }
+  | { state: "done"; found: number; newPosts: number; note: string | null }
+  | { state: "failed"; code: string };
+
+export type FindProgress = {
+  done: number;
+  total: number;
+  newPosts: number;
+  credits: number;
+  /** By task id. */
+  tasks: Record<number, TaskState>;
+};
 
 export const RATE_LIMIT_BACKOFF_MS = [10_000, 20_000, 40_000]; // when 429 has no Retry-After
 const MAX_RETRIES = 3; // other retryable errors, per task
@@ -76,20 +110,38 @@ export async function runFind(
   onProgress: (p: FindProgress) => void = () => {},
 ): Promise<FindFinishResponse> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const progress: FindProgress = { done: 0, total: taskIds.length, newPosts: 0, credits: 0 };
-  onProgress({ ...progress });
+  const progress: FindProgress = {
+    done: 0,
+    total: taskIds.length,
+    newPosts: 0,
+    credits: 0,
+    tasks: Object.fromEntries(taskIds.map((id) => [id, { state: "todo" as const }])),
+  };
+  const report = () => onProgress({ ...progress, tasks: { ...progress.tasks } });
+  report();
 
   for (const id of taskIds) {
     let retries = 0;
     let busy = 0;
     let rateLimits = 0;
+    progress.tasks[id] = { state: "running" };
+    report();
     for (;;) {
       const res = await deps.task(id);
       if (res.ok) {
         progress.done += 1;
         progress.newPosts += res.data.newPosts;
         progress.credits += res.data.credits;
-        onProgress({ ...progress });
+        progress.tasks[id] =
+          res.data.status === "failed"
+            ? { state: "failed", code: res.data.errorCode ?? "failed" }
+            : {
+                state: "done",
+                found: res.data.found,
+                newPosts: res.data.newPosts,
+                note: res.data.errorCode,
+              };
+        report();
         break;
       }
       const code = (res.data?.error as string | undefined) ?? `http_${res.status}`;
@@ -134,6 +186,32 @@ const PROBLEM_TEXT: Record<string, string> = {
   budget: "was skipped to stay in budget",
 };
 
+const NOTE_TEXT: Record<string, string> = {
+  empty: "came back empty, try again later",
+  none_recent: "had nothing from the last 7 days",
+};
+
+/** "r/name had nothing from the last 7 days." · "2 terms found nothing this week." */
+export function noteLine(notes: readonly FindNote[]): string {
+  if (notes.length === 0) return "";
+  if (notes.length === 1) {
+    const n = notes[0];
+    return `${n.term} ${NOTE_TEXT[n.code] ?? "found nothing"}.`;
+  }
+  return `${plural(notes.length, "term")} found nothing this week.`;
+}
+
+/** The checklist's line for a search ("12 posts · 3 new", "nothing this week", "doesn’t exist"). */
+export function taskLine(t: TaskState): string {
+  if (t.state === "todo") return "waiting";
+  if (t.state === "running") return "looking…";
+  if (t.state === "failed") return PROBLEM_TEXT[t.code] ?? "didn’t load";
+  if (t.found === 0) return t.note === "empty" ? "came back empty" : "nothing this week";
+  return t.newPosts > 0
+    ? `${plural(t.found, "post")} · ${t.newPosts} new`
+    : `${plural(t.found, "post")} · none new`;
+}
+
 /** "r/name doesn’t exist." · "2 terms didn’t load." */
 export function problemLine(problems: readonly FindProblem[]): string {
   if (problems.length === 0) return "";
@@ -169,6 +247,7 @@ export function findResultToast(r: FindFinishResponse): {
   const detail = [
     used,
     r.status === "partial" ? problemLine(r.problems) : null,
+    noteLine(r.notes ?? []) || null,
     r.found <= FEW_POSTS ? FEW_POSTS_HINT : null,
   ]
     .filter(Boolean)

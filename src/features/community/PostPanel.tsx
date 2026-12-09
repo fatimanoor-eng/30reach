@@ -227,11 +227,12 @@ export function ThisWeek({ tally, rows }: { tally: WeekTally; rows: TallyRow[] }
   const top = Math.max(1, ...rows.map((r) => r.comments));
   return (
     <section aria-labelledby="this-week-title">
-      <div className="flex items-baseline justify-between gap-3">
+      {/* 21a: the total sits on the right edge, in line with the counts under it. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
         <h2 id="this-week-title" className="text-body-sm font-medium">
           This week
         </h2>
-        <p className="text-small text-muted">
+        <p className="text-right text-small whitespace-nowrap text-muted">
           <span className="font-mono text-body-sm text-ink">{tally.comments}</span>{" "}
           {tally.comments === 1 ? "comment" : "comments"}
         </p>

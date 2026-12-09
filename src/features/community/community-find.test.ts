@@ -6,8 +6,11 @@ import {
   FindInterrupted,
   findResultToast,
   type FindTaskResponse,
+  type FindProgress,
+  noteLine,
   problemLine,
   RATE_LIMIT_BACKOFF_MS,
+  taskLine,
   runFind,
 } from "./community-find";
 
@@ -38,8 +41,50 @@ describe("runFind", () => {
     const seen: number[] = [];
     const r = await runFind("run", [1, 2], { task, finish }, (p) => seen.push(p.done));
     expect(task.mock.calls.map((c) => c[0])).toEqual([1, 2]);
-    expect(seen).toEqual([0, 1, 2]);
+    // start, task 1 running, task 1 done, task 2 running, task 2 done
+    expect(seen).toEqual([0, 0, 1, 1, 2]);
     expect(r).toBe(finished);
+  });
+
+  it("the live checklist: waiting → looking → what each search found", async () => {
+    const task = vi
+      .fn()
+      .mockResolvedValueOnce(ok(1, 3))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: {
+          taskId: 2,
+          status: "done",
+          found: 0,
+          newPosts: 0,
+          credits: 1,
+          errorCode: "none_recent",
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: {
+          taskId: 3,
+          status: "failed",
+          found: 0,
+          newPosts: 0,
+          credits: 0,
+          errorCode: "not_found",
+        },
+      });
+    const states: FindProgress["tasks"][] = [];
+    await runFind("run", [1, 2, 3], { task, finish }, (p) => states.push(p.tasks));
+    expect(states[0]).toEqual({ 1: { state: "todo" }, 2: { state: "todo" }, 3: { state: "todo" } });
+    expect(states[1][1]).toEqual({ state: "running" });
+    const last = states[states.length - 1];
+    expect(last[1]).toEqual({ state: "done", found: 3, newPosts: 3, note: null });
+    expect(taskLine(last[1])).toBe("3 posts · 3 new");
+    expect(taskLine(last[2])).toBe("nothing this week");
+    expect(taskLine(last[3])).toBe("doesn’t exist");
+    expect(taskLine({ state: "todo" })).toBe("waiting");
+    expect(taskLine({ state: "running" })).toBe("looking…");
   });
 
   it("waits on 429 (Retry-After first, then the back-off) and gives up after 3", async () => {
@@ -126,5 +171,19 @@ describe("words", () => {
       "2 credits used · Add more terms or a subreddit to find more.",
     );
     expect(findResultToast({ ...finished, found: 3 }).detail).toBe("2 credits used");
+  });
+});
+
+describe("notes: searches that found nothing (9 Dec)", () => {
+  it("says why in the toast, without making it a failure", () => {
+    const note = { term: "r/weddingdress", platform: "reddit" as const, code: "none_recent" };
+    expect(noteLine([note])).toBe("r/weddingdress had nothing from the last 7 days.");
+    expect(noteLine([{ ...note, code: "empty" }])).toBe(
+      "r/weddingdress came back empty, try again later.",
+    );
+    expect(noteLine([note, note])).toBe("2 terms found nothing this week.");
+    const t = findResultToast({ ...finished, found: 0, newPosts: 0, notes: [note] });
+    expect(t.pose).toBe("success");
+    expect(t.detail).toContain("r/weddingdress had nothing from the last 7 days.");
   });
 });

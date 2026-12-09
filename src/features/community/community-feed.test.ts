@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   authorLine,
   type CommunityPost,
+  filterByPlatform,
   filterByTerm,
   foundViaLine,
   lastRunLine,
   panelTitle,
+  platformOptions,
   postAge,
   sortPosts,
   statusCounts,
@@ -146,5 +148,24 @@ describe("this week", () => {
         { id: "u1", comments: 1, skipped: 1 },
       ],
     });
+  });
+});
+
+describe("platform filter (9 Dec)", () => {
+  it("All, then each watched platform or one with posts, counted in the open tab", () => {
+    const posts = [
+      post({ id: "i1" }),
+      post({ id: "r1", platform: "reddit" }),
+      post({ id: "i2", status: "skipped" }),
+    ];
+    const opts = platformOptions(posts, [{ platform: "instagram" }, { platform: "x" }], "new");
+    expect(opts).toEqual([
+      { value: "all", count: 2 },
+      { value: "instagram", count: 1 },
+      { value: "reddit", count: 1 },
+      { value: "x", count: 0 },
+    ]);
+    expect(filterByPlatform(posts, "reddit").map((p) => p.id)).toEqual(["r1"]);
+    expect(filterByPlatform(posts, "all")).toHaveLength(3);
   });
 });

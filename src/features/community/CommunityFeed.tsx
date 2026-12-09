@@ -28,15 +28,19 @@ import {
   type CommunityStatus,
   EMPTY_TAB,
   type FeedSort,
+  filterByPlatform,
   filterByTerm,
   lastRunLine,
   panelTitle,
+  type PlatformChoice,
+  platformOptions,
   sortPosts,
   statusCounts,
   type TermFilter,
   termCounts,
   weekTally,
 } from "./community-feed";
+import { readPlatformFilter, savePlatformFilter } from "./community-prefs";
 import { COMMUNITY_PLATFORM_NAME, termLabel } from "./community-rules";
 import { FindingPosts, FindPostsButton } from "./FindPosts";
 import { PostCard } from "./PostCard";
@@ -86,6 +90,8 @@ export function CommunityFeed({
   const tablet = useMediaQuery(MQ_TABLET_UP);
 
   const [filter, setFilter] = useState<TermFilter>("all");
+  // Remembered per person (9 Dec); a platform this client doesn't watch falls back to All.
+  const [platformPick, setPlatformPick] = useState<PlatformChoice>(() => readPlatformFilter(me));
   const [tab, setTab] = useState<CommunityStatus>("new");
   const [sort, setSort] = useState<FeedSort>("newest");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -96,8 +102,26 @@ export function CommunityFeed({
   const all = useMemo(() => posts.data ?? [], [posts.data]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh clock whenever the posts change
   const now = useMemo(() => new Date(), [posts.data]);
+  const platforms = useMemo(() => platformOptions(all, terms, tab), [all, terms, tab]);
+  const platform: PlatformChoice = platforms.some((o) => o.value === platformPick)
+    ? platformPick
+    : "all";
+  const pickPlatform = (v: PlatformChoice) => {
+    setPlatformPick(v);
+    savePlatformFilter(me, v);
+    // A term chip of another platform would leave nothing to show.
+    if (v !== "all" && filter !== "all" && terms.find((t) => t.id === filter)?.platform !== v)
+      setFilter("all");
+  };
+  const shownTerms = useMemo(
+    () => (platform === "all" ? terms : terms.filter((t) => t.platform === platform)),
+    [terms, platform],
+  );
   const counts = useMemo(() => termCounts(all, terms), [all, terms]);
-  const inFilter = useMemo(() => filterByTerm(all, terms, filter), [all, terms, filter]);
+  const inFilter = useMemo(
+    () => filterByTerm(filterByPlatform(all, platform), terms, filter),
+    [all, terms, filter, platform],
+  );
   const tabs = statusCounts(inFilter);
   const list = useMemo(
     () =>
@@ -182,7 +206,7 @@ export function CommunityFeed({
 
   const chips = (
     <TermChips
-      terms={terms}
+      terms={shownTerms}
       counts={counts}
       value={filter}
       onChange={setFilter}
@@ -205,7 +229,7 @@ export function CommunityFeed({
       <>
         {chips}
         {running ? (
-          <FindingPosts progress={running} big />
+          <FindingPosts progress={running} tasks={find.tasks} big />
         ) : (
           <EmptyState
             label="Community"
@@ -220,20 +244,47 @@ export function CommunityFeed({
       <>
         {chips}
         <div className="mt-4 mb-4 flex flex-wrap items-center justify-between gap-3 md:mt-6">
-          <SegmentedControl
-            label="Show"
-            value={tab}
-            onChange={setTab}
-            options={(["new", "commented", "skipped"] as const).map((s) => ({
-              value: s,
-              label: (
-                <>
-                  {STATUS_LABEL[s]} <span className="ml-1 font-mono text-muted">{tabs[s]}</span>
-                </>
-              ),
-              ariaLabel: `${STATUS_LABEL[s]} (${tabs[s]})`,
-            }))}
-          />
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <SegmentedControl
+              label="Show"
+              value={tab}
+              onChange={setTab}
+              options={(["new", "commented", "skipped"] as const).map((s) => ({
+                value: s,
+                label: (
+                  <>
+                    {STATUS_LABEL[s]} <span className="ml-1 font-mono text-muted">{tabs[s]}</span>
+                  </>
+                ),
+                ariaLabel: `${STATUS_LABEL[s]} (${tabs[s]})`,
+              }))}
+            />
+            {platforms.length > 2 && (
+              // Phones: scrolls sideways under the tabs (one row, like the term chips).
+              <div className="-mx-4 max-w-[100vw] overflow-x-auto px-4 md:mx-0 md:max-w-none md:overflow-visible md:px-0">
+                <SegmentedControl
+                  label="Platform"
+                  value={platform}
+                  onChange={pickPlatform}
+                  options={platforms.map((o) => {
+                    const name = o.value === "all" ? "All" : COMMUNITY_PLATFORM_NAME[o.value];
+                    const Icon = o.value === "all" ? null : COMMUNITY_ICON[o.value];
+                    return {
+                      value: o.value,
+                      label: (
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                          {Icon ? <Icon size={14} /> : null}
+                          <span className={Icon ? "sr-only xl:not-sr-only" : ""}>{name}</span>
+                          <span className="font-mono text-muted">{o.count}</span>
+                        </span>
+                      ),
+                      ariaLabel: `${name} (${o.count})`,
+                    };
+                  })}
+                />
+              </div>
+            )}
+          </div>
           {/* M21: phones show Newest only (the wrapper hides it: the control sets inline-flex). */}
           <span className="hidden md:block">
             <SegmentedControl
@@ -247,7 +298,7 @@ export function CommunityFeed({
             />
           </span>
         </div>
-        {running && <FindingPosts progress={running} />}
+        {running && <FindingPosts progress={running} tasks={find.tasks} />}
         {list.length === 0 ? (
           <div className="rounded-card border border-line bg-surface px-4 py-10 text-center">
             <h2 className="text-card">{EMPTY_TAB[tab].title}</h2>
@@ -414,18 +465,30 @@ function TermChips({
         const Icon = COMMUNITY_ICON[t.platform];
         const on = value === t.id;
         const label = termLabel(t);
+        const missing = t.status === "not_found";
         return (
           <li key={t.id} className="shrink-0">
             <button
               type="button"
               aria-pressed={on}
-              aria-label={`${label} on ${COMMUNITY_PLATFORM_NAME[t.platform]} (${counts.byTerm.get(t.id) ?? 0})`}
+              aria-label={`${label} on ${COMMUNITY_PLATFORM_NAME[t.platform]} (${
+                missing ? "not found" : (counts.byTerm.get(t.id) ?? 0)
+              })`}
+              title={missing ? `${label} doesn’t exist, so Find posts skips it.` : undefined}
               onClick={() => onChange(on ? "all" : t.id)}
               className={chip(on)}
             >
               <Icon size={16} />
-              <span className="max-w-60 truncate">{label}</span>
-              {count(on, counts.byTerm.get(t.id) ?? 0)}
+              <span className={`max-w-60 truncate ${missing ? "line-through" : ""}`}>{label}</span>
+              {missing ? (
+                <span
+                  className={`font-mono text-small ${on ? "text-white/70" : "text-spark-text"}`}
+                >
+                  not found
+                </span>
+              ) : (
+                count(on, counts.byTerm.get(t.id) ?? 0)
+              )}
             </button>
           </li>
         );

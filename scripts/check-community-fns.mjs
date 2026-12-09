@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Slice 19c check: community-start, community-task and community-finish must refuse callers who aren't signed in.
+ * Slice 19c / 19f check: community-start, -task, -finish and -trends must refuse callers who aren't signed in.
  *
  *   node --env-file=.env.local scripts/check-community-fns.mjs
  *
@@ -15,7 +15,7 @@ if (!URL_ || !KEY) {
 }
 
 let failures = 0;
-for (const fn of ["community-start", "community-task", "community-finish"]) {
+for (const fn of ["community-start", "community-task", "community-finish", "community-trends"]) {
   const res = await fetch(`${URL_}/functions/v1/${fn}`, {
     method: "POST",
     headers: { apikey: KEY, "Content-Type": "application/json" },

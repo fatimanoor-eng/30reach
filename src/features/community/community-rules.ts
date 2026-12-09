@@ -66,12 +66,7 @@ export function parseTerm(platform: CommunityPlatform, raw: string): ParsedTerm 
 
   if (text.startsWith("#")) {
     const tag = text.slice(1);
-    if (platform === "reddit") {
-      return {
-        ok: false,
-        error: "Reddit has no hashtags. Try a subreddit (r/…) or a search term.",
-      };
-    }
+    if (platform === "reddit") return { ok: false, error: REDDIT_HINT };
     return HASHTAG.test(tag)
       ? { ok: true, platform, kind: "hashtag", term: tag }
       : { ok: false, error: "A hashtag is one word: letters, numbers and _ only." };
@@ -86,6 +81,61 @@ export function parseTerm(platform: CommunityPlatform, raw: string): ParsedTerm 
   }
   if (phrase.length > 80) return { ok: false, error: "Keep a search term under 80 characters." };
   return { ok: true, platform, kind: "search", term: phrase };
+}
+
+/** Under the input while Reddit is picked, and the reason a #tag isn't added there (Fatima, 9 Dec). */
+export const REDDIT_HINT = "Reddit uses communities (r/…) or phrases, not hashtags.";
+
+export type ParsedOk = Extract<ParsedTerm, { ok: true }>;
+export type MultiParsed =
+  | { ok: true; terms: ParsedOk[]; skipped: { platform: CommunityPlatform; why: string }[] }
+  | { ok: false; error: string };
+
+/**
+ * One term on several platforms at once (Fatima, 9 Dec): one watch term per platform underneath.
+ * - `r/name` is a subreddit: Reddit only, whatever is ticked;
+ * - anything else goes to every ticked platform that can watch it; the others are skipped, with why
+ *   ("#tag" on Reddit, a phrase on Instagram); nothing fits → the first reason is the error.
+ */
+export function parseTermOn(platforms: readonly CommunityPlatform[], raw: string): MultiParsed {
+  if (/^\s*(?:https?:\/\/(?:www\.|old\.)?reddit\.com)?\/?r\//i.test(raw)) {
+    const one = parseTerm("reddit", raw);
+    return one.ok ? { ok: true, terms: [one], skipped: [] } : one;
+  }
+  if (platforms.length === 0) return { ok: false, error: "Tick at least one platform." };
+  const terms: ParsedOk[] = [];
+  const skipped: { platform: CommunityPlatform; why: string }[] = [];
+  for (const p of COMMUNITY_PLATFORMS.filter((x) => platforms.includes(x))) {
+    const one = parseTerm(p, raw);
+    if (one.ok) terms.push(one);
+    else skipped.push({ platform: p, why: one.error });
+  }
+  if (terms.length === 0) return { ok: false, error: skipped[0].why };
+  return { ok: true, terms, skipped };
+}
+
+/** "Instagram, TikTok and X" */
+export function platformList(platforms: readonly CommunityPlatform[]): string {
+  const names = platforms.map((p) => COMMUNITY_PLATFORM_NAME[p]);
+  return names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The muted line after adding: where it went and why a ticked platform was left out. */
+export function addedLine(r: Extract<MultiParsed, { ok: true }>): string {
+  if (r.skipped.length === 0) return "";
+  const on = platformList(r.terms.map((t) => t.platform));
+  const off = r.skipped
+    .map((s) =>
+      s.platform === "reddit"
+        ? "Reddit uses communities (r/…) or phrases"
+        : s.platform === "instagram"
+          ? "Instagram only watches one-word hashtags"
+          : `${COMMUNITY_PLATFORM_NAME[s.platform]}: ${s.why.replace(/\.$/, "")}`,
+    )
+    .join("; ");
+  return `Added on ${on}. ${off}.`;
 }
 
 /** Same term (case ignored), as the database's unique index sees it. */
@@ -127,6 +177,15 @@ export const TERM_HINT: Record<CommunityPlatform, string> = {
  * phrase finds people.
  */
 export const X_HINT = "X works best with exact phrases.";
+
+/** Placeholder for the platforms ticked: only Reddit → its own hint; only Instagram → hashtags. Never a topic. */
+export function termHintFor(platforms: readonly CommunityPlatform[]): string {
+  if (platforms.length === 1) return TERM_HINT[platforms[0]];
+  if (platforms.length === 0) return "e.g. #hashtag, a phrase or r/subreddit";
+  return platforms.includes("reddit")
+    ? "e.g. #hashtag, a phrase or r/subreddit"
+    : "e.g. #hashtag or a phrase";
+}
 
 /** "4 picked · about 8 credits each time you find posts" (21b footer). */
 export function watchlistCostLine(terms: readonly { platform: CommunityPlatform }[]): string {

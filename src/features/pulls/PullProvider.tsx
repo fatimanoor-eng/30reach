@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { ModalPresence } from "../../components/ModalPresence";
-import { useToast } from "../../components/toast-context";
+import { type ToastDismissReason, useToast } from "../../components/toast-context";
 import { plural } from "../../lib/format";
 import {
   listTasks,
@@ -30,6 +30,10 @@ import {
   tookLabel,
 } from "./pull-text";
 import { RefreshDialog } from "./RefreshDialog";
+import { saveOffered } from "../community/community-prefs";
+import { COMMUNITY_PLATFORM_NAME } from "../community/community-rules";
+import { risingToastTitle, type Suggestion, suggestionKey } from "../community/community-suggest";
+import { findNewlyRising, watchSuggested } from "../community/useSuggestions";
 
 const deps = { listTasks, pullTask, pullFinish };
 const AUTO_RESUME_MS = 60_000; // one automatic resume after repeated 429s
@@ -81,9 +85,62 @@ export function PullProvider({ children }: { children: ReactNode }) {
     return (data?.length ?? 0) >= 2;
   }, []);
 
+  /**
+   * 19f: after a competitor pull, a hashtag that's newly rising in competitors' posts → "Watch it in
+   * Community?". Offered once per tag and client; "Watch" adds it to the watchlist (from Blip).
+   */
+  const offerRising = useCallback(
+    (s: Suggestion, who: PullOwner) => {
+      saveOffered(who.id, suggestionKey(s));
+      toast.show({
+        title: risingToastTitle(s.term),
+        detail: `${COMMUNITY_PLATFORM_NAME[s.platform]} · ${s.detail}`,
+        pose: "idle",
+        durationMs: 12_000,
+        action: {
+          label: "Watch",
+          onClick: () =>
+            void watchSuggested(who.id, { platform: s.platform, kind: s.kind, term: s.term })
+              .then((r) => {
+                void queryClient.invalidateQueries({ queryKey: ["watch-terms", who.id] });
+                toast.show({
+                  title:
+                    r === "added"
+                      ? `Watching #${s.term} on ${COMMUNITY_PLATFORM_NAME[s.platform]}`
+                      : `#${s.term} is already on the watchlist`,
+                  pose: "success",
+                  action: {
+                    label: "Open Community",
+                    onClick: () => navigate(clientPath(who.slug, "/community")),
+                  },
+                });
+              })
+              .catch((err: { message?: string }) =>
+                toast.show({
+                  title: err?.message?.includes("too_many_terms")
+                    ? "The watchlist is full (20). Remove a term to add this one."
+                    : "Couldn’t add it to the watchlist. Try again from Community.",
+                  pose: "error",
+                }),
+              ),
+        },
+      });
+    },
+    [toast, navigate, queryClient],
+  );
+
   const showResult = useCallback(
     async (r: PullFinishResponse, who: PullOwner, tookMs: number | null = null) => {
       const label = r.isTest ? "Test pull" : "Pull";
+      // Looked up first (free: posts already saved), shown when the pull's own toast goes.
+      const rising =
+        !r.isTest && r.status !== "failed" ? await findNewlyRising(who.id).catch(() => null) : null;
+      const thenRising = rising
+        ? (reason: ToastDismissReason) => {
+            // A moment later: a toast shown inside onDismiss would be cleared by the closing one.
+            if (reason !== "replaced") window.setTimeout(() => offerRising(rising, who), 400);
+          }
+        : undefined;
       const seeWhatsNew =
         !r.isTest && r.status !== "failed" && (await hasPreviousPull(who.id))
           ? {
@@ -106,6 +163,7 @@ export function PullProvider({ children }: { children: ReactNode }) {
           pose: "success",
           celebrate: true,
           action: seeWhatsNew,
+          onDismiss: thenRising,
         });
       } else if (r.status === "partial") {
         // "Fix handle" → that brand's 07b panel, pre-filled, cursor in the handle that wasn't found.
@@ -141,6 +199,7 @@ export function PullProvider({ children }: { children: ReactNode }) {
                   ),
               }
             : seeWhatsNew,
+          onDismiss: thenRising,
         });
       } else {
         toast.show({
@@ -153,7 +212,7 @@ export function PullProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [toast, navigate, openRefresh, hasPreviousPull, queryClient],
+    [toast, navigate, openRefresh, hasPreviousPull, queryClient, offerRising],
   );
 
   const drive = useCallback(

@@ -1,9 +1,12 @@
 // community-start — "Find posts" (Slice 19c, Figma 21a): cost first, then the run and its tasks.
 //
-// POST { clientId, preview?: boolean }
-// → { status: "preview" | "insufficient" | "started", estimate, terms, credits, lastRun, runId?, taskIds? }
-//   estimate = the most this Find posts can spend: one page per term (1 credit each on Instagram / TikTok /
-//   Reddit, 5 for each X search; every X term shares one search unless the query gets too long).
+// POST { clientId, preview?: boolean, platforms?: ("instagram" | "tiktok" | "reddit" | "x")[] }
+// → { status: "preview" | "insufficient" | "started", estimate, terms, byPlatform, credits, lastRun,
+//     runId?, taskIds?, tasks? }
+//   estimate = the most this Find posts can spend on the platforms picked (none given = all): one page per
+//   term (1 credit each on Instagram / TikTok / Reddit, 5 for each X search; every X term shares one search
+//   unless the query gets too long). byPlatform = every watched platform with its terms and cost (the
+//   dialog's rows, 9 Dec). tasks = [{ id, platform, terms: ["#tag", …] }] for the live checklist.
 // → 400 { error: "no_terms" } nothing on the watchlist (terms a Find posts said don't exist are skipped)
 // → 404 { error: "no_client" } · 409 { error: "client_archived" | "demo_client" }
 // → 409 { status: "running", runId } a Find posts is already running for this client: the browser resumes it
@@ -16,8 +19,12 @@
 
 import {
   type CommunityPlatform,
+  onPlatforms,
+  parsePlatforms,
   planTasks,
+  platformBreakdown,
   runBudget,
+  termLabel,
   type TermKind,
 } from "../_shared/community-logic.ts";
 import {
@@ -61,13 +68,15 @@ export default {
       .neq("status", "not_found")
       .order("created_at");
     if (termsError) return json({ error: "db_error" }, 500);
-    const terms = (rows ?? []).map((r) => ({
+    const allTerms = (rows ?? []).map((r) => ({
       id: r.id as string,
       platform: r.platform as CommunityPlatform,
       kind: r.kind as TermKind,
       term: r.term as string,
     }));
-    if (terms.length === 0) return json({ error: "no_terms" }, 400);
+    if (allTerms.length === 0) return json({ error: "no_terms" }, 400);
+    const terms = onPlatforms(allTerms, parsePlatforms(body.platforms));
+    if (terms.length === 0) return json({ error: "no_platforms" }, 400);
 
     const tasks = planTasks(terms);
     const estimate = runBudget(tasks);
@@ -85,7 +94,13 @@ export default {
     if (!credits) return json({ error: "credits_unavailable" }, 502);
     await saveCreditsCache(admin, credits);
 
-    const summary = { estimate, terms: terms.length, credits, lastRun: last ?? null };
+    const summary = {
+      estimate,
+      terms: terms.length,
+      byPlatform: platformBreakdown(allTerms),
+      credits,
+      lastRun: last ?? null,
+    };
     if (estimate > credits.remaining) return json({ status: "insufficient", ...summary });
     if (body.preview === true) return json({ status: "preview", ...summary });
 
@@ -126,10 +141,17 @@ export default {
       return json({ error: "db_error" }, 500);
     }
 
+    const ids = (taskRows ?? []).map((t) => t.id as number);
     return json({
       status: "started",
       runId: run.id,
-      taskIds: (taskRows ?? []).map((t) => t.id),
+      taskIds: ids,
+      // Same order as inserted (ids ascend with the insert order).
+      tasks: tasks.map((t, i) => ({
+        id: ids[i],
+        platform: t.platform,
+        terms: t.terms.map(termLabel),
+      })),
       ...summary,
     });
   }),

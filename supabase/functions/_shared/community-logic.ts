@@ -68,12 +68,8 @@ export function parseTerm(platform: CommunityPlatform, raw: string): ParsedTerm 
 
   if (text.startsWith("#")) {
     const tag = text.slice(1);
-    if (platform === "reddit") {
-      return {
-        ok: false,
-        error: "Reddit has no hashtags. Try a subreddit (r/…) or a search term.",
-      };
-    }
+    if (platform === "reddit")
+      return { ok: false, error: "Reddit uses communities (r/…) or phrases, not hashtags." };
     return HASHTAG.test(tag)
       ? { ok: true, platform, kind: "hashtag", term: tag }
       : { ok: false, error: "A hashtag is one word: letters, numbers and _ only." };
@@ -148,6 +144,32 @@ export function planTasks(terms: readonly WatchTerm[], nowMs = Date.now()): Plan
 export const runBudget = (tasks: readonly PlannedTask[]) =>
   tasks.reduce((sum, t) => sum + PAGE_COST[t.platform], 0);
 
+/** Only the terms on the platforms picked for this Find posts (none picked = every platform). */
+export function onPlatforms<T extends { platform: CommunityPlatform }>(
+  terms: readonly T[],
+  platforms: readonly CommunityPlatform[] | null,
+): T[] {
+  return platforms?.length ? terms.filter((t) => platforms.includes(t.platform)) : [...terms];
+}
+
+/** Platforms a request asked for: known names only, each once; anything else → null (= all). */
+export function parsePlatforms(v: unknown): CommunityPlatform[] | null {
+  if (!Array.isArray(v)) return null;
+  const out = COMMUNITY_PLATFORMS.filter((p) => v.includes(p));
+  return out.length ? out : null;
+}
+
+export type PlatformCost = { platform: CommunityPlatform; terms: number; credits: number };
+
+/** The Find posts dialog's rows (21a, like Refresh): terms and the most each platform can cost. */
+export function platformBreakdown(terms: readonly WatchTerm[], nowMs = Date.now()): PlatformCost[] {
+  return COMMUNITY_PLATFORMS.flatMap((platform) => {
+    const mine = terms.filter((t) => t.platform === platform);
+    if (mine.length === 0) return [];
+    return [{ platform, terms: mine.length, credits: runBudget(planTasks(mine, nowMs)) }];
+  });
+}
+
 /** Firecrawl Alexandria request for one task's page (INTEGRATIONS.md › Community spike). */
 export function communityRequest(task: PlannedTask, nowMs = Date.now()) {
   const t = task.terms[0];
@@ -189,6 +211,19 @@ export function communityRequest(task: PlannedTask, nowMs = Date.now()) {
   };
 }
 
+/**
+ * A second try when a page comes back completely empty and uncharged (19 fix, 9 Dec: a busy subreddit gave
+ * "No new posts"). Reddit: another sort, so it isn't the same cached answer; other platforms: the same page.
+ */
+export function retryRequest(task: PlannedTask, nowMs = Date.now()) {
+  const first = communityRequest(task, nowMs);
+  if (task.platform !== "reddit") return first;
+  const t = task.terms[0];
+  return t.kind === "subreddit"
+    ? { ...first, options: { subreddit: t.term, sort: "hot", trim: true } }
+    : { ...first, options: { query: t.term, sort: "new", timeframe: "week", trim: true } };
+}
+
 export type FoundPost = {
   external_id: string;
   url: string;
@@ -205,7 +240,14 @@ export type FoundPost = {
 };
 
 export type CommunityPage =
-  | { kind: "ok"; posts: FoundPost[]; dropped: number; creditsCost: number }
+  | {
+      kind: "ok";
+      posts: FoundPost[];
+      dropped: number;
+      /** Everything the page listed, before our filters (0 = the source sent nothing at all). */
+      listed: number;
+      creditsCost: number;
+    }
   | { kind: "error"; code: string; message: string; creditsCost: number };
 
 type Obj = Record<string, unknown>;
@@ -434,8 +476,20 @@ export function parseCommunityPage(
           return Array.isArray(out.items) ? out.items.length : 0;
         })()
       : list.length;
-  return { kind: "ok", posts, dropped: total - posts.length, creditsCost };
+  return { kind: "ok", posts, dropped: total - posts.length, listed: total, creditsCost };
 }
+
+/**
+ * Why a page that worked found nothing (kept on the task as `error`, shown in the toast, never a failure):
+ * "empty" = the source sent no posts at all; "none_recent" = it did, but none from the last 7 days (or
+ * all were ads / noise). Null when it found posts.
+ */
+export function pageNote(page: { posts: readonly unknown[]; listed: number }): string | null {
+  if (page.posts.length > 0) return null;
+  return page.listed === 0 ? "empty" : "none_recent";
+}
+
+export const NOTE_CODES = ["empty", "none_recent"] as const;
 
 /**
  * Which of a task's terms found a post (labels for found_via). One-term tasks: that term. An X search for

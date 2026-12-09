@@ -1,4 +1,5 @@
 import { Check, ExternalLink, Heart, MessageSquare } from "lucide-react";
+import { useState } from "react";
 import { Chip } from "../../components/Chip";
 import { MoreMenu } from "../../components/MoreMenu";
 import { formatCompact } from "../../lib/format";
@@ -14,7 +15,7 @@ import {
 import { COMMUNITY_PLATFORM_NAME } from "./community-rules";
 import { COMMUNITY_ICON } from "./WatchlistSetup";
 
-/** Instagram and TikTok posts are pictures/videos: no saved thumbnail → a soft block (21a). */
+/** Instagram and TikTok posts are pictures/videos: no saved thumbnail → the platform icon on a soft block. */
 const HAS_MEDIA = new Set(["instagram", "tiktok"]);
 
 /** Status pill: New (flash) · ✓ Commented by Fatima (fresh) · Skipped. */
@@ -26,6 +27,32 @@ export function StatusPill({ post, byName }: { post: CommunityPost; byName: stri
       <Check size={12} aria-hidden="true" />
       {byName ? `Commented by ${byName}` : "Commented"}
     </Chip>
+  );
+}
+
+/**
+ * The post's picture (Instagram, TikTok). None saved, or it doesn't load: the platform's icon on the soft
+ * block, so a card never shows an empty grey box or a broken image.
+ */
+function Thumb({ url, platform }: { url?: string; platform: CommunityPost["platform"] }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const Icon = COMMUNITY_ICON[platform];
+  if (url && failed !== url)
+    return (
+      <img
+        src={url}
+        alt=""
+        onError={() => setFailed(url)}
+        className="hidden h-27.5 w-22 shrink-0 rounded-tile object-cover sm:block"
+      />
+    );
+  return (
+    <div
+      aria-hidden="true"
+      className="hidden h-27.5 w-22 shrink-0 items-center justify-center rounded-tile bg-soft text-muted sm:flex"
+    >
+      <Icon size={22} />
+    </div>
   );
 }
 
@@ -62,19 +89,7 @@ export function PostCard({
         selected ? "border-ink ring-1 ring-ink" : "border-line"
       }`}
     >
-      {media &&
-        (thumbUrl ? (
-          <img
-            src={thumbUrl}
-            alt=""
-            className="hidden h-27.5 w-22 shrink-0 rounded-tile object-cover sm:block"
-          />
-        ) : (
-          <div
-            aria-hidden="true"
-            className="hidden h-27.5 w-22 shrink-0 rounded-tile bg-soft sm:block"
-          />
-        ))}
+      {media && <Thumb url={thumbUrl} platform={p.platform} />}
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-start justify-between gap-3">
           <p className="flex min-w-0 items-center gap-2 text-body-sm">

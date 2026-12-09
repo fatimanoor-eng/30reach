@@ -1,11 +1,12 @@
 // community-finish — closes a Find posts run (Slice 19c): done / partial / failed, counts, fresh credits.
 //
 // POST { runId } → { status, found, newPosts, creditsUsed, credits, problems: [{ term, platform, code }],
-//                     finishedAt }
+//                     notes: [{ term, platform, code: "empty" | "none_recent" }], finishedAt }
+// notes (9 Dec): searches that worked but found nothing, so the toast can say why.
 // → 409 { error: "tasks_pending", pending } while tasks are still todo or running.
 // Calling it again on a finished run just returns the summary (safe to retry).
 
-import { runStatus, type TaskTerm, termLabel } from "../_shared/community-logic.ts";
+import { NOTE_CODES, runStatus, type TaskTerm, termLabel } from "../_shared/community-logic.ts";
 import {
   fetchCreditUsage,
   json,
@@ -53,6 +54,18 @@ export default {
           code: t.error ?? "failed",
         })),
       );
+    // Searches that worked but found nothing, and why (not problems: the run still counts as done).
+    const notes = all
+      .filter(
+        (t) => t.status === "done" && (NOTE_CODES as readonly string[]).includes(t.error ?? ""),
+      )
+      .flatMap((t) =>
+        (t.terms as TaskTerm[]).map((term) => ({
+          term: termLabel(term),
+          platform: t.platform,
+          code: t.error as string,
+        })),
+      );
     const { count: newPosts } = await admin
       .from("community_posts")
       .select("id", { count: "exact", head: true })
@@ -86,6 +99,7 @@ export default {
       creditsUsed,
       credits,
       problems,
+      notes,
       finishedAt,
     });
   }),

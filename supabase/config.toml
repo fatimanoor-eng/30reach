@@ -558,3 +558,8 @@ entrypoint = "./functions/community-task/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/community-finish/index.ts"
+
+[functions.community-trends]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/community-trends/index.ts"

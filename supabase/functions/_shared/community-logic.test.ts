@@ -11,8 +11,13 @@ import {
   type FoundPost,
   foundVia,
   mergeFoundVia,
+  onPlatforms,
+  pageNote,
   parseCommunityPage,
+  parsePlatforms,
   planTasks,
+  platformBreakdown,
+  retryRequest,
   runBudget,
   runStatus,
   type WatchTerm,
@@ -232,5 +237,67 @@ describe("foundVia / mergeFoundVia / paths / status", () => {
     expect(runStatus(["done", "failed"])).toBe("partial");
     expect(runStatus(["failed"])).toBe("failed");
     expect(runStatus([])).toBe("done");
+  });
+});
+
+describe("Find posts on some platforms (9 Dec)", () => {
+  const terms = [
+    term("instagram", "hashtag", "a"),
+    term("instagram", "hashtag", "b"),
+    term("reddit", "subreddit", "Pageants"),
+    term("x", "search", "custom prom dress"),
+    term("x", "hashtag", "promdress"),
+  ];
+  it("rows per watched platform: terms and the most each can cost (X: one search for all)", () => {
+    expect(platformBreakdown(terms, NOW)).toEqual([
+      { platform: "instagram", terms: 2, credits: 2 },
+      { platform: "reddit", terms: 1, credits: 1 },
+      { platform: "x", terms: 2, credits: 5 },
+    ]);
+  });
+  it("keeps only the platforms asked for; unknown or none = every platform", () => {
+    expect(parsePlatforms(["x", "reddit", "facebook", "x"])).toEqual(["reddit", "x"]);
+    expect(parsePlatforms("x")).toBeNull();
+    expect(parsePlatforms([])).toBeNull();
+    expect(onPlatforms(terms, ["reddit"]).map((t) => t.term)).toEqual(["Pageants"]);
+    expect(onPlatforms(terms, null)).toHaveLength(5);
+  });
+});
+
+describe("Reddit: a page that comes back empty (9 Dec fix)", () => {
+  it("tries once more with another sort, so it isn't the same cached answer", () => {
+    const sub = {
+      platform: "reddit" as const,
+      terms: [{ id: "1", kind: "subreddit" as const, term: "weddingdress" }],
+    };
+    expect(retryRequest(sub, NOW).options).toEqual({
+      subreddit: "weddingdress",
+      sort: "hot",
+      trim: true,
+    });
+    const search = {
+      platform: "reddit" as const,
+      terms: [{ id: "1", kind: "search" as const, term: "a b" }],
+    };
+    expect(retryRequest(search, NOW).options).toMatchObject({
+      query: "a b",
+      sort: "new",
+      timeframe: "week",
+    });
+    const ig = {
+      platform: "instagram" as const,
+      terms: [{ id: "1", kind: "hashtag" as const, term: "x" }],
+    };
+    expect(retryRequest(ig, NOW)).toEqual(communityRequest(ig, NOW));
+  });
+
+  it("says why a page found nothing: empty (nothing sent) or none from the last 7 days", () => {
+    const page = parseCommunityPage("reddit", rdSub, NOW);
+    expect(page.kind === "ok" && page.listed).toBeGreaterThan(0);
+    expect(page.kind === "ok" && pageNote(page)).toBeNull();
+    expect(pageNote({ posts: [], listed: 0 })).toBe("empty");
+    expect(pageNote({ posts: [], listed: 25 })).toBe("none_recent");
+    const later = parseCommunityPage("reddit", rdSub, NOW + 30 * 86_400_000);
+    expect(later.kind === "ok" && pageNote(later)).toBe("none_recent");
   });
 });

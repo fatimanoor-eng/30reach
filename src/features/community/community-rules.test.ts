@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as server from "../../../supabase/functions/_shared/community-logic";
 import {
+  addedLine,
   estimateCredits,
   parseTerm,
+  parseTermOn,
+  termHintFor,
   sameTerm,
   termLabel,
   watchlistCostLine,
@@ -44,7 +47,7 @@ describe("parseTerm", () => {
     expect(parseTerm("instagram", "#pageant dress").ok).toBe(false);
     expect(parseTerm("reddit", "#glp1")).toMatchObject({
       ok: false,
-      error: expect.stringContaining("Reddit has no hashtags"),
+      error: "Reddit uses communities (r/…) or phrases, not hashtags.",
     });
     expect(parseTerm("instagram", "#élégance")).toMatchObject({ ok: true, term: "élégance" });
   });
@@ -139,5 +142,46 @@ describe("mirror of supabase/functions/_shared/community-logic.ts", () => {
     expect(termLabel({ kind: "search", term: "a b" })).toBe(
       server.termLabel({ kind: "search", term: "a b" }),
     );
+  });
+});
+
+describe("one term on several platforms (9 Dec)", () => {
+  it("a hashtag goes to every ticked platform that has hashtags; Reddit says why it's left out", () => {
+    const r = parseTermOn(["instagram", "tiktok", "x", "reddit"], "#glp1");
+    expect(r.ok && r.terms.map((t) => [t.platform, t.kind, t.term])).toEqual([
+      ["instagram", "hashtag", "glp1"],
+      ["tiktok", "hashtag", "glp1"],
+      ["x", "hashtag", "glp1"],
+    ]);
+    expect(r.ok && addedLine(r)).toBe(
+      "Added on Instagram, TikTok and X. Reddit uses communities (r/…) or phrases.",
+    );
+  });
+
+  it("a phrase skips Instagram; r/name is Reddit only, whatever is ticked", () => {
+    const r = parseTermOn(["instagram", "tiktok"], "first week tips");
+    expect(r.ok && r.terms.map((t) => t.platform)).toEqual(["tiktok"]);
+    expect(r.ok && addedLine(r)).toBe("Added on TikTok. Instagram only watches one-word hashtags.");
+    const sub = parseTermOn(["instagram"], "r/weddingdress");
+    expect(sub).toEqual({
+      ok: true,
+      terms: [{ ok: true, platform: "reddit", kind: "subreddit", term: "weddingdress" }],
+      skipped: [],
+    });
+  });
+
+  it("nothing fits → the reason; nothing ticked → asks for one", () => {
+    expect(parseTermOn(["reddit"], "#glp1")).toEqual({
+      ok: false,
+      error: "Reddit uses communities (r/…) or phrases, not hashtags.",
+    });
+    expect(parseTermOn([], "#glp1")).toEqual({ ok: false, error: "Tick at least one platform." });
+  });
+
+  it("placeholders follow the ticked platforms and never name a topic", () => {
+    expect(termHintFor(["reddit"])).toBe("e.g. r/subreddit or a phrase");
+    expect(termHintFor(["instagram"])).toBe("e.g. #hashtag");
+    expect(termHintFor(["instagram", "tiktok"])).toBe("e.g. #hashtag or a phrase");
+    expect(termHintFor(["instagram", "reddit"])).toBe("e.g. #hashtag, a phrase or r/subreddit");
   });
 });

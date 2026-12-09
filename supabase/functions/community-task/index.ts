@@ -18,9 +18,13 @@ import {
   foundVia,
   mergeFoundVia,
   PAGE_COST,
+  pageNote,
   parseCommunityPage,
+  retryRequest,
   type TaskTerm,
 } from "../_shared/community-logic.ts";
+import { THUMB_DOWNLOAD_MAX, thumbPlan } from "../_shared/thumb-logic.ts";
+import { shrinkSafely } from "../_shared/thumb-safe.ts";
 import {
   FirecrawlHttpError,
   FirecrawlRateLimited,
@@ -35,8 +39,6 @@ import {
 } from "../_shared/server.ts";
 
 const LEASE_MS = 150_000; // ≥ the function's wall-clock limit
-const THUMB_MAX_BYTES = 300 * 1024; // = post-thumbs bucket limit
-const THUMB_TYPES = /^image\/(jpeg|webp)\b/; // = post-thumbs allowed types
 
 type TaskRow = {
   id: number;
@@ -114,10 +116,17 @@ export default {
       return finish({ status: "failed", error: "budget" });
     }
 
-    // ── one page from Firecrawl
-    let body: unknown;
+    // ── one page from Firecrawl; a page that comes back empty and free gets one more try (9 Dec fix)
+    let page: ReturnType<typeof parseCommunityPage>;
+    let creditsCost: number;
     try {
-      body = await scrapeCommunity(communityRequest(task));
+      page = parseCommunityPage(task.platform, await scrapeCommunity(communityRequest(task)));
+      if (page.kind === "ok" && page.listed === 0 && page.creditsCost === 0) {
+        console.error(`community-task: empty ${task.platform} page, trying once more`);
+        await new Promise((r) => setTimeout(r, 1500));
+        page = parseCommunityPage(task.platform, await scrapeCommunity(retryRequest(task)));
+      }
+      creditsCost = page.creditsCost;
     } catch (err) {
       await release(); // retryable: the browser can call again
       if (err instanceof FirecrawlRateLimited) {
@@ -134,17 +143,16 @@ export default {
       );
     }
 
-    const page = parseCommunityPage(task.platform, body);
     await recordUsage(admin, {
       kind: "community",
       clientId: run.client_id,
       clientName: (run as { clients?: { name?: string } | null }).clients?.name ?? null,
-      credits: page.creditsCost,
+      credits: creditsCost,
       fn: "community-task",
       refId: run.id,
       actor: userIdOf(ctx),
     });
-    const credits = task.credits + page.creditsCost;
+    const credits = task.credits + creditsCost;
     const termIds = task.terms.map((t) => t.id);
 
     if (page.kind === "error") {
@@ -171,8 +179,9 @@ export default {
         ...(page.posts.length ? { last_found_at: new Date().toISOString() } : {}),
       })
       .in("id", termIds);
+    // Nothing found isn't a failure, but the toast says why ("r/name: nothing from the last 7 days").
     return finish(
-      { status: "done", error: null, credits, found: page.posts.length },
+      { status: "done", error: pageNote(page), credits, found: page.posts.length },
       saved.newPosts,
     );
   }),
@@ -222,6 +231,14 @@ async function savePosts(
   const nowIso = new Date().toISOString();
 
   const fresh = posts.filter((p) => !gone.has(p.external_id) && !byId.has(p.external_id));
+  // A post found before without a thumbnail (download failed, or too big before 9 Dec) gets one now.
+  const missingThumb = new Map(
+    posts
+      .filter(
+        (p) => p.thumb_source && byId.get(p.external_id) && !byId.get(p.external_id)!.thumb_path,
+      )
+      .map((p) => [p.external_id, byId.get(p.external_id)!.id as string]),
+  );
   for (const p of posts) {
     const k = byId.get(p.external_id);
     if (!k) continue;
@@ -236,7 +253,10 @@ async function savePosts(
       .eq("id", k.id);
     if (error) throw new Error(`community post update failed (${error.code})`);
   }
-  if (fresh.length === 0) return { newPosts: 0 };
+  if (fresh.length === 0) {
+    await copyThumbnails(admin, clientId, posts, missingThumb);
+    return { newPosts: 0 };
+  }
 
   // ignoreDuplicates: a retried page (or a post found by two terms at once) never resets a post.
   const { data: inserted, error } = await admin
@@ -263,11 +283,15 @@ async function savePosts(
     .select("id, external_id");
   if (error) throw new Error(`community posts insert failed (${error.code})`);
   const saved = new Map((inserted ?? []).map((r) => [r.external_id as string, r.id as string]));
-  await copyThumbnails(admin, clientId, fresh, saved);
+  await copyThumbnails(admin, clientId, posts, new Map([...missingThumb, ...saved]));
   return { newPosts: saved.size };
 }
 
-/** Download each new post's thumbnail before the link expires (4 at a time); none = the UI's soft block. */
+/**
+ * Download each thumbnail before the link expires (4 at a time). JPEG / WebP under the bucket limit is stored
+ * as it came; bigger photos and PNGs are shrunk to a 480 px JPEG first (Instagram sends 1080 px photos, often
+ * over 300 KB: they used to be skipped). No thumbnail → the card shows the platform placeholder.
+ */
 async function copyThumbnails(
   admin: SupabaseClient,
   clientId: string,
@@ -275,29 +299,42 @@ async function copyThumbnails(
   saved: Map<string, string>,
 ) {
   const jobs = posts.filter((p) => p.thumb_source && saved.has(p.external_id));
+  let skipped = 0;
   for (let i = 0; i < jobs.length; i += 4) {
     await Promise.all(
       jobs.slice(i, i + 4).map(async (p) => {
         try {
           const res = await fetch(p.thumb_source!, { signal: AbortSignal.timeout(15_000) });
-          const type = res.headers.get("content-type") ?? "";
-          if (!res.ok || !THUMB_TYPES.test(type)) {
+          const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+          const length = Number(res.headers.get("content-length") ?? 0);
+          if (!res.ok || length > THUMB_DOWNLOAD_MAX) {
             await res.body?.cancel();
+            skipped++;
             return;
           }
-          const bytes = new Uint8Array(await res.arrayBuffer());
-          if (bytes.byteLength > THUMB_MAX_BYTES) return;
+          let bytes: Uint8Array = new Uint8Array(await res.arrayBuffer());
+          let contentType = type;
+          const plan = thumbPlan(type, bytes.byteLength);
+          if (plan === "skip") return void skipped++;
+          if (plan === "shrink") {
+            const small = await shrinkSafely(bytes);
+            if (!small || thumbPlan("image/jpeg", small.byteLength) !== "store")
+              return void skipped++;
+            bytes = small;
+            contentType = "image/jpeg";
+          }
           const postId = saved.get(p.external_id)!;
-          const path = communityThumbPath(clientId, postId, type);
+          const path = communityThumbPath(clientId, postId, contentType);
           const { error } = await admin.storage
             .from("post-thumbs")
-            .upload(path, bytes, { contentType: type.split(";")[0], upsert: true });
-          if (!error)
-            await admin.from("community_posts").update({ thumb_path: path }).eq("id", postId);
+            .upload(path, bytes, { contentType, upsert: true });
+          if (error) return void skipped++;
+          await admin.from("community_posts").update({ thumb_path: path }).eq("id", postId);
         } catch {
-          // No thumbnail → the card shows the soft block.
+          skipped++;
         }
       }),
     );
   }
+  if (skipped) console.error(`community-task: ${skipped} of ${jobs.length} thumbnails not saved`);
 }

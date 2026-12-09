@@ -5,6 +5,7 @@ import type { CommentDraft } from "../../lib/ai/ai-api";
 import { formatClock, formatShortDate, plural } from "../../lib/format";
 import {
   COMMUNITY_PLATFORM_NAME,
+  COMMUNITY_PLATFORMS,
   type CommunityPlatform,
   termLabel,
   type WatchTerm,
@@ -72,6 +73,35 @@ export function filterByTerm(
   if (filter === "all") return [...posts];
   const term = terms.find((t) => t.id === filter);
   return term ? posts.filter((p) => foundBy(p, term)) : [...posts];
+}
+
+/** "all" or one platform (the feed's platform filter, 9 Dec). */
+export type PlatformChoice = "all" | CommunityPlatform;
+
+export function filterByPlatform(
+  posts: readonly CommunityPost[],
+  platform: PlatformChoice,
+): CommunityPost[] {
+  return platform === "all" ? [...posts] : posts.filter((p) => p.platform === platform);
+}
+
+/**
+ * The platform filter's options (9 Dec): All, then every platform that's watched or has posts, in the
+ * usual order, each with its count of posts in the open status tab.
+ */
+export function platformOptions(
+  posts: readonly CommunityPost[],
+  terms: readonly { platform: CommunityPlatform }[],
+  status: CommunityStatus,
+): { value: PlatformChoice; count: number }[] {
+  const inTab = posts.filter((p) => p.status === status);
+  const shown = COMMUNITY_PLATFORMS.filter(
+    (pl) => terms.some((t) => t.platform === pl) || posts.some((p) => p.platform === pl),
+  );
+  return [
+    { value: "all", count: inTab.length },
+    ...shown.map((pl) => ({ value: pl, count: inTab.filter((p) => p.platform === pl).length })),
+  ];
 }
 
 /** Tab counts ("New 18 · Commented 4 · Skipped 2") within the chip filter. */
