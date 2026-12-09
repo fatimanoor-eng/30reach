@@ -49,6 +49,7 @@ const TABLES = [
   "community_tasks",
   "community_posts",
   "community_seen",
+  "community_trends", // Google Trends checks shared by the team (9 Dec)
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
 

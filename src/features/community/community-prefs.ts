@@ -1,8 +1,7 @@
 // What Community remembers in this browser (9 Dec): the feed's platform filter and the platforms ticked when
-// adding a term (per person), the last Google Trends check and the rising hashtags already offered (per
-// client). localStorage only: never blocks the page if storage is full or off.
+// adding a term (per person) and the rising hashtags already offered (per client). Google Trends checks are
+// shared in the database instead (community_trends). localStorage only: never blocks the page if storage is full or off.
 import { COMMUNITY_PLATFORMS, type CommunityPlatform } from "./community-rules";
-import type { TrendsCheck } from "./community-suggest";
 
 const read = (key: string): string | null => {
   try {
@@ -47,19 +46,6 @@ export function readAddPlatforms(userId: string | null): CommunityPlatform[] {
 }
 export const saveAddPlatforms = (userId: string | null, v: CommunityPlatform[]) =>
   write(addPlatformsKey(userId), JSON.stringify(v));
-
-/** The last Google Trends check for a client (kept 7 days: re-checking costs 5 credits). */
-export const trendsKey = (clientId: string) => `30reach:community-trends:${clientId}`;
-export function readTrends(clientId: string): TrendsCheck | null {
-  try {
-    const v = JSON.parse(read(trendsKey(clientId)) ?? "null") as TrendsCheck | null;
-    return v && typeof v.keyword === "string" && Array.isArray(v.rising) ? v : null;
-  } catch {
-    return null;
-  }
-}
-export const saveTrends = (clientId: string, v: TrendsCheck) =>
-  write(trendsKey(clientId), JSON.stringify(v));
 
 /** Rising hashtags already offered in a toast for a client (each is offered once). */
 export const offeredKey = (clientId: string) => `30reach:community-rising-offered:${clientId}`;

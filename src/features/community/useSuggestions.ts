@@ -1,17 +1,20 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { callFunction } from "../../lib/pulls/api";
 import { supabase } from "../../lib/supabase";
 import { useBrandsWithSelf } from "../../lib/useCompetitors";
 import { usePullPosts, useSavedPulls } from "../overview/useOverviewData";
-import type { NewTerm, WatchTermRow } from "./community-api";
-import { readOffered, readTrends, saveTrends } from "./community-prefs";
+import { communityKey, type NewTerm, type WatchTermRow } from "./community-api";
+import { readOffered } from "./community-prefs";
 import {
   newlyRising,
   type Suggestion,
   suggestions,
   type TagPost,
   type TrendsCheck,
+  TRENDS_KEEP_DAYS,
   trendsFresh,
+  trendsKeyFor,
 } from "./community-suggest";
 
 /**
@@ -41,35 +44,82 @@ export function useTagSuggestions(watched: readonly WatchTermRow[]): {
 
 export type TrendsError = "insufficient" | "rate_limited" | "failed";
 
+/** The team's Google Trends checks for a client from the last 7 days, newest first (community_trends). */
+export function useTrendsChecks(clientId: string | null) {
+  return useQuery({
+    queryKey: [...communityKey(clientId), "trends"],
+    enabled: !!clientId,
+    queryFn: async (): Promise<TrendsCheck[]> => {
+      const since = new Date(Date.now() - TRENDS_KEEP_DAYS * 86_400_000).toISOString();
+      const { data, error } = await supabase
+        .from("community_trends")
+        .select("keyword, rising, low_volume, credits_used, checked_at, checked_by")
+        .eq("client_id", clientId!)
+        .gte("checked_at", since)
+        .order("checked_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []).map((r) => ({
+        keyword: r.keyword as string,
+        rising: (r.rising ?? []) as TrendsCheck["rising"],
+        lowVolume: !!r.low_volume,
+        creditsUsed: r.credits_used as number,
+        checkedAt: r.checked_at as string,
+        checkedBy: (r.checked_by as string | null) ?? null,
+      }));
+    },
+  });
+}
+
 /**
- * Google Trends (19f, opt-in, 5 credits a check). The last check is kept 7 days in this browser, so
- * reopening the watchlist doesn't spend again.
+ * Google Trends (19f, opt-in, 5 credits a check). Checks are shared by the team for 7 days (community_trends,
+ * 9 Dec): a keyword someone already checked is shown from there for free; the function also answers it free.
+ * Shows the newest check until the person picks or runs another.
  */
 export function useGoogleTrends(clientId: string | null) {
-  const [check, setCheck] = useState<TrendsCheck | null>(() => {
-    const saved = clientId ? readTrends(clientId) : null;
-    return trendsFresh(saved) ? saved : null;
-  });
+  const qc = useQueryClient();
+  const saved = useTrendsChecks(clientId);
+  const [shown, setShown] = useState<string | null>(null);
+  // This person's last answer, in case saving it for the team failed (it was paid for: still show it).
+  const [mine, setMine] = useState<TrendsCheck | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TrendsError | null>(null);
 
+  const checks = (saved.data ?? []).filter((c) => trendsFresh(c));
+  const pick = shown
+    ? (checks.find((c) => c.keyword === shown) ?? (mine?.keyword === shown ? mine : null))
+    : null;
+  const check = pick ?? checks[0] ?? null;
+  /** The team's saved check for this keyword, if any (free to show). */
+  const savedFor = (raw: string) => {
+    const key = trendsKeyFor(raw);
+    return key ? (checks.find((c) => c.keyword === key) ?? null) : null;
+  };
+
   async function run(keyword: string) {
     if (!clientId || busy) return;
-    setBusy(true);
     setError(null);
-    const res = await callFunction<TrendsCheck>("community-trends", { clientId, keyword });
-    setBusy(false);
-    if (res.ok) {
-      saveTrends(clientId, res.data);
-      setCheck(res.data);
+    const already = savedFor(keyword);
+    if (already) {
+      setShown(already.keyword);
       return;
     }
+    setBusy(true);
+    const res = await callFunction<TrendsCheck>("community-trends", { clientId, keyword });
+    if (res.ok) {
+      // Refresh the team's list first, so the new check is there when it's shown.
+      await qc.invalidateQueries({ queryKey: [...communityKey(clientId), "trends"] });
+      setMine(res.data);
+      setShown(res.data.keyword);
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
     const code = res.data?.error;
     setError(
       code === "insufficient" ? "insufficient" : res.status === 429 ? "rate_limited" : "failed",
     );
   }
-  return { check, busy, error, run };
+  return { check, checks, busy, error, run, savedFor };
 }
 
 /** "Watch" from the rising-hashtag toast (19f): one term, from Blip. 23505 = already watched (fine). */

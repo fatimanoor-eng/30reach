@@ -5,12 +5,18 @@
 
 export const TRENDS_COST = 5;
 export const TRENDS_MAX = 8;
+/** A check is shared with the team for this long (community_trends; the spike's verdict: weekly is enough). */
+export const TRENDS_KEEP_DAYS = 7;
+const DAY_MS = 86_400_000;
 
 export type TrendsInput = { clientId: string; keyword: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** { clientId, keyword }: one search term, 2–60 characters, no commas (the provider refuses them). */
+/**
+ * { clientId, keyword }: one search term, 2–60 characters, no commas (the provider refuses them), lower case
+ * (Google Trends ignores case; the team's saved checks are one per client × keyword).
+ */
 export function parseTrendsInput(body: Record<string, unknown>): TrendsInput | { error: string } {
   if (typeof body.clientId !== "string" || !UUID.test(body.clientId))
     return { error: "client_required" };
@@ -23,10 +29,21 @@ export function parseTrendsInput(body: Record<string, unknown>): TrendsInput | {
           .replace(/,/g, " ")
           .replace(/\s+/g, " ")
           .trim()
+          .toLowerCase()
       : "";
   if (keyword.length < 2 || keyword.length > 60) return { error: "bad_keyword" };
   return { clientId: body.clientId, keyword };
 }
+
+/** A saved check is still shared (younger than 7 days). */
+export function trendsFresh(checkedAt: string, nowMs = Date.now()): boolean {
+  const t = Date.parse(checkedAt);
+  return Number.isFinite(t) && nowMs - t < TRENDS_KEEP_DAYS * DAY_MS;
+}
+
+/** Saved checks older than this are deleted when a new one is saved (ISO time). */
+export const trendsStaleBefore = (nowMs = Date.now()) =>
+  new Date(nowMs - TRENDS_KEEP_DAYS * DAY_MS).toISOString();
 
 export function trendsRequest(keyword: string) {
   return {

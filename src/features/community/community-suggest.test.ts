@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseTrendsInput } from "../../../supabase/functions/_shared/trends-logic";
 import {
   newlyRising,
   risingTags,
@@ -6,6 +7,7 @@ import {
   type TagPost,
   topCompetitorTags,
   trendsFresh,
+  trendsKeyFor,
   trendsKeyword,
 } from "./community-suggest";
 
@@ -103,5 +105,21 @@ describe("Google Trends (opt-in)", () => {
     expect(trendsFresh(check, Date.parse("2026-12-07T10:00:00Z"))).toBe(true);
     expect(trendsFresh(check, Date.parse("2026-12-08T10:00:01Z"))).toBe(false);
     expect(trendsFresh(null)).toBe(false);
+  });
+
+  it("names a keyword the way the server saves it, so a teammate's check is found (9 Dec)", () => {
+    const id = "6f1c7e0a-3b7d-4c55-9a51-1f9b6d2a8e10";
+    for (const raw of [
+      ' "#Meal Prep, ideas" ',
+      "r/Pageants",
+      "GLP1",
+      "  meal   prep ",
+      "a",
+      "x".repeat(61),
+    ]) {
+      const server = parseTrendsInput({ clientId: id, keyword: raw });
+      expect(trendsKeyFor(raw)).toBe("keyword" in server ? server.keyword : "");
+    }
+    expect(trendsKeyFor("Meal Prep")).toBe(trendsKeyFor("meal prep"));
   });
 });

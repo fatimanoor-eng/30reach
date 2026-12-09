@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { parseTrends, parseTrendsInput, trendsRequest } from "./trends-logic";
+import {
+  parseTrends,
+  parseTrendsInput,
+  trendsFresh,
+  trendsRequest,
+  trendsStaleBefore,
+} from "./trends-logic";
 
 const ID = "6f1c7e0a-3b7d-4c55-9a51-1f9b6d2a8e10";
 const page = (rising: unknown[], extra: Record<string, unknown> = {}) => ({
@@ -12,16 +18,25 @@ describe("Google Trends (19f, opt-in)", () => {
   it("takes one term, cleaned (no #, r/, quotes or commas)", () => {
     expect(parseTrendsInput({ clientId: ID, keyword: ' "#Meal prep, ideas" ' })).toEqual({
       clientId: ID,
-      keyword: "Meal prep ideas",
+      keyword: "meal prep ideas",
     });
     expect(parseTrendsInput({ clientId: ID, keyword: "r/Pageants" })).toMatchObject({
-      keyword: "Pageants",
+      keyword: "pageants",
     });
     expect(parseTrendsInput({ clientId: ID, keyword: "a" })).toEqual({ error: "bad_keyword" });
     expect(parseTrendsInput({ clientId: "x", keyword: "abc" })).toEqual({
       error: "client_required",
     });
     expect(trendsRequest("abc").options).toEqual({ keyword: "abc", geo: "US", time: "now 7-d" });
+  });
+
+  it("shares a check for 7 days (9 Dec: saved per client, not per browser)", () => {
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    expect(trendsFresh("2026-12-03T12:00:00Z", now)).toBe(true); // 6 days
+    expect(trendsFresh("2026-12-02T12:00:01Z", now)).toBe(true);
+    expect(trendsFresh("2026-12-02T12:00:00Z", now)).toBe(false); // exactly 7 days
+    expect(trendsFresh("not a date", now)).toBe(false);
+    expect(trendsStaleBefore(now)).toBe("2026-12-02T12:00:00.000Z");
   });
 
   it("keeps up to 8 rising searches, once each, without stock talk", () => {

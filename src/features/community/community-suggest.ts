@@ -190,7 +190,7 @@ export const SOURCE_LABEL: Record<SuggestionSource, string> = {
 export const risingToastTitle = (tag: string) =>
   `#${tag} is rising in competitors’ posts. Watch it in Community?`;
 
-// ───────────────────────────────────────────── Google Trends (opt-in, cached 7 days in this browser)
+// ───────────────────────────────────────────── Google Trends (opt-in, shared by the team for 7 days)
 
 export type TrendsCheck = {
   keyword: string;
@@ -198,6 +198,8 @@ export type TrendsCheck = {
   lowVolume: boolean;
   creditsUsed: number;
   checkedAt: string;
+  /** Who ran it (community_trends.checked_by); null from the function's own answer. */
+  checkedBy?: string | null;
 };
 
 export const TRENDS_COST = 5;
@@ -213,7 +215,23 @@ export function trendsKeyword(
   return phrase?.term ?? tag?.term ?? fallback ?? "";
 }
 
-/** A saved check is still fresh (7 days, the spike's verdict). */
+/**
+ * The keyword as community-trends saves it (mirror of trends-logic.ts › parseTrendsInput): no #, r/, quotes or
+ * commas, single spaces, lower case. "" when it isn't 2–60 characters.
+ */
+export function trendsKeyFor(raw: string): string {
+  const k = raw
+    .trim()
+    .replace(/^[#"“”']+|["“”']+$/g, "")
+    .replace(/^r\//i, "")
+    .replace(/,/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  return k.length >= 2 && k.length <= 60 ? k : "";
+}
+
+/** A saved check is still shared (7 days, the spike's verdict). */
 export function trendsFresh(check: TrendsCheck | null, now = Date.now()): check is TrendsCheck {
   return !!check && now - Date.parse(check.checkedAt) < TRENDS_KEEP_DAYS * 86_400_000;
 }

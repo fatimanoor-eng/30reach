@@ -4,8 +4,10 @@ import { Button } from "../../components/Button";
 import { BlipIdle, BlipThinking } from "../../components/blip/BlipPoses";
 import { InstagramIcon, RedditIcon, TikTokIcon, XIcon } from "../../components/icons/BrandIcons";
 import { useAuth } from "../../lib/auth/auth-context";
+import { firstNameFrom } from "../../lib/client-rules";
 import { formatShortDate } from "../../lib/format";
 import { useClient } from "../../lib/useClient";
+import { useTeam } from "../settings/settings-api";
 import {
   termErrorMessage,
   useSaveWatchlist,
@@ -97,6 +99,11 @@ export function WatchlistSetup({
   const save = useSaveWatchlist();
   const tags = useTagSuggestions(saved);
   const trends = useGoogleTrends(clientId);
+  const team = useTeam();
+  const nameOf = (id: string | null) => {
+    const m = id ? team.data?.find((x) => x.id === id) : undefined;
+    return m ? firstNameFrom(m.full_name, m.email) || null : null;
+  };
 
   const picked = useMemo(() => entries.filter((e) => e.picked), [entries]);
   // Blip's chips that aren't on the screen yet (a picked or unpicked chip already shows them).
@@ -278,6 +285,7 @@ export function WatchlistSetup({
         <GoogleTrends
           trends={trends}
           suggestedKeyword={trendsKeyword(picked)}
+          checkedByName={nameOf(trends.check?.checkedBy ?? null)}
           isOn={(query) =>
             entries.some((e) => e.picked && e.term.toLowerCase() === query.toLowerCase())
           }
@@ -417,16 +425,22 @@ function PlatformToggles({
 function GoogleTrends({
   trends,
   suggestedKeyword,
+  checkedByName,
   isOn,
   onPick,
 }: {
   trends: ReturnType<typeof useGoogleTrends>;
+  /** First name of whoever ran the shown check (null: unknown or this answer). */
+  checkedByName: string | null;
   suggestedKeyword: string;
   isOn: (query: string) => boolean;
   onPick: (query: string) => void;
 }) {
-  const [keyword, setKeyword] = useState(trends.check?.keyword ?? suggestedKeyword);
+  // Until the person types: the check on show (the team's newest, shared 7 days), else the suggestion.
+  const [typed, setTyped] = useState<string | null>(null);
+  const keyword = typed ?? trends.check?.keyword ?? suggestedKeyword;
   const check = trends.check;
+  const saved = trends.savedFor(keyword);
   return (
     <div className="mt-6 border-t border-line pt-5">
       <div className="flex items-center gap-2">
@@ -447,7 +461,7 @@ function GoogleTrends({
         <input
           id="trends-keyword"
           value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
+          onChange={(e) => setTyped(e.target.value)}
           placeholder="A term from the watchlist"
           autoComplete="off"
           className="min-h-11 min-w-0 flex-1 rounded-control border border-line bg-surface px-3 text-body outline-none placeholder:text-muted focus:border-ink md:min-h-10"
@@ -458,7 +472,11 @@ function GoogleTrends({
           disabled={trends.busy || keyword.trim().length < 2}
           aria-busy={trends.busy || undefined}
         >
-          {trends.busy ? "Checking…" : `Check Google Trends · ${TRENDS_COST} credits`}
+          {trends.busy
+            ? "Checking…"
+            : saved
+              ? "Show Google Trends · already checked"
+              : `Check Google Trends · ${TRENDS_COST} credits`}
         </Button>
       </form>
       {trends.busy && (
@@ -522,9 +540,10 @@ function GoogleTrends({
             </ul>
           )}
           <p className="mt-2 text-small text-muted">
-            Checked “{check.keyword}” {formatShortDate(check.checkedAt)} ·{" "}
-            {check.creditsUsed === 1 ? "1 credit" : `${check.creditsUsed} credits`}. A chip adds the
-            phrase on the platforms ticked above.
+            Checked “{check.keyword}” {formatShortDate(check.checkedAt)}
+            {checkedByName ? ` by ${checkedByName}` : ""} ·{" "}
+            {check.creditsUsed === 1 ? "1 credit" : `${check.creditsUsed} credits`}, shared with the
+            team for 7 days. A chip adds the phrase on the platforms ticked above.
           </p>
         </div>
       )}
