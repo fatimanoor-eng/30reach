@@ -8,6 +8,7 @@ import xPage from "./fixtures/community-x-search.json";
 import {
   communityRequest,
   communityThumbPath,
+  estimateCredits,
   type FoundPost,
   foundVia,
   mergeFoundVia,
@@ -20,6 +21,7 @@ import {
   retryRequest,
   runBudget,
   runStatus,
+  sortOf,
   type WatchTerm,
   X_QUERY_MAX,
   xNoise,
@@ -28,7 +30,12 @@ import {
 
 // The spike ran on 8 Dec 2026 around 12:45 UTC.
 const NOW = Date.parse("2026-12-08T13:00:00Z");
-const term = (platform: WatchTerm["platform"], kind: WatchTerm["kind"], t: string, id = t) => ({
+const term = (
+  platform: WatchTerm["platform"],
+  kind: WatchTerm["kind"],
+  t: string,
+  id = t,
+): WatchTerm => ({
   id,
   platform,
   kind,
@@ -69,6 +76,54 @@ describe("planTasks / runBudget", () => {
   });
 });
 
+describe("Newest or Top, per term (10 Dec)", () => {
+  const one = (p: WatchTerm["platform"], k: WatchTerm["kind"], t: string) =>
+    communityRequest({ platform: p, terms: [{ id: "1", kind: k, term: t, sort: "top" }] }, NOW)
+      .options;
+
+  it("asks each source for its top posts of the week; Instagram can't sort", () => {
+    expect(one("tiktok", "hashtag", "glp1")).toMatchObject({ sort_by: "most-liked" });
+    expect(one("reddit", "subreddit", "Semaglutide")).toEqual({
+      subreddit: "Semaglutide",
+      sort: "top",
+      timeframe: "week",
+      trim: true,
+    });
+    expect(one("reddit", "search", "a b")).toMatchObject({ sort: "top", timeframe: "week" });
+    expect(one("x", "search", "a b")).toMatchObject({ queryType: "Top" });
+    expect(one("instagram", "hashtag", "glp1")).toEqual({
+      hashtag: "glp1",
+      date_posted: "last-week",
+    });
+    expect(sortOf({ platform: "instagram", sort: "top" })).toBe("newest");
+  });
+
+  it("plans one X search per sort, and the budget counts both", () => {
+    const tasks = planTasks(
+      [
+        { ...term("x", "hashtag", "glp1"), sort: "top" },
+        term("x", "search", "first week"),
+        { ...term("x", "hashtag", "ozempic"), sort: "top" },
+        { ...term("instagram", "hashtag", "glp1"), sort: "top" },
+      ],
+      NOW,
+    );
+    expect(tasks.map((t) => [t.platform, t.terms.map((x) => `${x.term}:${x.sort}`)])).toEqual([
+      ["instagram", ["glp1:newest"]],
+      ["x", ["glp1:top", "ozempic:top"]],
+      ["x", ["first week:newest"]],
+    ]);
+    expect(runBudget(tasks)).toBe(1 + 5 + 5);
+    expect(
+      estimateCredits([
+        { platform: "x", sort: "top" },
+        { platform: "x" },
+        { platform: "instagram", sort: "top" },
+      ]),
+    ).toBe(11);
+  });
+});
+
 describe("communityRequest", () => {
   it("asks each source for the last week", () => {
     const one = (p: WatchTerm["platform"], k: WatchTerm["kind"], t: string) =>
@@ -81,6 +136,7 @@ describe("communityRequest", () => {
     expect(one("tiktok", "hashtag", "glp1").options).toEqual({
       query: "#glp1",
       date_posted: "this-week",
+      sort_by: "date-posted",
       trim: true,
     });
     expect(one("tiktok", "search", "glp1 side effects").options).toMatchObject({

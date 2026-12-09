@@ -3,7 +3,16 @@
 
 export type CommunityPlatform = "instagram" | "tiktok" | "reddit" | "x";
 export type TermKind = "hashtag" | "search" | "subreddit";
-export type WatchTerm = { id: string; platform: CommunityPlatform; kind: TermKind; term: string };
+/** Which posts a Find posts asks for, per term (10 Dec): the newest, or the top of the last week. */
+export type TermSort = "newest" | "top";
+export type WatchTerm = {
+  id: string;
+  platform: CommunityPlatform;
+  kind: TermKind;
+  term: string;
+  /** Missing = newest. */
+  sort?: TermSort;
+};
 
 export const COMMUNITY_PLATFORMS: readonly CommunityPlatform[] = [
   "instagram",
@@ -31,6 +40,24 @@ export const PAGE_COST: Record<CommunityPlatform, number> = {
   x: 5,
 };
 export const MAX_TERMS = 20;
+
+/** Which sorts each platform's source can do (mirror). Instagram's hashtag page has no sort: newest only. */
+export const SORTS: Record<CommunityPlatform, readonly TermSort[]> = {
+  instagram: ["newest"],
+  tiktok: ["newest", "top"],
+  reddit: ["newest", "top"],
+  x: ["newest", "top"],
+};
+
+/** The sort a term is fetched with: its own when the platform can do it, else newest. */
+export const sortOf = (t: { platform: CommunityPlatform; sort?: TermSort | null }): TermSort =>
+  t.sort && SORTS[t.platform].includes(t.sort) ? t.sort : "newest";
+
+export const SORT_LABEL: Record<TermSort, string> = { newest: "Newest", top: "Top" };
+
+/** The ⓘ next to Newest / Top on the watchlist. */
+export const SORT_TIP =
+  "Newest: the latest posts for this term, best for joining in early. Top: the most liked posts of the past week, best for seeing what works. Instagram hashtags only list newest. On X each choice is its own search (5 credits each).";
 
 /** '#hashtag' · 'r/subreddit' · '"a phrase"' (chips, "Found via", found_via). */
 export function termLabel(t: { kind: TermKind; term: string }): string {
@@ -145,12 +172,14 @@ export function sameTerm(a: Omit<WatchTerm, "id">, b: Omit<WatchTerm, "id">): bo
   );
 }
 
-/** One page per term per Find posts; all X terms share one search. */
-export function estimateCredits(terms: readonly { platform: CommunityPlatform }[]): number {
-  const hasX = terms.some((t) => t.platform === "x");
+/** One page per term per Find posts; X terms share one search per sort (Newest and Top: two searches). */
+export function estimateCredits(
+  terms: readonly { platform: CommunityPlatform; sort?: TermSort | null }[],
+): number {
+  const xSorts = new Set(terms.filter((t) => t.platform === "x").map(sortOf));
   return (
     terms.filter((t) => t.platform !== "x").reduce((sum, t) => sum + PAGE_COST[t.platform], 0) +
-    (hasX ? PAGE_COST.x : 0)
+    xSorts.size * PAGE_COST.x
   );
 }
 
@@ -188,7 +217,9 @@ export function termHintFor(platforms: readonly CommunityPlatform[]): string {
 }
 
 /** "4 picked · about 8 credits each time you find posts" (21b footer). */
-export function watchlistCostLine(terms: readonly { platform: CommunityPlatform }[]): string {
+export function watchlistCostLine(
+  terms: readonly { platform: CommunityPlatform; sort?: TermSort | null }[],
+): string {
   if (terms.length === 0) return "Pick at least one to find posts";
   const credits = estimateCredits(terms);
   return `${terms.length} picked · about ${credits} ${credits === 1 ? "credit" : "credits"} each time you find posts`;

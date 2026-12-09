@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseTrendsInput } from "../../../supabase/functions/_shared/trends-logic";
 import {
+  ideaDetail,
   newlyRising,
+  ownTags,
   risingTags,
   suggestions,
   type TagPost,
@@ -79,6 +81,60 @@ describe("competitors' hashtags (19f, free)", () => {
         new Set(["instagram:hashtag:mealprep", "instagram:hashtag:proteinbreakfast"]),
       ),
     ).toBeNull();
+  });
+});
+
+describe("your hashtags (10 Dec)", () => {
+  it("the client's own tags, most used first, with average engagement; competitors never count", () => {
+    const own = [
+      {
+        competitor_id: "me",
+        platform: "instagram",
+        hashtags: ["ourbrand", "mealprep"],
+        likes: 100,
+        comments: 20,
+      },
+      {
+        competitor_id: "me",
+        platform: "instagram",
+        hashtags: ["ourbrand", "fyp"],
+        likes: 1900,
+        comments: 80,
+      },
+      { competitor_id: "me", platform: "tiktok", hashtags: ["glp1"], likes: 30, comments: null },
+      { competitor_id: "me", platform: "linkedin", hashtags: ["career"], likes: 5, comments: 1 },
+      {
+        competitor_id: "a",
+        platform: "instagram",
+        hashtags: ["mealprep"],
+        likes: 9999,
+        comments: 0,
+      },
+    ];
+    expect(ownTags(own, SELF, []).map((s) => [s.platform, s.term, s.source, s.detail])).toEqual([
+      ["instagram", "ourbrand", "yours", "2 posts · avg 1.1K"],
+      ["instagram", "mealprep", "yours", "1 post · avg 120"],
+      ["tiktok", "glp1", "yours", "1 post · avg 30"],
+    ]);
+    expect(
+      ownTags(own, SELF, [{ platform: "instagram", kind: "hashtag", term: "OurBrand" }]).map(
+        (s) => s.term,
+      ),
+    ).toEqual(["mealprep", "glp1"]);
+  });
+
+  it("Blip's ideas say one stat: a subreddit's size or activity, else the pillar", () => {
+    expect(ideaDetail({ kind: "subreddit", term: "x", pillar: "", members: 12400 })).toBe(
+      "12.4K members",
+    );
+    expect(ideaDetail({ kind: "subreddit", term: "x", pillar: "", weekPosts: 25 })).toBe(
+      "25+ posts this week",
+    );
+    expect(ideaDetail({ kind: "subreddit", term: "x", pillar: "A", weekPosts: 1 })).toBe(
+      "1 post this week",
+    );
+    expect(ideaDetail({ kind: "hashtag", term: "x", pillar: "Meal prep" })).toBe("Meal prep");
+    expect(ideaDetail({ kind: "hashtag", term: "x", pillar: "" })).toBe("Fits the brand");
   });
 });
 

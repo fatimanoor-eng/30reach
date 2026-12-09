@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import { useClient } from "../../lib/useClient";
 import type { CommunityPost, CommunityRun, CommunityStatus } from "./community-feed";
-import type { CommunityPlatform, TermKind, WatchTerm } from "./community-rules";
+import type { CommunityPlatform, TermKind, TermSort, WatchTerm } from "./community-rules";
 
 export type WatchTermRow = WatchTerm & {
+  sort: TermSort;
   source: "person" | "blip";
   status: "unchecked" | "ok" | "not_found";
   last_found_at: string | null;
@@ -17,9 +18,10 @@ export type NewTerm = {
   kind: TermKind;
   term: string;
   source?: "person" | "blip";
+  sort?: TermSort;
 };
 
-const TERM_COLUMNS = "id, platform, kind, term, source, status, last_found_at, created_at";
+const TERM_COLUMNS = "id, platform, kind, term, sort, source, status, last_found_at, created_at";
 
 export function useWatchTerms() {
   const client = useClient();
@@ -50,16 +52,30 @@ export function termErrorMessage(
 }
 
 /**
- * Save the watchlist in one go (21b "Save and find posts"): add the new terms, remove the dropped ones.
- * Removing a term keeps the posts it found (their "Found via" label stays).
+ * Save the watchlist in one go (21b "Save and find posts"): add the new terms, remove the dropped ones, and
+ * save Newest / Top on the ones that changed (10 Dec). Removing a term keeps the posts it found.
  */
 export function useSaveWatchlist() {
   const client = useClient();
   const queryClient = useQueryClient();
   const clientId = client.data?.id;
   return useMutation({
-    mutationFn: async ({ add, remove }: { add: NewTerm[]; remove: string[] }) => {
+    mutationFn: async ({
+      add,
+      remove,
+      resort = [],
+    }: {
+      add: NewTerm[];
+      remove: string[];
+      resort?: { id: string; sort: TermSort }[];
+    }) => {
       if (!clientId) throw new Error("no_client");
+      for (const sort of ["newest", "top"] as const) {
+        const ids = resort.filter((r) => r.sort === sort).map((r) => r.id);
+        if (!ids.length) continue;
+        const { error } = await supabase.from("watch_terms").update({ sort }).in("id", ids);
+        if (error) throw error;
+      }
       if (remove.length) {
         const { error } = await supabase.from("watch_terms").delete().in("id", remove);
         if (error) throw error;
@@ -72,6 +88,7 @@ export function useSaveWatchlist() {
             kind: t.kind,
             term: t.term,
             source: t.source ?? "person",
+            sort: t.sort ?? "newest",
           })),
         );
         if (error) throw error;

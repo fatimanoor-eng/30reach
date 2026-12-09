@@ -220,44 +220,36 @@ export type TallyRow = {
 };
 
 /**
- * "This week" (21a): comments per person as bars, the total top right, skips underneath; resets Monday.
- * Each row also says its skips to screen readers and on hover (the tally counts both, per person).
+ * "This week", compact (10 Dec): one row at the top of the feed instead of the panel. The total, each person's
+ * comments, the skips, "resets Monday". Wraps on phones.
  */
-export function ThisWeek({ tally, rows }: { tally: WeekTally; rows: TallyRow[] }) {
-  const top = Math.max(1, ...rows.map((r) => r.comments));
+export function ThisWeekSummary({ tally, rows }: { tally: WeekTally; rows: TallyRow[] }) {
   return (
-    <section aria-labelledby="this-week-title">
-      {/* 21a: the total sits on the right edge, in line with the counts under it. */}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
-        <h2 id="this-week-title" className="text-body-sm font-medium">
-          This week
-        </h2>
-        <p className="text-right text-small whitespace-nowrap text-muted">
-          <span className="font-mono text-body-sm text-ink">{tally.comments}</span>{" "}
-          {tally.comments === 1 ? "comment" : "comments"}
-        </p>
-      </div>
-      {rows.length === 0 ? (
-        <p className="mt-3 text-small text-muted">
-          Nobody has commented yet this week. Mark a post as commented after you reply.
-        </p>
-      ) : (
-        <ul className="mt-4 flex flex-col gap-3">
+    <section
+      aria-labelledby="this-week-title"
+      className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-line bg-surface px-4 py-3 md:mb-6"
+    >
+      <h2 id="this-week-title" className="text-body-sm font-medium">
+        This week
+      </h2>
+      <p className="text-small text-muted">
+        <span className="font-mono text-body-sm text-ink">{tally.comments}</span>{" "}
+        {tally.comments === 1 ? "comment" : "comments"}
+      </p>
+      {rows.length > 0 && (
+        <ul
+          className="flex flex-wrap items-center gap-x-3 gap-y-2"
+          aria-label="Comments per person"
+        >
           {rows.map((r) => (
             <li
               key={r.key}
-              className="grid grid-cols-[auto_5rem_minmax(0,1fr)_2rem] items-center gap-3"
+              className="inline-flex items-center gap-1.5"
               title={`${r.name}: ${plural(r.comments, "comment")}, ${r.skipped} skipped`}
             >
               <Avatar initials={r.initials} tone="user" size="sm" />
-              <span className="truncate text-body-sm">{r.name}</span>
-              <span aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-soft">
-                <span
-                  className="block h-full rounded-full bg-ink"
-                  style={{ width: `${(r.comments / top) * 100}%` }}
-                />
-              </span>
-              <span className="text-right font-mono text-small">
+              <span className="text-small">{r.name}</span>
+              <span className="font-mono text-small">
                 {r.comments}
                 <span className="sr-only">
                   {" "}
@@ -268,7 +260,7 @@ export function ThisWeek({ tally, rows }: { tally: WeekTally; rows: TallyRow[] }
           ))}
         </ul>
       )}
-      <p className="mt-4 text-small text-muted">{tally.skipped} skipped · resets Monday</p>
+      <p className="text-small text-muted md:ml-auto">{tally.skipped} skipped · resets Monday</p>
     </section>
   );
 }

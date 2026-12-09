@@ -1,8 +1,12 @@
-// Blip's watch-term suggestions (Slice 19f, Figma 21b "Blip suggests…"): real data only, never AI.
-// - Competitors: the hashtags competitors used most in the latest pull (free: posts we already have);
-// - Rising: hashtags used more in the latest pull than the one before (free, needs 2 pulls);
+// Blip's watch-term suggestions (Slice 19f, Figma 21b "Blip suggests…"; three groups since 10 Dec):
+// - Your hashtags: the ones the client's own accounts use (self-audit, in the latest pull), with average engagement;
+// - From competitors: the hashtags competitors used most in the latest pull, and rising ones (used more than in
+//   the pull before; needs 2 pulls). Free: posts we already have. The client's own posts never count here;
+// - Blip's ideas: hashtags and subreddits from the brand's pillars and voice (community-ideas, Groq; subreddits
+//   checked first, only existing ones come back);
 // - Google Trends: rising searches for a term, opt-in (5 credits, community-trends).
-// The client's own account (self-audit) never counts. Pure, tested in community-suggest.test.ts.
+// Pure, tested in community-suggest.test.ts.
+import { formatCompact, plural } from "../../lib/format";
 import type { CommunityPlatform, TermKind } from "./community-rules";
 
 /** A pulled post, as far as suggestions need it. Hashtags are lowercase without "#" (pull-logic). */
@@ -10,16 +14,18 @@ export type TagPost = {
   competitor_id: string;
   platform: string;
   hashtags: string[] | null;
+  likes?: number | null;
+  comments?: number | null;
 };
 
-export type SuggestionSource = "competitors" | "rising" | "trends";
+export type SuggestionSource = "yours" | "competitors" | "rising" | "blip" | "trends";
 
 export type Suggestion = {
   platform: CommunityPlatform;
   kind: TermKind;
   term: string;
   source: SuggestionSource;
-  /** "12 posts" · "3 → 9 posts" · "Breakout" / "+250%" */
+  /** "4 posts · avg 120" · "12 posts" · "3 → 9 posts" · "Meal prep" · "Breakout" / "+250%" */
   detail: string;
 };
 
@@ -180,9 +186,73 @@ export function newlyRising(
 
 export const suggestionKey = keyOf;
 
+/**
+ * Your hashtags (10 Dec): every watchable hashtag on the client's own posts in the latest pull, most used
+ * first, then the best average engagement (likes + comments per post). One post is enough here: it's what
+ * the client has been using. Never one already watched.
+ */
+export function ownTags(
+  latest: readonly TagPost[],
+  selfIds: ReadonlySet<string>,
+  watched: readonly { platform: string; kind: string; term: string }[],
+  limit = 8,
+): Suggestion[] {
+  const skip = new Set(watched.map(keyOf));
+  const out = new Map<
+    string,
+    { platform: CommunityPlatform; tag: string; posts: number; eng: number }
+  >();
+  for (const p of latest) {
+    const platform = WATCHABLE[p.platform];
+    if (!platform || !selfIds.has(p.competitor_id)) continue;
+    for (const raw of new Set(p.hashtags ?? [])) {
+      const tag = raw.toLowerCase();
+      if (!VALID.test(tag) || TOO_BROAD.has(tag)) continue;
+      const key = `${platform}:${tag}`;
+      const c = out.get(key) ?? { platform, tag, posts: 0, eng: 0 };
+      c.posts += 1;
+      c.eng += (p.likes ?? 0) + (p.comments ?? 0);
+      out.set(key, c);
+    }
+  }
+  return [...out.values()]
+    .map((c) => ({ ...c, avg: c.eng / c.posts }))
+    .filter((c) => !skip.has(keyOf({ platform: c.platform, kind: "hashtag", term: c.tag })))
+    .sort((a, b) => b.posts - a.posts || b.avg - a.avg || a.tag.localeCompare(b.tag))
+    .slice(0, limit)
+    .map((c) => ({
+      platform: c.platform,
+      kind: "hashtag" as const,
+      term: c.tag,
+      source: "yours" as const,
+      detail: `${plural(c.posts, "post")} · avg ${formatCompact(c.avg)}`,
+    }));
+}
+
+/** One of Blip's ideas (community_ideas.ideas). Subreddits come back only when they were checked and exist. */
+export type Idea = {
+  kind: "hashtag" | "subreddit";
+  term: string;
+  pillar: string;
+  weekPosts?: number | null;
+  members?: number | null;
+};
+
+/** An idea chip's stat: the subreddit's size or activity, else the pillar it fits (a hashtag has no free stat). */
+export function ideaDetail(i: Idea): string {
+  if (i.kind === "subreddit") {
+    if (i.members) return `${formatCompact(i.members)} members`;
+    if (typeof i.weekPosts === "number")
+      return i.weekPosts >= 25 ? "25+ posts this week" : `${plural(i.weekPosts, "post")} this week`;
+  }
+  return i.pillar || "Fits the brand";
+}
+
 export const SOURCE_LABEL: Record<SuggestionSource, string> = {
+  yours: "Yours",
   competitors: "Competitors",
   rising: "Rising",
+  blip: "Blip",
   trends: "Google Trends",
 };
 

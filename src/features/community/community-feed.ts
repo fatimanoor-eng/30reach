@@ -165,11 +165,11 @@ export function foundViaLine(labels: readonly string[]): string {
   return labels.length ? `Found via ${labels.join(", ")}` : "";
 }
 
-/** Footer (21a): "Found 18 posts on 8 Dec, 14:20 · 8 credits". */
+/** Next to Find posts (10 Dec; was the 21a footer): "Last found 8 Dec, 14:20 · 8 credits". */
 export function lastRunLine(run: CommunityRun | null, now: Date = new Date()): string {
   if (!run?.finished_at) return "";
   const at = `${formatShortDate(run.finished_at, now)}, ${formatClock(run.finished_at)}`;
-  return `Found ${plural(run.found, "post")} on ${at} · ${plural(run.credits_used, "credit")}`;
+  return `Last found ${at} · ${plural(run.credits_used, "credit")}`;
 }
 
 // ───────────────────────────────────────────── this week

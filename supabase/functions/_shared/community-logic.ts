@@ -5,7 +5,16 @@
 
 export type CommunityPlatform = "instagram" | "tiktok" | "reddit" | "x";
 export type TermKind = "hashtag" | "search" | "subreddit";
-export type WatchTerm = { id: string; platform: CommunityPlatform; kind: TermKind; term: string };
+/** Which posts a Find posts asks for (per term, 10 Dec): the newest, or the top of the last week. */
+export type TermSort = "newest" | "top";
+export type WatchTerm = {
+  id: string;
+  platform: CommunityPlatform;
+  kind: TermKind;
+  term: string;
+  /** Missing = newest (terms saved before 10 Dec). */
+  sort?: TermSort;
+};
 
 export const COMMUNITY_PLATFORMS: readonly CommunityPlatform[] = [
   "instagram",
@@ -33,6 +42,21 @@ export const PAGE_COST: Record<CommunityPlatform, number> = {
   x: 5,
 };
 export const MAX_TERMS = 20;
+
+/**
+ * Which sorts each platform's source can do (10 Dec). Instagram's hashtag page has no sort: newest only.
+ * TikTok: date-posted / most-liked · Reddit: new / top (week; a phrase: relevance / top) · X: Latest / Top.
+ */
+export const SORTS: Record<CommunityPlatform, readonly TermSort[]> = {
+  instagram: ["newest"],
+  tiktok: ["newest", "top"],
+  reddit: ["newest", "top"],
+  x: ["newest", "top"],
+};
+
+/** The sort a term is fetched with: its own when the platform can do it, else newest. */
+export const sortOf = (t: { platform: CommunityPlatform; sort?: TermSort | null }): TermSort =>
+  t.sort && SORTS[t.platform].includes(t.sort) ? t.sort : "newest";
 
 /** '#glp1' · 'r/Semaglutide' · '"compounded semaglutide"' (chips, "Found via", found_via). */
 export function termLabel(t: { kind: TermKind; term: string }): string {
@@ -93,12 +117,14 @@ export function sameTerm(a: Omit<WatchTerm, "id">, b: Omit<WatchTerm, "id">): bo
   );
 }
 
-/** One page per term per Find posts; all X terms share one search. */
-export function estimateCredits(terms: readonly { platform: CommunityPlatform }[]): number {
-  const hasX = terms.some((t) => t.platform === "x");
+/** One page per term per Find posts; X terms share one search per sort (Newest and Top: two searches). */
+export function estimateCredits(
+  terms: readonly { platform: CommunityPlatform; sort?: TermSort | null }[],
+): number {
+  const xSorts = new Set(terms.filter((t) => t.platform === "x").map(sortOf));
   return (
     terms.filter((t) => t.platform !== "x").reduce((sum, t) => sum + PAGE_COST[t.platform], 0) +
-    (hasX ? PAGE_COST.x : 0)
+    xSorts.size * PAGE_COST.x
   );
 }
 
@@ -111,7 +137,7 @@ export const WINDOW_DAYS = 7;
 /** X search queries stay under this (X refuses very long queries; 21b's example is ~110). */
 export const X_QUERY_MAX = 480;
 
-export type TaskTerm = { id: string; kind: TermKind; term: string };
+export type TaskTerm = { id: string; kind: TermKind; term: string; sort?: TermSort };
 export type PlannedTask = { platform: CommunityPlatform; terms: TaskTerm[] };
 
 /** The X search for some terms: #tag or "exact phrase", English, no replies or reposts, at least 5 likes. */
@@ -122,18 +148,21 @@ export function xSearchQuery(terms: readonly Omit<TaskTerm, "id">[], sinceMs: nu
   return `${who} since:${since} -filter:replies -filter:retweets lang:en min_faves:5`;
 }
 
-/** One task per Instagram / TikTok / Reddit term; X terms grouped into as few searches as fit. */
+/**
+ * One task per Instagram / TikTok / Reddit term; X terms grouped into as few searches as fit, one group per
+ * sort (a search is either Latest or Top). Each task term carries its sort (newest unless Top was picked).
+ */
 export function planTasks(terms: readonly WatchTerm[], nowMs = Date.now()): PlannedTask[] {
   const tasks: PlannedTask[] = [];
   const x: TaskTerm[][] = [];
   const since = nowMs - WINDOW_DAYS * 86_400_000;
   for (const t of terms) {
-    const term = { id: t.id, kind: t.kind, term: t.term };
+    const term: TaskTerm = { id: t.id, kind: t.kind, term: t.term, sort: sortOf(t) };
     if (t.platform !== "x") {
       tasks.push({ platform: t.platform, terms: [term] });
       continue;
     }
-    const last = x[x.length - 1];
+    const last = x.findLast((g) => g[0].sort === term.sort);
     if (last && xSearchQuery([...last, term], since).length <= X_QUERY_MAX) last.push(term);
     else x.push([term]);
   }
@@ -173,6 +202,7 @@ export function platformBreakdown(terms: readonly WatchTerm[], nowMs = Date.now(
 /** Firecrawl Alexandria request for one task's page (INTEGRATIONS.md › Community spike). */
 export function communityRequest(task: PlannedTask, nowMs = Date.now()) {
   const t = task.terms[0];
+  const top = t.sort === "top";
   if (task.platform === "instagram")
     return {
       provider: "scrapecreators",
@@ -186,6 +216,8 @@ export function communityRequest(task: PlannedTask, nowMs = Date.now()) {
       options: {
         query: t.kind === "hashtag" ? `#${t.term}` : t.term,
         date_posted: "this-week",
+        // Not always honoured by TikTok: the feed sorts again anyway.
+        sort_by: top ? "most-liked" : "date-posted",
         trim: true,
       },
     };
@@ -194,19 +226,27 @@ export function communityRequest(task: PlannedTask, nowMs = Date.now()) {
       ? {
           provider: "scrapecreators",
           capability: "reddit/subreddit-posts",
-          options: { subreddit: t.term, sort: "new", trim: true },
+          options: top
+            ? { subreddit: t.term, sort: "top", timeframe: "week", trim: true }
+            : { subreddit: t.term, sort: "new", trim: true },
         }
       : {
           provider: "scrapecreators",
           capability: "reddit/search-posts",
-          options: { query: t.term, sort: "relevance", timeframe: "week", trim: true },
+          // "new" search finds unrelated posts (provider note): Newest = relevance within the week.
+          options: {
+            query: t.term,
+            sort: top ? "top" : "relevance",
+            timeframe: "week",
+            trim: true,
+          },
         };
   return {
     provider: "anyapi",
     capability: "twitter/search",
     options: {
       query: xSearchQuery(task.terms, nowMs - WINDOW_DAYS * 86_400_000),
-      queryType: "Latest",
+      queryType: top ? "Top" : "Latest",
     },
   };
 }
@@ -219,9 +259,18 @@ export function retryRequest(task: PlannedTask, nowMs = Date.now()) {
   const first = communityRequest(task, nowMs);
   if (task.platform !== "reddit") return first;
   const t = task.terms[0];
+  // Another sort than the first try: a subreddit → hot; a phrase → new (Newest) or relevance (Top).
   return t.kind === "subreddit"
     ? { ...first, options: { subreddit: t.term, sort: "hot", trim: true } }
-    : { ...first, options: { query: t.term, sort: "new", timeframe: "week", trim: true } };
+    : {
+        ...first,
+        options: {
+          query: t.term,
+          sort: t.sort === "top" ? "relevance" : "new",
+          timeframe: "week",
+          trim: true,
+        },
+      };
 }
 
 export type FoundPost = {

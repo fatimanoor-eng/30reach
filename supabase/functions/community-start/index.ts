@@ -63,7 +63,7 @@ export default {
 
     const { data: rows, error: termsError } = await admin
       .from("watch_terms")
-      .select("id, platform, kind, term")
+      .select("id, platform, kind, term, sort")
       .eq("client_id", clientId)
       .neq("status", "not_found")
       .order("created_at");
@@ -73,6 +73,7 @@ export default {
       platform: r.platform as CommunityPlatform,
       kind: r.kind as TermKind,
       term: r.term as string,
+      sort: r.sort === "top" ? ("top" as const) : ("newest" as const),
     }));
     if (allTerms.length === 0) return json({ error: "no_terms" }, 400);
     const terms = onPlatforms(allTerms, parsePlatforms(body.platforms));

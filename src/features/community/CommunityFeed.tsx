@@ -1,9 +1,9 @@
 import { Plus } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "../../app/PageHeader";
 import { BottomSheet } from "../../components/BottomSheet";
 import { Button } from "../../components/Button";
-import { Card } from "../../components/Card";
+import { CloseButton } from "../../components/CloseButton";
 import { Drawer } from "../../components/Drawer";
 import { EmptyState } from "../../components/EmptyState";
 import { LoadError } from "../../components/LoadError";
@@ -44,7 +44,7 @@ import { readPlatformFilter, savePlatformFilter } from "./community-prefs";
 import { COMMUNITY_PLATFORM_NAME, termLabel } from "./community-rules";
 import { FindingPosts, FindPostsButton } from "./FindPosts";
 import { PostCard } from "./PostCard";
-import { BlipDraft, PostActions, PostQuote, type TallyRow, ThisWeek } from "./PostPanel";
+import { BlipDraft, PostActions, PostQuote, type TallyRow, ThisWeekSummary } from "./PostPanel";
 import { useCommentDraft } from "./useCommentDraft";
 import type { useFindPosts } from "./useFindPosts";
 import { COMMUNITY_ICON } from "./WatchlistSetup";
@@ -63,9 +63,10 @@ const DONE_TOAST: Record<CommunityStatus, string> = {
 
 /**
  * The Community feed (Slice 19d, Figma 21a / M21): term chips with counts (phones scroll them sideways),
- * New / Commented / Skipped, Newest / Top, post cards, the last Find posts underneath.
- * Desktop: the open post and "This week" in a panel on the right. Tablet: the post in a side drawer.
- * Phones: a bottom sheet (M21 annotation). "This week" sits under the feed below desktop.
+ * New / Commented / Skipped, Newest / Top, post cards. "Last found …" sits next to Find posts and "This week"
+ * is one compact row at the top (10 Dec).
+ * Desktop: the feed uses the full width; opening a post opens a panel on the right (close with X or Esc; 10 Dec).
+ * Tablet: the post in a side drawer. Phones: a bottom sheet (M21 annotation).
  */
 export function CommunityFeed({
   name,
@@ -186,13 +187,27 @@ export function CommunityFeed({
     });
   }
 
+  // Desktop panel: Esc closes it (the drawer and sheet close on Esc by themselves).
+  useEffect(() => {
+    if (!desktop || !openId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setOpenId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [desktop, openId]);
+
   const running = find.progress;
+  const lastLine = lastRun.data && !running ? lastRunLine(lastRun.data, now) : "";
   const header = (
     <PageHeader
       title="Community"
       description={<span className="hidden md:inline">Conversations to join for {name}</span>}
+      // Phones: the line goes under the title, so Find posts stays next to it (M21).
+      subline={lastLine ? <p className="text-small text-muted md:hidden">{lastLine}</p> : undefined}
       actions={
         <>
+          {lastLine && <span className="hidden text-small text-muted md:inline">{lastLine}</span>}
           <span className="hidden md:inline-flex">
             <Button variant="secondary" onClick={onWatchlist}>
               Watchlist
@@ -321,9 +336,6 @@ export function CommunityFeed({
             ))}
           </ul>
         )}
-        {lastRun.data && (
-          <p className="mt-4 text-small text-muted">{lastRunLine(lastRun.data, now)}</p>
-        )}
       </>
     );
   }
@@ -344,37 +356,37 @@ export function CommunityFeed({
       now={now}
     />
   );
-  const thisWeek = <ThisWeek tally={tally} rows={tallyRows} />;
+  const panelOpen = desktop && !!open;
 
   return (
-    <div className="xl:-my-10 xl:-mr-10 xl:grid xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-12">
-      <div className="min-w-0 xl:py-10">
+    <div
+      className={
+        panelOpen
+          ? "xl:-my-10 xl:-mr-10 xl:grid xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-12"
+          : undefined
+      }
+    >
+      <div className={`min-w-0 ${panelOpen ? "xl:py-10" : ""}`}>
         {header}
+        {posts.data && all.length > 0 && <ThisWeekSummary tally={tally} rows={tallyRows} />}
         {body}
-        {posts.data && all.length > 0 && <Card className="mt-6 xl:hidden">{thisWeek}</Card>}
       </div>
 
-      {/* Desktop only (not just hidden): the draft box's id must exist once on the page. */}
-      {desktop && (
+      {/* Desktop only, and only while a post is open (10 Dec): the draft box's id must exist once. */}
+      {panelOpen && open && (
         <aside
           aria-label="The post"
-          className="sticky top-0 hidden h-dvh flex-col gap-6 overflow-y-auto border-l border-line bg-surface px-6 py-10 xl:flex"
+          className="sticky top-0 hidden h-dvh flex-col gap-5 overflow-y-auto border-l border-line bg-surface px-6 py-10 xl:flex"
         >
-          {open ? (
-            <div className="flex flex-col gap-5">
+          <div className="-mt-3 -mr-3 flex items-start justify-between gap-2">
+            <div className="min-w-0 pt-3">
               <PanelTitle post={open} />
-              <PostQuote post={open} />
-              <BlipDraft post={open} draft={draft} />
-              {actions(open)}
             </div>
-          ) : (
-            <p className="text-body-sm text-muted">
-              Pick a post: Blip drafts a comment in {name}’s voice. Copy it, comment on the post,
-              then mark it as commented.
-            </p>
-          )}
-          <hr className="border-line" />
-          {thisWeek}
+            <CloseButton onClick={() => setOpenId(null)} />
+          </div>
+          <PostQuote post={open} />
+          <BlipDraft post={open} draft={draft} />
+          {actions(open)}
         </aside>
       )}
 

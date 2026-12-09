@@ -117,7 +117,7 @@ describe("words", () => {
         },
         NOW,
       ),
-    ).toBe("Found 18 posts on 8 Dec, 14:20 · 8 credits");
+    ).toBe("Last found 8 Dec, 14:20 · 8 credits");
     expect(lastRunLine(null, NOW)).toBe("");
   });
 });

@@ -7,8 +7,11 @@ import { usePullPosts, useSavedPulls } from "../overview/useOverviewData";
 import { communityKey, type NewTerm, type WatchTermRow } from "./community-api";
 import { readOffered } from "./community-prefs";
 import {
+  type Idea,
   newlyRising,
+  ownTags,
   type Suggestion,
+  suggestionKey,
   suggestions,
   type TagPost,
   type TrendsCheck,
@@ -18,28 +21,103 @@ import {
 } from "./community-suggest";
 
 /**
- * Blip's suggestions for the watchlist (19f, 21b): competitors' most-used and rising hashtags from the
- * pulls already saved (free). Empty while loading or without a pull: the watchlist works without them.
+ * Blip's suggestions for the watchlist (19f, 21b; groups since 10 Dec) from the pulls already saved (free):
+ * - yours: hashtags on the client's own posts (self-audit), with average engagement;
+ * - competitors: competitors' rising and most-used hashtags, none of yours repeated.
+ * Empty while loading or without a pull: the watchlist works without them.
  */
 export function useTagSuggestions(watched: readonly WatchTermRow[]): {
-  list: Suggestion[];
+  yours: Suggestion[];
+  competitors: Suggestion[];
   hasPull: boolean;
+  hasSelf: boolean;
 } {
   const pulls = useSavedPulls();
   const latest = usePullPosts(pulls.data?.latest?.id);
   const previous = usePullPosts(pulls.data?.previous?.id);
   const brands = useBrandsWithSelf();
-  const list = useMemo(() => {
-    if (!latest.data || !brands.data) return [];
+  const groups = useMemo(() => {
+    if (!latest.data || !brands.data) return { yours: [], competitors: [] };
     const selfIds = new Set(brands.data.filter((b) => b.is_self).map((b) => b.id));
-    return suggestions(
-      latest.data as TagPost[],
+    const posts = latest.data as TagPost[];
+    const yours = ownTags(posts, selfIds, watched);
+    const mine = new Set(yours.map(suggestionKey));
+    const competitors = suggestions(
+      posts,
       (previous.data as TagPost[] | undefined) ?? null,
       selfIds,
       watched,
-    );
+    ).filter((s) => !mine.has(suggestionKey(s)));
+    return { yours, competitors };
   }, [latest.data, previous.data, brands.data, watched]);
-  return { list, hasPull: !!pulls.data?.latest };
+  return {
+    ...groups,
+    hasPull: !!pulls.data?.latest,
+    hasSelf: !!brands.data?.some((b) => b.is_self),
+  };
+}
+
+export type IdeasRow = {
+  ideas: Idea[];
+  creditsUsed: number;
+  madeAt: string;
+  madeBy: string | null;
+};
+export type IdeasError = "rate_limited" | "failed";
+
+/**
+ * Blip's ideas (10 Dec): hashtags and checked subreddits from the brand's pillars and voice, saved per client
+ * for the team (community_ideas). Only made when a person presses the button (community-ideas: Groq is free;
+ * checking a real subreddit costs 1 credit, at most 3 a press).
+ */
+export function useBlipIdeas(clientId: string | null) {
+  const qc = useQueryClient();
+  const key = [...communityKey(clientId), "ideas"];
+  const saved = useQuery({
+    queryKey: key,
+    enabled: !!clientId,
+    queryFn: async (): Promise<IdeasRow | null> => {
+      const { data, error } = await supabase
+        .from("community_ideas")
+        .select("ideas, credits_used, made_at, made_by")
+        .eq("client_id", clientId!)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      return {
+        ideas: (data.ideas ?? []) as Idea[],
+        creditsUsed: data.credits_used as number,
+        madeAt: data.made_at as string,
+        madeBy: (data.made_by as string | null) ?? null,
+      };
+    },
+  });
+  // This person's answer, in case saving it for the team failed.
+  const [mine, setMine] = useState<IdeasRow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<IdeasError | null>(null);
+  const [unchecked, setUnchecked] = useState(0);
+
+  async function run() {
+    if (!clientId || busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await callFunction<{
+      ideas: Idea[];
+      creditsUsed: number;
+      madeAt: string;
+      unchecked: number;
+    }>("community-ideas", { clientId });
+    if (res.ok) {
+      await qc.invalidateQueries({ queryKey: key });
+      setMine({ ...res.data, madeBy: null });
+      setUnchecked(res.data.unchecked ?? 0);
+    } else setError(res.status === 429 ? "rate_limited" : "failed");
+    setBusy(false);
+  }
+  const fromTeam = saved.data ?? null;
+  const row = fromTeam && (!mine || fromTeam.madeAt >= mine.madeAt) ? fromTeam : mine;
+  return { row, loading: saved.isPending && !!clientId, busy, error, unchecked, run };
 }
 
 export type TrendsError = "insufficient" | "rate_limited" | "failed";

@@ -3,6 +3,8 @@ import * as server from "../../../supabase/functions/_shared/community-logic";
 import {
   addedLine,
   estimateCredits,
+  SORTS,
+  sortOf,
   parseTerm,
   parseTermOn,
   termHintFor,
@@ -118,6 +120,17 @@ describe("labels, duplicates and cost", () => {
   });
 });
 
+describe("Newest or Top, per term (10 Dec)", () => {
+  it("Instagram can only list newest; X costs one search per sort", () => {
+    expect(sortOf({ platform: "instagram", sort: "top" })).toBe("newest");
+    expect(sortOf({ platform: "reddit", sort: "top" })).toBe("top");
+    expect(sortOf({ platform: "x" })).toBe("newest");
+    expect(estimateCredits([{ platform: "x" }, { platform: "x" }])).toBe(5);
+    expect(estimateCredits([{ platform: "x", sort: "top" }, { platform: "x" }])).toBe(10);
+    expect(estimateCredits([{ platform: "reddit", sort: "top" }])).toBe(1);
+  });
+});
+
 describe("mirror of supabase/functions/_shared/community-logic.ts", () => {
   it("gives the same answers", () => {
     const inputs = [
@@ -139,6 +152,13 @@ describe("mirror of supabase/functions/_shared/community-logic.ts", () => {
       { platform: "x" as const },
     ];
     expect(estimateCredits(terms)).toBe(server.estimateCredits(terms));
+    const sorted = [
+      { platform: "x" as const, sort: "top" as const },
+      { platform: "x" as const },
+      { platform: "instagram" as const, sort: "top" as const },
+    ];
+    expect(estimateCredits(sorted)).toBe(server.estimateCredits(sorted));
+    expect(SORTS).toEqual(server.SORTS);
     expect(termLabel({ kind: "search", term: "a b" })).toBe(
       server.termLabel({ kind: "search", term: "a b" }),
     );
