@@ -111,6 +111,9 @@ const TERMS = [
   },
 ];
 
+/** The signed-in person in helpers.ts (team_members): Fatima. */
+const TEAMMATE_ID = "00000000-0000-4000-8000-000000000001";
+
 async function setup(page: Page, terms: unknown[], posts: unknown[] = [], run: unknown = null) {
   await stubSupabase(page);
   await page.route("**/rest/v1/community_posts**", (route) =>
@@ -118,6 +121,10 @@ async function setup(page: Page, terms: unknown[], posts: unknown[] = [], run: u
   );
   await page.route("**/rest/v1/community_runs**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(run) }),
+  );
+  // The team's Google Trends checks (9 Dec): none unless a test says.
+  await page.route("**/rest/v1/community_trends**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
   const writes: { method: string; url: string; body: string | null }[] = [];
   await page.route("**/rest/v1/watch_terms**", (route) => {
@@ -745,20 +752,39 @@ test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Tr
   const writes = await setup(page, []);
   await stubPulls(page);
   const trends: string[] = [];
+  // The function saves each check for the team (community_trends); the page reads it back from there.
+  const savedChecks: unknown[] = [];
+  await page.route("**/rest/v1/community_trends**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(savedChecks),
+    }),
+  );
   await page.route("**/functions/v1/community-trends**", (route) => {
     trends.push(JSON.parse(route.request().postData() ?? "{}").keyword);
+    const rising = [
+      { query: "high protein meal prep", growth: "Breakout", breakout: true },
+      { query: "meal prep for beginners", growth: "+250%", breakout: false },
+    ];
+    savedChecks.push({
+      keyword: "meal prep",
+      rising,
+      low_volume: false,
+      credits_used: 5,
+      checked_at: NOW.toISOString(),
+      checked_by: TEAMMATE_ID,
+    });
     return route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         keyword: "meal prep",
-        rising: [
-          { query: "high protein meal prep", growth: "Breakout", breakout: true },
-          { query: "meal prep for beginners", growth: "+250%", breakout: false },
-        ],
+        rising,
         lowVolume: false,
         creditsUsed: 5,
         checkedAt: NOW.toISOString(),
+        cached: false,
       }),
     });
   });
@@ -816,4 +842,53 @@ test("Blip suggests (19f): competitors' rising and most-used hashtags, Google Tr
       source: "person",
     },
   ]);
+});
+
+test("Google Trends checks are shared by the team for 7 days (9 Dec)", async ({ page }, info) => {
+  test.skip(
+    info.project.name !== "desktop-1440",
+    "data behaviour; the layout is in the 19f screenshots",
+  );
+  await setup(page, []);
+  await stubPulls(page);
+  const calls: string[] = [];
+  await page.route("**/functions/v1/community-trends**", (route) => {
+    calls.push(JSON.parse(route.request().postData() ?? "{}").keyword);
+    return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+  });
+  // Fatima checked "glp1 diet" for this client 2 days ago.
+  await page.route("**/rest/v1/community_trends**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([
+        {
+          keyword: "glp1 diet",
+          rising: [{ query: "glp1 diet plan", growth: "+180%", breakout: false }],
+          low_volume: false,
+          credits_used: 5,
+          checked_at: new Date(NOW.getTime() - 2 * 86_400_000).toISOString(),
+          checked_by: TEAMMATE_ID,
+        },
+      ]),
+    }),
+  );
+  await ready(page, "/community");
+
+  // The team's check shows at once, with who ran it; showing it again is free.
+  const results = page.getByRole("list", { name: "Rising searches for glp1 diet" });
+  await expect(results.getByText("Google Trends · +180%")).toBeVisible();
+  await expect(
+    page.getByText(/by Fatima · 5 credits, shared with the team for 7 days/),
+  ).toBeVisible();
+  const box = page.getByLabel("A term to check on Google Trends");
+  await expect(box).toHaveValue("glp1 diet");
+  await box.fill("GLP1 Diet");
+  await page.getByRole("button", { name: "Show Google Trends · already checked" }).click();
+  await expect(results).toBeVisible();
+
+  // A new keyword costs 5 credits (and only then goes to the function).
+  await box.fill("ozempic");
+  await expect(page.getByRole("button", { name: "Check Google Trends · 5 credits" })).toBeVisible();
+  expect(calls).toEqual([]);
 });
