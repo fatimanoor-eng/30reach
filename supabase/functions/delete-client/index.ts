@@ -9,7 +9,8 @@
 //   409 { error: "pull_running" }    this client's pull is running: wait for it
 //
 // Storage doesn't cascade with rows, so files go first: every object under `{client}/` in post-thumbs,
-// idea-images and client-logos (+ scanned logos under scans/: the client's and its competitors'). Then usage_events keep the client's name (their client_id becomes null on
+// idea-images, client-logos, brand-assets and review-media (+ scanned logos under scans/: the client's and its competitors').
+// Then usage_events keep the client's name (their client_id becomes null on
 // delete), and the client row goes; competitors, pulls, posts, ideas, comments, calendar cards and
 // client_platforms cascade. Uses 0 Firecrawl credits.
 
@@ -22,7 +23,7 @@ import {
   withSupabase,
 } from "../_shared/server.ts";
 
-const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets"];
+const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets", "review-media"];
 
 const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 

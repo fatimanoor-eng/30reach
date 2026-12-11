@@ -18,6 +18,7 @@ import { PostMaker } from "../features/studio/PostMaker";
 import { PostsPage } from "../features/studio/PostsPage";
 import { StudioNewPage } from "../features/studio/StudioNewPage";
 import { StudioPage } from "../features/studio/StudioPage";
+import { ReviewPage } from "../features/review/ReviewPage";
 import { CompetitorsPage } from "../features/competitors/CompetitorsPage";
 import { SocialPage } from "../features/social/SocialPage";
 import { AppShell } from "./AppShell";
@@ -101,6 +102,8 @@ const appRoutes: RouteObject[] = [
       { path: "studio/chats", element: <BlipChatsPage /> },
       { path: "studio/posts", element: <PostsPage /> },
       { path: "studio/:visualId", element: <PostMaker /> },
+      // Review, Part 1 (Figma 22d / 22e): team only, like every route here.
+      { path: "review", element: <ReviewPage /> },
       { path: "community", element: <CommunityPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "client-settings", element: <ClientSettingsPage /> },

@@ -1,5 +1,6 @@
 import {
   Calendar,
+  Check,
   LayoutGrid,
   Lightbulb,
   MessageSquare,
@@ -58,6 +59,8 @@ export const navSections: { label: string; items: NavItem[] }[] = [
     items: [
       { to: "/brand", label: "Brand", icon: Palette },
       { to: "/studio", label: "Studio", icon: WandSparkles },
+      // Review, Part 1 (Figma 22d): upload a post, preview it per platform, add it to a review link.
+      { to: "/review", label: "Review", icon: Check },
     ],
   },
   // Community (Slice 19, Figma 21a): proactive engagement, team only (every route is behind RequireTeam).
@@ -82,7 +85,7 @@ export const mobileTabs: (NavItem & { match: string[] })[] = [
     to: "/more",
     label: "More",
     icon: SlidersVertical,
-    match: ["/more", "/competitors", "/settings", "/brand", "/studio", "/community"],
+    match: ["/more", "/competitors", "/settings", "/brand", "/studio", "/review", "/community"],
   },
 ];
 

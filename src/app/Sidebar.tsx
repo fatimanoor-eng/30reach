@@ -35,7 +35,7 @@ export function Sidebar({
       <NavLink
         to={path(keepDays(to))}
         className={({ isActive }) =>
-          `relative flex h-10 items-center gap-3 rounded-control px-3 text-body-sm transition-colors ${
+          `relative flex h-9 items-center gap-3 rounded-control px-3 text-body-sm transition-colors ${
             isActive
               ? "bg-sidebar-2 text-white before:absolute before:inset-y-2 before:left-0 before:w-0.75 before:rounded-full before:bg-flash"
               : "text-sidebar-text hover:bg-sidebar-2/60 hover:text-white"
@@ -59,15 +59,16 @@ export function Sidebar({
 
       <SidebarClientSwitcher />
 
-      {/* Slice 19: with the Platforms group open and Engage added, the list can be taller than a 900 px
-          screen; the list scrolls, Ask Blip / credits / account stay at the bottom. */}
+      {/* Review (11 Dec): 36 px items and 20 px between groups, so every group fits a 900 px screen above Ask
+          Blip. With the Platforms group open the list can still be taller: it scrolls, Ask Blip / credits /
+          account stay at the bottom. */}
       <nav
         aria-label="Main"
-        className="-mx-1 mt-6 flex min-h-0 flex-1 [scrollbar-width:thin] flex-col gap-6 overflow-y-auto px-1 pb-2"
+        className="-mx-1 mt-6 flex min-h-0 flex-1 [scrollbar-width:thin] flex-col gap-5 overflow-y-auto px-1 pb-2"
       >
         {navSections.map((section) => (
           <div key={section.label}>
-            <p className="mb-2 px-2 ui-label text-sidebar-text">{section.label}</p>
+            <p className="mb-1.5 px-2 ui-label text-sidebar-text">{section.label}</p>
             <ul className="flex flex-col gap-0.5">
               {navEntries(section.items).map((e) =>
                 e.kind === "item" ? (
@@ -80,7 +81,7 @@ export function Sidebar({
                       aria-expanded={platforms.open}
                       aria-controls={groupId}
                       onClick={platforms.toggle}
-                      className="flex h-10 w-full items-center gap-3 rounded-control px-3 text-body-sm text-sidebar-text transition-colors hover:bg-sidebar-2/60 hover:text-white"
+                      className="flex h-9 w-full items-center gap-3 rounded-control px-3 text-body-sm text-sidebar-text transition-colors hover:bg-sidebar-2/60 hover:text-white"
                     >
                       <Layers size={18} aria-hidden="true" />
                       Platforms
