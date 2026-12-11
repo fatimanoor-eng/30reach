@@ -1,9 +1,11 @@
-// Review, Part 1 (10 Dec): review links and posts (team only, RLS: is_team()) and their files in the private
+// Review, Part 1 (10 Dec; formats, captions, polls, threads and links 11 Dec, 20261227140000_review_formats.sql):
+// review links and posts (team only, RLS: is_team()) and their files in the private
 // "review-media" bucket at {client_id}/{post_id}/{n}.{ext}. SQL: supabase/migrations/20261227130000_review_posts.sql.
 // A post's id is made here, so files can be uploaded before its first save; the first save inserts, later saves
 // update (the columns the team may write are granted one by one, so no upsert).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
+import type { Captions, Formats, LinkCard, Poll, ThreadPart } from "./review-formats";
 import type { ReviewMedia, ReviewPlatform } from "./review-rules";
 
 export const REVIEW_BUCKET = "review-media";
@@ -19,9 +21,28 @@ export type ReviewPost = {
   media: ReviewMedia[];
   goes_live_at: string | null;
   status: ReviewStatus;
+  formats: Formats;
+  captions: Captions;
+  poll: Poll | null;
+  thread: ThreadPart<ReviewMedia>[];
+  link: LinkCard | null;
   created_at: string;
   updated_at: string;
 };
+
+const POST_COLUMNS =
+  "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, formats, captions, poll, thread, link, created_at, updated_at";
+
+/** Rows saved before round 2 have no formats etc.: fill them in. */
+const withDefaults = (row: Partial<ReviewPost>): ReviewPost =>
+  ({
+    ...row,
+    formats: row.formats ?? {},
+    captions: row.captions ?? {},
+    poll: row.poll ?? null,
+    thread: row.thread ?? [],
+    link: row.link ?? null,
+  }) as ReviewPost;
 
 export const reviewLinksKey = (clientId: string | undefined) => ["review_links", clientId] as const;
 export const reviewPostsKey = (clientId: string | undefined) => ["review_posts", clientId] as const;
@@ -49,13 +70,11 @@ export function useReviewPosts(clientId: string | undefined) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("review_posts")
-        .select(
-          "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, created_at, updated_at",
-        )
+        .select(POST_COLUMNS)
         .eq("client_id", clientId!)
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return (data ?? []) as ReviewPost[];
+      return ((data ?? []) as Partial<ReviewPost>[]).map(withDefaults);
     },
   });
 }
@@ -88,7 +107,18 @@ export function useCreateLink(clientId: string | undefined) {
 
 export type PostDraft = Pick<
   ReviewPost,
-  "id" | "review_link_id" | "caption" | "platforms" | "media" | "goes_live_at" | "status"
+  | "id"
+  | "review_link_id"
+  | "caption"
+  | "platforms"
+  | "media"
+  | "goes_live_at"
+  | "status"
+  | "formats"
+  | "captions"
+  | "poll"
+  | "thread"
+  | "link"
 >;
 
 /** Save a post: insert the first time, update after. Files no longer in it are removed afterwards. */
@@ -104,8 +134,7 @@ export function useSavePost(clientId: string | undefined) {
       isNew: boolean;
       removed: string[];
     }): Promise<ReviewPost> => {
-      const columns =
-        "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, created_at, updated_at";
+      const columns = POST_COLUMNS;
       const { id, ...fields } = draft;
       const { data, error } = isNew
         ? await supabase
@@ -117,7 +146,7 @@ export function useSavePost(clientId: string | undefined) {
       if (error) throw new Error("Couldn’t save the post. Try again.");
       // The post is saved; a file left over here only costs storage, so a failure isn't shown.
       if (removed.length) await removeFiles(removed);
-      return data as ReviewPost;
+      return withDefaults(data as Partial<ReviewPost>);
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: reviewPostsKey(clientId) }),
   });
@@ -202,7 +231,7 @@ export async function uploadWithProgress(
         : reject(
             new Error(
               xhr.status === 413
-                ? "That file is bigger than the 50 MB limit."
+                ? "That file is bigger than the upload limit."
                 : "The upload didn’t finish. Try again.",
             ),
           );
@@ -212,4 +241,26 @@ export async function uploadWithProgress(
     xhr.send(body);
   });
   onProgress(1);
+}
+
+/**
+ * A link's card (title and image from its og: tags), through the link-preview Edge Function (team only, 5 s).
+ * Never throws: when the page can't be read, the card shows only the domain.
+ */
+export async function fetchLinkCard(url: string): Promise<LinkCard> {
+  const domain = new URL(url).hostname.replace(/^www\./, "");
+  try {
+    const { data, error } = await supabase.functions.invoke("link-preview", { body: { url } });
+    if (error || !data || typeof data !== "object")
+      return { url, domain, title: null, image: null };
+    const d = data as { title?: unknown; image?: unknown };
+    return {
+      url,
+      domain,
+      title: typeof d.title === "string" && d.title ? d.title : null,
+      image: typeof d.image === "string" && d.image ? d.image : null,
+    };
+  } catch {
+    return { url, domain, title: null, image: null };
+  }
 }

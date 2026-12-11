@@ -1,9 +1,10 @@
 // Review, Part 1 (Figma 22d / 22e, 10 Dec): pure rules for the composer and the preview. Tested in
 // review-rules.test.ts.
 // - caption limits per platform (the strictest one ticked counts; the platforms over it are named);
-// - media: images (a carousel, ≤ 10) or one video (≤ 50 MB), never both; TikTok only with a video;
+// - media: images (a carousel, ≤ 20) or one video (≤ 50 MB) or one PDF (≤ 20 MB, LinkedIn documents), never
+//   mixed. Formats per platform (round 2, 11 Dec) are in review-formats.ts;
 // - "Goes live" is Eastern Time (America/New_York), stored as an instant;
-// - the three checks under the preview: caption fits, cover ratio, slide count.
+// - the checks under the preview live in review-formats.ts (they depend on the format).
 
 export type ReviewPlatform = "instagram" | "facebook" | "x" | "linkedin" | "tiktok";
 export const REVIEW_PLATFORMS: readonly ReviewPlatform[] = [
@@ -112,16 +113,22 @@ export function captionParts(caption: string): { text: string; tag: boolean }[] 
 
 // ───────────────────────────────────────────── media
 
-export type MediaType = "image" | "video";
+export type MediaType = "image" | "video" | "pdf";
 /** One file of a post, as saved in review_posts.media (first = cover). */
 export type ReviewMedia = {
   path: string;
   type: MediaType;
   width: number | null;
   height: number | null;
+  /** PDFs: the page count (read with pdf.js when it's added). */
+  pages?: number | null;
 };
 
-export const MAX_IMAGES = 10;
+/** Instagram carousels hold 20 (since 2024); X shows 4 (its check suggests a thread). */
+export const MAX_IMAGES = 20;
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
+/** LinkedIn documents: up to 300 pages. */
+export const MAX_PDF_PAGES = 300;
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 export const MAX_IMAGE_SIDE = 1600;
 export const JPEG_QUALITY = 0.85;
@@ -129,13 +136,15 @@ export const JPEG_QUALITY = 0.85;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const VIDEO_TYPES = ["video/mp4", "video/quicktime"];
 
-/** Image, video or neither, by type (or extension: some systems send .mov with no type). */
+/** Image, video, PDF or neither, by type (or extension: some systems send .mov with no type). */
 export function kindOfFile(file: { type: string; name: string }): MediaType | null {
   if (IMAGE_TYPES.includes(file.type)) return "image";
   if (VIDEO_TYPES.includes(file.type)) return "video";
+  if (file.type === "application/pdf") return "pdf";
   if (file.type) return null;
   if (/\.(png|jpe?g|webp)$/i.test(file.name)) return "image";
   if (/\.(mp4|mov)$/i.test(file.name)) return "video";
+  if (/\.pdf$/i.test(file.name)) return "pdf";
   return null;
 }
 
@@ -143,8 +152,8 @@ export function kindOfFile(file: { type: string; name: string }): MediaType | nu
 export const megabytes = (bytes: number) => `${Math.ceil(bytes / (1024 * 1024))} MB`;
 
 /**
- * Which dropped files can join the post, and why the others can't. A post is images (a carousel, ≤ 10) or
- * one video; never both.
+ * Which dropped files can join the post, and why the others can't. A post is images (a carousel, ≤ 20), one
+ * video or one PDF (a LinkedIn document); never mixed.
  */
 export function checkAdd<F extends { type: string; name: string; size: number }>(
   existing: readonly { type: MediaType }[],
@@ -154,28 +163,33 @@ export function checkAdd<F extends { type: string; name: string; size: number }>
   const known: { file: F; type: MediaType }[] = [];
   for (const file of files) {
     const type = kindOfFile(file);
-    if (!type) errors.push(`${file.name} isn’t a PNG, JPG, WebP, MP4 or MOV.`);
+    if (!type) errors.push(`${file.name} isn’t a PNG, JPG, WebP, MP4, MOV or PDF.`);
     else if (type === "video" && file.size > MAX_VIDEO_BYTES)
       errors.push(
         `${file.name} is ${megabytes(file.size)}. Videos can be up to 50 MB (the Supabase free plan’s limit). Trim or compress it first.`,
       );
+    else if (type === "pdf" && file.size > MAX_PDF_BYTES)
+      errors.push(`${file.name} is ${megabytes(file.size)}. PDFs can be up to 20 MB.`);
     else known.push({ file, type });
   }
-  const hasVideo = existing.some((m) => m.type === "video");
-  const hasImages = existing.some((m) => m.type === "image");
-  const videos = known.filter((k) => k.type === "video");
-  const images = known.filter((k) => k.type === "image");
   const MIX =
-    "A post is either images (a carousel) or one video, not both. Remove what’s there to switch.";
+    "A post is images (a carousel), one video or one PDF, not a mix. Remove what’s there to switch.";
+  const had = existing[0]?.type ?? null;
+  const singles = known.filter((k) => k.type !== "image");
+  const images = known.filter((k) => k.type === "image");
 
-  if (videos.length && (hasImages || hasVideo || images.length || videos.length > 1)) {
-    if (hasVideo || videos.length > 1) errors.push("One video per post.");
-    else errors.push(MIX);
-    if (hasVideo || hasImages) return { accept: [], errors };
-    // Images and a video dropped together on an empty post: keep the images.
+  if (singles.length) {
+    const one = singles[0];
+    const noun = one.type === "video" ? "video" : "PDF";
+    if (had === one.type || singles.filter((s) => s.type === one.type).length > 1)
+      errors.push(`One ${noun} per post.`);
+    else if (had || images.length || singles.length > 1) errors.push(MIX);
+    else return { accept: [one], errors };
+    if (had) return { accept: [], errors };
+    // Images and a video / PDF dropped together on an empty post: keep the images.
     return { accept: images.slice(0, MAX_IMAGES), errors };
   }
-  if (images.length && hasVideo) return { accept: [], errors: [...errors, MIX] };
+  if (images.length && had && had !== "image") return { accept: [], errors: [...errors, MIX] };
 
   const room = MAX_IMAGES - existing.length;
   if (images.length > room) {
@@ -184,30 +198,20 @@ export function checkAdd<F extends { type: string; name: string; size: number }>
         ? `A carousel holds up to ${MAX_IMAGES} images.`
         : `A carousel holds up to ${MAX_IMAGES} images, so ${images.length - room} weren’t added.`,
     );
-    return { accept: [...videos, ...images.slice(0, Math.max(0, room))], errors };
+    return { accept: images.slice(0, Math.max(0, room)), errors };
   }
   return { accept: known, errors };
 }
 
-/** "6 images · carousel" · "1 image" · "1 video" · "". */
-export function mediaSummary(media: readonly { type: MediaType }[]): string {
+/** "6 images · carousel" · "1 image" · "1 video" · "PDF · 12 pages" · "". */
+export function mediaSummary(media: readonly { type: MediaType; pages?: number | null }[]): string {
   if (!media.length) return "";
   if (media[0].type === "video") return "1 video";
+  if (media[0].type === "pdf")
+    return media[0].pages
+      ? `PDF · ${media[0].pages} ${media[0].pages === 1 ? "page" : "pages"}`
+      : "1 PDF";
   return media.length === 1 ? "1 image" : `${media.length} images · carousel`;
-}
-
-/** TikTok needs a video (Part 1: no photo mode). */
-export const tiktokAllowed = (media: readonly { type: MediaType }[]) =>
-  media.length === 1 && media[0].type === "video";
-
-/** Ticked platforms in the usual order, TikTok dropped when there's no video. */
-export function normalizePlatforms(
-  platforms: readonly ReviewPlatform[],
-  media: readonly { type: MediaType }[],
-): ReviewPlatform[] {
-  return REVIEW_PLATFORMS.filter(
-    (p) => platforms.includes(p) && (p !== "tiktok" || tiktokAllowed(media)),
-  );
 }
 
 /** Drag to reorder: the item at `from` moves to `to`. */
@@ -235,6 +239,7 @@ export function nextMediaNumber(paths: readonly string[]): number {
 
 export function extensionFor(type: MediaType, file: { type: string; name: string }): string {
   if (type === "image") return "jpg";
+  if (type === "pdf") return "pdf";
   return file.type === "video/quicktime" || /\.mov$/i.test(file.name) ? "mov" : "mp4";
 }
 
@@ -254,74 +259,6 @@ export function ratioLabel(width: number, height: number): string {
   ];
   const hit = named.find(([, v]) => Math.abs(r - v) / v < 0.02);
   return hit ? hit[0] : `${r.toFixed(2)}:1`;
-}
-
-export type ReviewCheck = {
-  id: "caption" | "cover" | "slides";
-  /** true = fine, false = needs a look, null = nothing to check yet. */
-  ok: boolean | null;
-  label: string;
-};
-
-/** The three checks under the preview (22d): caption fits, cover ratio, slide count. */
-export function reviewChecks({
-  caption,
-  platforms,
-  media,
-}: {
-  caption: string;
-  platforms: readonly ReviewPlatform[];
-  media: readonly { type: MediaType; width: number | null; height: number | null }[];
-}): ReviewCheck[] {
-  const over = overLimit(caption, platforms);
-  const captionCheck: ReviewCheck = !platforms.length
-    ? { id: "caption", ok: null, label: "Pick a platform" }
-    : over.length
-      ? {
-          id: "caption",
-          ok: false,
-          label: `Caption too long for ${over.map((o) => REVIEW_PLATFORM_NAME[o.platform]).join(", ")}`,
-        }
-      : {
-          id: "caption",
-          ok: true,
-          label:
-            platforms.length === 1
-              ? `Caption fits on ${REVIEW_PLATFORM_NAME[platforms[0]]}`
-              : platforms.length === 2
-                ? "Caption fits on both"
-                : `Caption fits on all ${platforms.length}`,
-        };
-
-  const cover = media[0];
-  let coverCheck: ReviewCheck;
-  if (!cover) coverCheck = { id: "cover", ok: null, label: "No cover yet" };
-  else if (!cover.width || !cover.height)
-    coverCheck = { id: "cover", ok: null, label: "Cover size unknown" };
-  else {
-    const label = ratioLabel(cover.width, cover.height);
-    const tall =
-      platforms.includes("tiktok") || (cover.type === "video" && platforms.includes("instagram"));
-    const ideal = tall ? "9:16" : platforms.includes("instagram") ? "4:5" : null;
-    const noun = cover.type === "video" ? "Video" : "Cover";
-    coverCheck =
-      !ideal || label === ideal
-        ? { id: "cover", ok: true, label: `${noun} is ${label}` }
-        : { id: "cover", ok: false, label: `${noun} is ${label}, ${ideal} fills the screen` };
-  }
-
-  let slides: ReviewCheck;
-  if (!media.length) slides = { id: "slides", ok: null, label: "No media yet" };
-  else if (media[0].type === "video") slides = { id: "slides", ok: true, label: "1 video" };
-  else if (platforms.includes("x") && media.length > 4)
-    slides = { id: "slides", ok: false, label: `X shows 4 of ${media.length} images` };
-  else
-    slides = {
-      id: "slides",
-      ok: media.length <= MAX_IMAGES,
-      label: `${media.length} of ${MAX_IMAGES} ${media.length === 1 ? "slide" : "slides"}`,
-    };
-  return [captionCheck, coverCheck, slides];
 }
 
 /** X's image grid: how 1–4 images sit (cell spans in a 2 × 2 grid). */

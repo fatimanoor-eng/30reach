@@ -568,3 +568,9 @@ entrypoint = "./functions/community-trends/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/community-ideas/index.ts"
+
+# Review round 2 (11 Dec 2026) — a link post's card (og:title / og:image), 5 s, team only.
+[functions.link-preview]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/link-preview/index.ts"

@@ -10,6 +10,8 @@ export type PreviewMedia = {
   url: string | null;
   width: number | null;
   height: number | null;
+  /** PDFs (LinkedIn documents). */
+  pages?: number | null;
 };
 
 export type Identity = {

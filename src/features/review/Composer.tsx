@@ -1,6 +1,7 @@
 // The left card of 22d: media (drop or browse, uploads with progress, drag to reorder, the first is the cover),
 // caption with the strictest limit, "Post on", "Goes live" (ET), "Review link" (with "New link…"), and
-// "Add to review link" / "Save draft".
+// "Add to review link" / "Save draft". Round 2 (11 Dec): PDFs (LinkedIn documents), a format per platform, and
+// the poll / thread / link fields when a format needs them.
 import {
   DndContext,
   type DragEndEvent,
@@ -13,26 +14,29 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { AlertCircle, CalendarDays, Link2, Plus, Upload, X } from "lucide-react";
+import { AlertCircle, CalendarDays, FileText, Link2, Plus, Upload, X } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/Button";
 import { ResponsiveDialog } from "../../components/ResponsiveDialog";
 import { TextField } from "../../components/TextField";
+import { FormatFields } from "./FormatFields";
 import { PlatformChips } from "./PlatformChips";
 import { type ReviewLink, useCreateLink } from "./review-api";
+import { formatProblem, mainCaptionPlatforms, normalizeUrl } from "./review-formats";
 import {
   charCount,
+  MAX_IMAGES,
   mediaSummary,
   overLimit,
   overLine,
   REVIEW_PLATFORM_NAME,
   savedAgo,
   strictestLimit,
-  tiktokAllowed,
 } from "./review-rules";
 import type { Composer as ComposerApi, ComposerItem } from "./use-composer";
 
-const ACCEPT = "image/png,image/jpeg,image/webp,video/mp4,video/quicktime,.mov";
+const ACCEPT =
+  "image/png,image/jpeg,image/webp,video/mp4,video/quicktime,.mov,application/pdf,.pdf";
 const NEW_LINK = "__new";
 
 export function Composer({
@@ -50,31 +54,46 @@ export function Composer({
   onSave: (status: "draft" | "in_review") => void;
   onError: (messages: string[]) => void;
 }) {
-  const { state, update, platforms } = composer;
-  const limit = strictestLimit(platforms);
-  const over = overLimit(state.caption, platforms);
+  const { state, update, platforms, formats } = composer;
+  // The main caption is counted against the platforms that use it (not the ones edited under the preview).
+  const mainOn = mainCaptionPlatforms(platforms, state.captions, formats);
+  const ownCaption = platforms.filter((p) => state.captions[p] !== undefined);
+  const limit = strictestLimit(mainOn);
+  const over = overLimit(state.caption, mainOn);
   const count = charCount(state.caption);
+  const problem = formatProblem({
+    platforms,
+    caption: state.caption,
+    captions: state.captions,
+    formats,
+    media: composer.media,
+    poll: state.poll,
+    thread: state.thread.map((p) => ({ text: p.text, media: p.items })),
+    link: normalizeUrl(state.link.input)
+      ? (state.link.card ?? { url: "", domain: "", title: null, image: null })
+      : null,
+  });
+  const hasContent =
+    composer.media.length > 0 || !!state.caption.trim() || !!normalizeUrl(state.link.input);
   const [newLinkOpen, setNewLinkOpen] = useState(false);
 
   const addReason = composer.uploading
     ? "Wait for the uploads to finish."
     : composer.failed
       ? "Remove the files that didn’t upload first."
-      : !composer.media.length
-        ? "Add images or a video first."
+      : !hasContent
+        ? "Add media or write a caption first."
         : !platforms.length
-          ? "Pick at least one platform."
-          : !state.linkId
-            ? "Pick a review link."
-            : over.length
-              ? `Shorten the caption for ${over.map((o) => REVIEW_PLATFORM_NAME[o.platform]).join(" and ")}.`
-              : null;
+          ? composer.media.length
+            ? "Pick at least one platform."
+            : "Instagram and TikTok need media. Add some, or pick Facebook, X or LinkedIn for a text post."
+          : (problem ?? (!state.linkId ? "Pick a review link." : null));
   const draftReason = composer.uploading
     ? "Wait for the uploads to finish."
     : composer.failed
       ? "Remove the files that didn’t upload first."
-      : !composer.media.length && !state.caption.trim()
-        ? "Add media or a caption first."
+      : !hasContent
+        ? "Add media or write a caption first."
         : null;
 
   return (
@@ -124,10 +143,19 @@ export function Composer({
           {over.length
             ? overLine(over)
             : limit
-              ? platforms.length > 1
+              ? mainOn.length > 1
                 ? `Counted against ${REVIEW_PLATFORM_NAME[limit.platform]}, the shortest limit you picked.`
                 : `${REVIEW_PLATFORM_NAME[limit.platform]} allows ${limit.limit.toLocaleString("en-US")} characters.`
-              : "Pick where it’s posted to see the limit."}
+              : ownCaption.length
+                ? "Every platform has its own caption."
+                : "Pick where it’s posted to see the limit."}
+          {ownCaption.length > 0 && mainOn.length > 0 && (
+            <>
+              {" "}
+              {ownCaption.map((p) => REVIEW_PLATFORM_NAME[p]).join(" and ")}{" "}
+              {ownCaption.length === 1 ? "has its" : "have their"} own caption.
+            </>
+          )}
         </p>
       </div>
 
@@ -135,9 +163,13 @@ export function Composer({
 
       <PlatformChips
         value={platforms}
-        tiktokOk={tiktokAllowed(composer.media)}
+        media={composer.media}
+        formats={formats}
+        onFormat={composer.setFormat}
         onChange={(next) => update((s) => ({ ...s, platforms: next }))}
       />
+
+      <FormatFields composer={composer} urls={urls} onError={onError} />
 
       <div className="grid gap-4 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <Field label="Goes live" icon={<CalendarDays size={16} />} suffix="ET">
@@ -366,7 +398,9 @@ function MediaPicker({
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: stepTo(items.map((i) => i.key)) }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: stepTo(items.map((i) => i.key)),
+    }),
   );
 
   const add = (files: FileList | File[] | null) => {
@@ -380,12 +414,13 @@ function MediaPicker({
     add(e.dataTransfer.files);
   };
   const onDragEnd = ({ active, over: target }: DragEndEvent) => {
+    keyboardSlot.at = null;
     if (!target) return;
     const from = items.findIndex((i) => i.key === active.id);
     const to = items.findIndex((i) => i.key === target.id);
     if (from !== -1 && to !== -1) composer.reorder(from, to);
   };
-  const full = items.length >= 10 || items[0]?.type === "video";
+  const full = items.length >= MAX_IMAGES || (!!items[0] && items[0].type !== "image");
 
   return (
     <div>
@@ -430,18 +465,22 @@ function MediaPicker({
         </span>
         <span className="min-w-0">
           <span className="block text-body-sm">
-            Drop images or a video, or{" "}
+            Drop images, a video or a PDF, or{" "}
             <span className="font-medium underline underline-offset-2">browse</span>
           </span>
           <span className="block text-small text-muted">
-            PNG, JPG or MP4 up to 50 MB. Several images make a carousel.
+            PNG, JPG, MP4 up to 50 MB, PDF up to 20 MB. Several images make a carousel.
           </span>
         </span>
       </button>
 
       {items.length > 0 && (
         <>
-          <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+          <DndContext
+            sensors={sensors}
+            onDragEnd={onDragEnd}
+            onDragCancel={() => (keyboardSlot.at = null)}
+          >
             <ol
               aria-labelledby="media-label"
               className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-5 md:grid-cols-7"
@@ -478,27 +517,27 @@ function MediaPicker({
   );
 }
 
-/** Keyboard reorder: each arrow press moves the picked-up thumbnail onto the next or previous one. */
+/**
+ * Keyboard reorder: each arrow press moves the picked-up thumbnail onto the next or previous slot. The slot is
+ * counted here, not read back from the layout, so quick presses never get lost (11 Dec: the second of two quick
+ * presses was sometimes measured before the first had moved the thumbnail).
+ */
+/** The slot the picked-up thumbnail is over during a keyboard move (one drag at a time on the page). */
+const keyboardSlot: { at: number | null } = { at: null };
+
 function stepTo(keys: string[]): KeyboardCoordinateGetter {
-  return (event, { context: { active, collisionRect, droppableRects } }) => {
+  return (event, { context: { active, droppableRects } }) => {
     const dir = ["ArrowRight", "ArrowDown"].includes(event.code)
       ? 1
       : ["ArrowLeft", "ArrowUp"].includes(event.code)
         ? -1
         : 0;
-    if (!dir || !active || !collisionRect) return undefined;
+    if (!dir || !active) return undefined;
     event.preventDefault();
-    // Where it is now: the thumbnail slot nearest to it.
-    let at = keys.indexOf(String(active.id));
-    let best = Infinity;
-    keys.forEach((key, i) => {
-      const r = droppableRects.get(key);
-      if (!r) return;
-      const d = Math.hypot(r.left - collisionRect.left, r.top - collisionRect.top);
-      if (d < best) [best, at] = [d, i];
-    });
-    const next = keys[Math.min(keys.length - 1, Math.max(0, at + dir))];
-    const rect = next ? droppableRects.get(next) : undefined;
+    const at = keyboardSlot.at ?? keys.indexOf(String(active.id));
+    const next = Math.min(keys.length - 1, Math.max(0, at + dir));
+    keyboardSlot.at = next;
+    const rect = droppableRects.get(keys[next]);
     return rect ? { x: rect.left, y: rect.top } : undefined;
   };
 }
@@ -524,7 +563,7 @@ function Thumb({
     id: item.key,
   });
   const { setNodeRef: dropRef, isOver } = useDroppable({ id: item.key });
-  const name = `${item.type === "video" ? "Video" : `Image ${index + 1}`}${index === 0 && item.type === "image" ? ", cover" : ""}`;
+  const name = `${item.type === "video" ? "Video" : item.type === "pdf" ? "Document" : `Image ${index + 1}`}${index === 0 && item.type === "image" ? ", cover" : ""}`;
   const style = transform
     ? { transform: `translate(${transform.x}px, ${transform.y}px)`, zIndex: 10 }
     : undefined;
@@ -546,7 +585,15 @@ function Thumb({
           index === 0 ? "outline-2 outline-ink" : ""
         } ${isDragging ? "cursor-grabbing opacity-80 shadow-md" : ""}`}
       >
-        {url &&
+        {item.type === "pdf" ? (
+          <span className="flex size-full flex-col items-center justify-center gap-1 p-1 text-center text-muted-strong">
+            <FileText size={20} aria-hidden="true" />
+            <span className="text-small">
+              {item.pages ? `${item.pages} ${item.pages === 1 ? "page" : "pages"}` : "PDF"}
+            </span>
+          </span>
+        ) : (
+          url &&
           (item.type === "video" ? (
             <video
               src={`${url}#t=0.1`}
@@ -557,7 +604,8 @@ function Thumb({
             />
           ) : (
             <img src={url} alt="" draggable={false} className="size-full object-cover" />
-          ))}
+          ))
+        )}
         <span className="absolute top-1 left-1 inline-flex size-5 items-center justify-center rounded-xs bg-surface font-mono text-label text-ink">
           {index + 1}
         </span>

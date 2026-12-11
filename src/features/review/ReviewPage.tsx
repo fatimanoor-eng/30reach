@@ -15,9 +15,10 @@ import { AllPostsDrawer } from "./AllPostsDrawer";
 import { Composer } from "./Composer";
 import type { PreviewMedia } from "./identity";
 import { type ReviewPost, useMediaUrls, useReviewLinks, useReviewPosts } from "./review-api";
+import { domainOf, normalizeUrl } from "./review-formats";
 import { etToIso } from "./review-rules";
 import { ReviewPreview } from "./ReviewPreview";
-import { useComposer } from "./use-composer";
+import { type ComposerItem, useComposer } from "./use-composer";
 
 const DESCRIPTION = "Upload a post, see it the way people will, then send it to the client.";
 
@@ -47,21 +48,26 @@ export function ReviewPage() {
 
   const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
   const paths = useMemo(() => {
-    const out = state.items.filter((i) => !i.localUrl).map((i) => i.path);
+    const out = [...state.items, ...state.thread.flatMap((p) => p.items)]
+      .filter((i) => !i.localUrl)
+      .map((i) => i.path);
     for (const p of allPosts) if (p.media[0]) out.push(p.media[0].path);
     return out;
-  }, [state.items, allPosts]);
+  }, [state.items, state.thread, allPosts]);
   const urls = useMediaUrls(paths);
 
-  const media: PreviewMedia[] = state.items
-    .filter((i) => !i.error)
-    .map((i) => ({
-      key: i.key,
-      type: i.type,
-      url: i.localUrl ?? urls.data?.get(i.path) ?? null,
-      width: i.width,
-      height: i.height,
-    }));
+  const toPreview = (items: ComposerItem[]): PreviewMedia[] =>
+    items
+      .filter((i) => !i.error)
+      .map((i) => ({
+        key: i.key,
+        type: i.type,
+        url: i.localUrl ?? urls.data?.get(i.path) ?? null,
+        width: i.width,
+        height: i.height,
+        pages: i.pages,
+      }));
+  const media = toPreview(state.items);
   const others: PreviewMedia[] = state.linkId
     ? allPosts
         .filter((p) => p.review_link_id === state.linkId && p.id !== state.postId && p.media[0])
@@ -156,11 +162,28 @@ export function ReviewPage() {
           onError={(messages) => showError(messages.join(" "))}
         />
         <ReviewPreview
+          // A new or opened post starts on its first platform's feed, the same way every time.
+          key={state.postId}
           platforms={composer.platforms}
+          formats={composer.formats}
           caption={state.caption}
+          captions={state.captions}
+          onCaption={composer.setPlatformCaption}
           media={media}
           others={others}
           goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
+          poll={state.poll}
+          thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
+          link={
+            normalizeUrl(state.link.input)
+              ? (state.link.card ?? {
+                  url: normalizeUrl(state.link.input)!,
+                  domain: domainOf(normalizeUrl(state.link.input)!),
+                  title: null,
+                  image: null,
+                })
+              : null
+          }
         />
       </div>
 

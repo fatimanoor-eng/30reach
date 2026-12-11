@@ -57,3 +57,14 @@ export async function prepareVideo(file: File): Promise<Prepared> {
     URL.revokeObjectURL(url);
   }
 }
+
+/** A PDF as it is (≤ 20 MB), with its page count and first page's shape, read with pdf.js (loaded now). */
+export async function preparePdf(file: File): Promise<Prepared & { pages: number | null }> {
+  try {
+    const { readPdf } = await import("./pdf");
+    const { pages, width, height } = await readPdf(file);
+    return { blob: file, width, height, pages };
+  } catch {
+    throw new Error(`${file.name} couldn’t be read as a PDF.`);
+  }
+}

@@ -12,15 +12,14 @@ import {
   isoToEt,
   JPEG_QUALITY,
   MAX_IMAGE_SIDE,
+  MAX_PDF_BYTES,
   MAX_VIDEO_BYTES,
   mediaSummary,
   moveItem,
   nextMediaNumber,
-  normalizePlatforms,
   overLimit,
   overLine,
   ratioLabel,
-  reviewChecks,
   savedAgo,
   splitAtLimit,
   strictestLimit,
@@ -29,6 +28,7 @@ import {
 
 const img = (name = "a.png", size = 1000) => ({ name, type: "image/png", size });
 const vid = (name = "a.mp4", size = 1000) => ({ name, type: "video/mp4", size });
+const pdf = (name = "a.pdf", size = 1000) => ({ name, type: "application/pdf", size });
 
 describe("caption limits", () => {
   it("counts emoji as one character", () => {
@@ -86,40 +86,50 @@ it("marks hashtags", () => {
 });
 
 describe("adding media", () => {
-  it("accepts images up to 10", () => {
+  it("accepts images up to 20", () => {
     const r = checkAdd(
       [],
-      Array.from({ length: 12 }, (_, i) => img(`${i}.png`)),
+      Array.from({ length: 22 }, (_, i) => img(`${i}.png`)),
     );
-    expect(r.accept).toHaveLength(10);
-    expect(r.errors[0]).toMatch(/up to 10 images, so 2/);
+    expect(r.accept).toHaveLength(20);
+    expect(r.errors[0]).toMatch(/up to 20 images, so 2/);
   });
   it("refuses a full carousel", () => {
-    const existing = Array.from({ length: 10 }, () => ({ type: "image" as const }));
+    const existing = Array.from({ length: 20 }, () => ({ type: "image" as const }));
     expect(checkAdd(existing, [img()]).accept).toHaveLength(0);
   });
-  it("refuses unknown types and big videos", () => {
+  it("refuses unknown types, big videos and big PDFs", () => {
     const r = checkAdd(
       [],
-      [{ name: "a.gif", type: "image/gif", size: 1 }, vid("big.mp4", MAX_VIDEO_BYTES + 1)],
+      [
+        { name: "a.gif", type: "image/gif", size: 1 },
+        vid("big.mp4", MAX_VIDEO_BYTES + 1),
+        pdf("deck.pdf", MAX_PDF_BYTES + 1),
+      ],
     );
     expect(r.accept).toHaveLength(0);
-    expect(r.errors).toHaveLength(2);
+    expect(r.errors).toHaveLength(3);
     expect(r.errors[1]).toMatch(/big\.mp4 is 51 MB/);
+    expect(r.errors[2]).toMatch(/deck\.pdf is 21 MB\. PDFs can be up to 20 MB/);
   });
-  it("accepts a .mov with no type", () => {
+  it("accepts a .mov or .pdf with no type", () => {
     expect(checkAdd([], [{ name: "clip.MOV", type: "", size: 10 }]).accept[0].type).toBe("video");
+    expect(checkAdd([], [{ name: "deck.PDF", type: "", size: 10 }]).accept[0].type).toBe("pdf");
   });
-  it("never mixes images and a video", () => {
+  it("never mixes images, a video and a PDF", () => {
     expect(checkAdd([{ type: "image" }], [vid()]).accept).toHaveLength(0);
     expect(checkAdd([{ type: "video" }], [img()]).accept).toHaveLength(0);
+    expect(checkAdd([{ type: "pdf" }], [img()]).accept).toHaveLength(0);
+    expect(checkAdd([{ type: "image" }], [pdf()]).accept).toHaveLength(0);
     expect(checkAdd([{ type: "video" }], [vid()]).errors).toEqual(["One video per post."]);
+    expect(checkAdd([{ type: "pdf" }], [pdf()]).errors).toEqual(["One PDF per post."]);
     const both = checkAdd([], [img(), vid()]);
     expect(both.accept.map((a) => a.type)).toEqual(["image"]);
-    expect(both.errors[0]).toMatch(/not both/);
+    expect(both.errors[0]).toMatch(/not a mix/);
   });
-  it("accepts one video", () => {
+  it("accepts one video or one PDF", () => {
     expect(checkAdd([], [vid()]).accept).toHaveLength(1);
+    expect(checkAdd([], [pdf()]).accept.map((a) => a.type)).toEqual(["pdf"]);
   });
 });
 
@@ -129,13 +139,8 @@ describe("media helpers", () => {
     expect(mediaSummary([{ type: "image" }])).toBe("1 image");
     expect(mediaSummary([{ type: "image" }, { type: "image" }])).toBe("2 images · carousel");
     expect(mediaSummary([{ type: "video" }])).toBe("1 video");
-  });
-  it("drops TikTok without a video", () => {
-    expect(normalizePlatforms(["tiktok", "x", "instagram"], [{ type: "image" }])).toEqual([
-      "instagram",
-      "x",
-    ]);
-    expect(normalizePlatforms(["tiktok"], [{ type: "video" }])).toEqual(["tiktok"]);
+    expect(mediaSummary([{ type: "pdf", pages: 12 }])).toBe("PDF · 12 pages");
+    expect(mediaSummary([{ type: "pdf" }])).toBe("1 PDF");
   });
   it("moves items", () => {
     expect(moveItem(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
@@ -150,65 +155,6 @@ describe("media helpers", () => {
     expect(ratioLabel(1080, 1920)).toBe("9:16");
     expect(ratioLabel(1000, 1000)).toBe("1:1");
     expect(ratioLabel(1000, 700)).toBe("1.43:1");
-  });
-});
-
-describe("the three checks", () => {
-  const four = ["instagram", "facebook", "x", "linkedin"] as const;
-  const carousel = Array.from({ length: 6 }, () => ({
-    type: "image" as const,
-    width: 1080,
-    height: 1350,
-  }));
-  it("matches the design's happy case", () => {
-    expect(
-      reviewChecks({
-        caption: "Hello",
-        platforms: ["instagram", "facebook", "linkedin"],
-        media: carousel,
-      }),
-    ).toEqual([
-      { id: "caption", ok: true, label: "Caption fits on all 3" },
-      { id: "cover", ok: true, label: "Cover is 4:5" },
-      { id: "slides", ok: true, label: "6 of 10 slides" },
-    ]);
-  });
-  it("flags long captions, wrong covers and X's 4-image cap", () => {
-    const checks = reviewChecks({
-      caption: "a".repeat(300),
-      platforms: [...four],
-      media: [{ type: "image", width: 1000, height: 1000 }, ...carousel],
-    });
-    expect(checks[0]).toEqual({ id: "caption", ok: false, label: "Caption too long for X" });
-    expect(checks[1]).toEqual({
-      id: "cover",
-      ok: false,
-      label: "Cover is 1:1, 4:5 fills the screen",
-    });
-    expect(checks[2]).toEqual({ id: "slides", ok: false, label: "X shows 4 of 7 images" });
-  });
-  it("is neutral with nothing to check", () => {
-    expect(reviewChecks({ caption: "", platforms: [], media: [] }).map((c) => c.ok)).toEqual([
-      null,
-      null,
-      null,
-    ]);
-  });
-  it("wants 9:16 for TikTok and unknown sizes stay neutral", () => {
-    expect(
-      reviewChecks({
-        caption: "",
-        platforms: ["tiktok"],
-        media: [{ type: "video", width: 1080, height: 1920 }],
-      })[1],
-    ).toEqual({ id: "cover", ok: true, label: "Video is 9:16" });
-    expect(
-      reviewChecks({
-        caption: "",
-        platforms: ["tiktok"],
-        media: [{ type: "video", width: null, height: null }],
-      })[1].ok,
-    ).toBeNull();
   });
 });
 
