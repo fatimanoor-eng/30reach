@@ -92,7 +92,7 @@ export function useLastPulls(enabled = true) {
   });
 }
 
-/** Links inside the current client: path("/ideas?idea=1") → "/c/obu-health/ideas?idea=1". */
+/** Links inside the current client: path("/ideas?idea=1") → "/c/acme-studio/ideas?idea=1". */
 export function useClientPath() {
   const slug = useClientSlug();
   return useCallback((path: string) => (slug ? clientPath(slug, path) : path), [slug]);

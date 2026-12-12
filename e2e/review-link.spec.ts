@@ -431,6 +431,33 @@ test.describe("Review link (client)", () => {
     await client.context().close();
   });
 
+  test("a working link with nothing in review yet says so, with Blip", async ({
+    browser,
+  }, info) => {
+    const db = freshDb();
+    // One draft on the link: drafts never reach the client.
+    db.posts = [
+      post("p-9", "Still a draft", "2026-12-20T17:00:00.000Z", "blue", { status: "draft" }),
+    ];
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    await expect(client.getByRole("heading", { name: "Nothing to review yet" })).toBeVisible();
+    await expect(client.getByText("We’ll add posts here soon.")).toBeVisible();
+    await expect(
+      client.getByRole("heading", { level: 1, name: /^OBU · Week 4( for OBU Health)?$/ }),
+    ).toBeAttached();
+    await expect(
+      client.locator("main").getByText("OBU · Week 4", { exact: true }).last(),
+    ).toBeVisible();
+    await expect(client.getByText("Private link · valid until")).toBeVisible();
+    await expect(client.getByText("Still a draft")).toHaveCount(0);
+    await expect(client.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+    await expect(client.getByText(/approved/)).toHaveCount(0);
+    await noSidewaysScroll(client);
+    await expect(client).toHaveScreenshot("client-empty.png");
+    await client.context().close();
+  });
+
   test("the team revokes a link, then makes a new one", async ({ page }) => {
     const db = freshDb();
     await stubTeam(page, db);

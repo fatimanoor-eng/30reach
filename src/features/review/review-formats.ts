@@ -343,7 +343,7 @@ export function normalizeUrl(input: string): string | null {
   }
 }
 
-/** "https://www.obuhealth.com/a" → "obuhealth.com". */
+/** "https://www.example.com/a" → "example.com". */
 export const domainOf = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "");

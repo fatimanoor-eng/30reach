@@ -218,7 +218,7 @@ export function FeedMock({
 const platformName = (p: string | null | undefined) =>
   p === "facebook" ? "Facebook" : p === "x" ? "X" : "LinkedIn";
 
-/** "OBU Health" → "obuhealth" (a stand-in handle for the mock). */
+/** "Acme Studio" → "acmestudio" (a stand-in handle for the mock). */
 const handleOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "") || "brand";
 
 /** The post, swiped (or tapped through) slide by slide. */

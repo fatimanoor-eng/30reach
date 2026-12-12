@@ -394,7 +394,7 @@ function NewLinkDialog({
           value={name}
           autoFocus
           maxLength={80}
-          placeholder="OBU · Week 3"
+          placeholder="e.g. Week 1 or December posts"
           onChange={(e) => {
             setName(e.target.value);
             setError(null);

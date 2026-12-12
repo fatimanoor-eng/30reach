@@ -29,7 +29,7 @@ export function toCsv<T>(rows: T[], columns: CsvColumn<T>[]): string {
   return `${BOM}${lines.join("\r\n")}\r\n`;
 }
 
-/** "30reach-obu-health-posts-2026-11-20.csv" */
+/** "30reach-acme-studio-posts-2026-11-20.csv" */
 export function csvFileName(clientName: string, what: string, today: string): string {
   const slug = clientName
     .toLowerCase()

@@ -10,7 +10,7 @@ import { useRestoreClient } from "./useRestoreClient";
 
 export type ClientOwner = Pick<ClientSummary, "id" | "slug" | "name" | "archived_at">;
 
-/** "Open OBU Health" (active) or "Restore OBU Health" (archived). */
+/** "Open Acme Studio" (active) or "Restore Acme Studio" (archived). */
 function OwnerAction({ client, onLeave }: { client: ClientOwner; onLeave?: () => void }) {
   const { restore, pendingId, failed } = useRestoreClient(onLeave);
   if (!client.archived_at)

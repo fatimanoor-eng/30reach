@@ -200,7 +200,7 @@ export function layoutVisual(v: Visual, measure: Measure): Drawing {
       );
   };
 
-  /** "obu · 1/5" at the bottom (inner slides, photo posts). */
+  /** "acme · 1/5" at the bottom (inner slides, photo posts). */
   const footer = () => {
     const page = s.total && s.total > 1 ? `${s.index ?? 1}/${s.total}` : null;
     label(v.brand.name, pad, H - padB - smallSize * 1.2, c.fg, "brand", "start", inner / 2);

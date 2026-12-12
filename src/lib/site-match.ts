@@ -89,7 +89,7 @@ function within(a: string, b: string, max: number): boolean {
   return prev[b.length] <= max;
 }
 
-/** Same once tidied ("OBU Health" = "obu-health, inc."), or a slip of a letter or two in a longer name. */
+/** Same once tidied ("Acme Studio" = "acme-studio, inc."), or a slip of a letter or two in a longer name. */
 export function namesMatch(a: string, b: string): boolean {
   const x = nameKey(a).replace(/ /g, "");
   const y = nameKey(b).replace(/ /g, "");

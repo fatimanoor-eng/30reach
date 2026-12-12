@@ -39,7 +39,7 @@ export function unprefixed(stem: string): string {
 
 /**
  * A name as people write it: typed in lower case → capitalised ("northwind" → "Northwind", "smile direct" → "Smile
- * Direct"); anything with a capital letter is kept as typed ("LifeMD", "OBU").
+ * Direct"); anything with a capital letter is kept as typed ("LifeMD", "IBM").
  */
 export function displayName(raw: string): string {
   const t = raw.trim().replace(/\s+/g, " ");

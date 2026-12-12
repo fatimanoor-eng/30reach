@@ -90,6 +90,6 @@ export function dnaMarkdown(
   return out.join("\n");
 }
 
-/** "30reach-obu-health-design-dna.md" */
+/** "30reach-acme-studio-design-dna.md" */
 export const dnaFileName = (slug: string | undefined) =>
   `30reach-${(slug || "client").replace(/[^a-z0-9-]+/gi, "-").toLowerCase()}-design-dna.md`;

@@ -28,7 +28,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/more/, "More"],
 ];
 
-/** "/c/obu/studio/posts" → "Posts"; a page we don't name → "Back". */
+/** "/c/acme-studio/studio/posts" → "Posts"; a page we don't name → "Back". */
 export function pageName(pathname: string): string {
   const p = appPathOf(pathname);
   return NAMES.find(([re]) => re.test(p))?.[1] ?? "Back";

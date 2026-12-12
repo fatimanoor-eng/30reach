@@ -1657,7 +1657,7 @@ export function validateLightAnswer(raw: unknown, labels: string[] = []): AskCha
 /** A general-knowledge answer: 2–3 sentences. */
 export const GENERAL_CHARS = 420;
 
-/** "For OBU Health: try a weekly Q&A 🎯" → "Try a weekly Q&A" (the text saved as an AI idea). */
+/** "For Acme Studio: try a weekly Q&A 🎯" → "Try a weekly Q&A" (the text saved as an AI idea). */
 export function ideaFromAnswer(forClient: string, clientName: string): string {
   const prefix = new RegExp(
     `^for\\s+${clientName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[:,-]\\s*`,

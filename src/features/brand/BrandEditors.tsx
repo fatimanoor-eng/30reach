@@ -115,7 +115,7 @@ export function EditVoiceDrawer({
             maxLength={LIMITS.description}
             value={form.description}
             onChange={(e) => set("description")(e.target.value)}
-            placeholder="Warm and straight-talking. Medically careful, never preachy."
+            placeholder="e.g. Warm and plain-spoken. Confident, never pushy."
             className={`${area} min-h-24`}
           />
         </div>
@@ -123,21 +123,21 @@ export function EditVoiceDrawer({
           label="In three words"
           value={form.traits}
           onChange={(e) => set("traits")(e.target.value)}
-          placeholder="Warm, Straight-talking, Medically careful"
+          placeholder="e.g. Warm, Plain-spoken, Confident"
           message="Separate with commas. Up to 5."
         />
         <TextField
           label="Words we use"
           value={form.use}
           onChange={(e) => set("use")(e.target.value)}
-          placeholder="plan, clinician, real, support"
+          placeholder="e.g. simple, real, together"
           message="Separate with commas."
         />
         <TextField
           label="Words we avoid"
           value={form.avoid}
           onChange={(e) => set("avoid")(e.target.value)}
-          placeholder="miracle, quick fix, guaranteed"
+          placeholder="e.g. miracle, quick fix, guaranteed"
           message="Separate with commas."
         />
         <div>
@@ -248,14 +248,14 @@ export function EditPillarsDrawer({
               value={r.name}
               maxLength={LIMITS.pillarName}
               onChange={(e) => update(r.key, { name: e.target.value })}
-              placeholder="Myth-busting"
+              placeholder="e.g. Behind the scenes"
             />
             <TextField
               label="What it covers"
               value={r.description}
               maxLength={LIMITS.pillarDescription}
               onChange={(e) => update(r.key, { description: e.target.value })}
-              placeholder="Clearing up myths with clinicians."
+              placeholder="e.g. How things are made, and the people who make them."
             />
           </li>
         ))}

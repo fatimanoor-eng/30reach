@@ -29,7 +29,7 @@ export type IdentityFor = (platform: ReviewPlatform) => Identity;
 /** Who posts, per platform. The Review page and the client's review link each provide it. */
 export const IdentityContext = createContext<IdentityFor | null>(null);
 
-/** "OBU Health" → "obuhealth" (when the client has no handle saved for the platform). */
+/** "Acme Studio" → "acmestudio" (when the client has no handle saved for the platform). */
 export const handleFrom = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "") || "brand";
 

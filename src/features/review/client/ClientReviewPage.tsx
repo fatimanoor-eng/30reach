@@ -10,6 +10,8 @@ import { Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { Avatar } from "../../../components/Avatar";
+import { Card } from "../../../components/Card";
+import { EmptyState } from "../../../components/EmptyState";
 import { LoadError } from "../../../components/LoadError";
 import { ResponsiveDialog } from "../../../components/ResponsiveDialog";
 import { SkeletonCard } from "../../../components/Skeleton";
@@ -156,7 +158,8 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
       linkName={data.link.name}
       expiresAt={data.link.expires_at}
       name={name}
-      progress={progress.label}
+      // No posts, no "0 of 0 approved".
+      progress={posts.length ? progress.label : ""}
       wide={wide}
     />
   );
@@ -166,11 +169,16 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
       <div className="min-h-dvh bg-bg text-ink">
         {header}
         {posts.length === 0 ? (
-          <main className="mx-auto max-w-140 px-4 py-16 text-center">
-            <h1 className="text-heading">{data.link.name}</h1>
-            <p className="mt-3 text-body-sm text-muted">
-              There are no posts on this link yet. The team will add them soon.
-            </p>
+          // The link works, there's just nothing in review on it yet.
+          <main className="mx-auto max-w-140 px-4 py-10 md:py-16">
+            {wide && <h1 className="sr-only">{data.link.name}</h1>}
+            <Card>
+              <EmptyState
+                label={data.link.name}
+                title="Nothing to review yet"
+                text="We’ll add posts here soon."
+              />
+            </Card>
           </main>
         ) : wide ? (
           <main className="mx-auto grid max-w-360 grid-cols-[22.5rem_minmax(0,1fr)] items-start gap-7 px-8 py-7">
@@ -280,7 +288,9 @@ function TopBar({
               {linkName} for {clientName}
             </h1>
           </div>
-          <p className="shrink-0 pt-0.5 text-small font-medium text-fresh">{progress}</p>
+          {progress && (
+            <p className="shrink-0 pt-0.5 text-small font-medium text-fresh">{progress}</p>
+          )}
         </div>
         <p className="mx-auto mt-2 flex max-w-140 items-center gap-1.5 text-small text-muted">
           <Lock size={12} aria-hidden="true" />

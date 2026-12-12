@@ -106,7 +106,7 @@ export function useReviewPosts(clientId: string | undefined) {
   });
 }
 
-/** "New link…": a name such as "OBU · Week 3"; names are unique per client (case ignored). */
+/** "New link…": a name such as "Week 1" or "December posts"; names are unique per client (case ignored). */
 export function useCreateLink(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({

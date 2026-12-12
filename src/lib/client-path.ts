@@ -26,12 +26,12 @@ export type ClientSummary = {
 
 const PREFIX = /^\/c\/([^/?#]+)/;
 
-/** "/calendar?date=…" for client "obu-health" → "/c/obu-health/calendar?date=…". */
+/** "/calendar?date=…" for client "acme-studio" → "/c/acme-studio/calendar?date=…". */
 export function clientPath(slug: string, path: string): string {
   return `/c/${encodeURIComponent(slug)}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-/** The page part of a pathname: "/c/obu-health/ideas" → "/ideas"; "/ideas" stays "/ideas". */
+/** The page part of a pathname: "/c/acme-studio/ideas" → "/ideas"; "/ideas" stays "/ideas". */
 export function appPathOf(pathname: string): string {
   return pathname.replace(PREFIX, "") || "/";
 }
