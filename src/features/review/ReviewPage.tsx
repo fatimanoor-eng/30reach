@@ -1,7 +1,8 @@
 // Review, Part 1 (10 Dec 2026, Figma 22d "Review · add a post", 22e "Review · three preview views"): upload a
-// post, see it the way people will on each platform, and add it to a review link. Team only; the public link for
-// the client ("Copy review link") is Part 2. The open post is in the URL (?post=id).
-// Desktop: composer left, preview right. Below 1200 px the preview goes under the composer.
+// post, see it the way people will on each platform, and add it to a review link. The open post is in the URL
+// (?post=id). Desktop: composer left, preview right. Below 1200 px the preview goes under the composer.
+// Part 2 (11 Dec): "Copy review link" and its menu (expiry, revoke, new link) in the header, the open post's
+// Feedback under the preview (the client's pins, resolve, reply), client status and unread counts in All posts.
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
@@ -14,7 +15,20 @@ import { useClient } from "../../lib/useClient";
 import { AllPostsDrawer } from "./AllPostsDrawer";
 import { Composer } from "./Composer";
 import type { PreviewMedia } from "./identity";
-import { type ReviewPost, useMediaUrls, useReviewLinks, useReviewPosts } from "./review-api";
+import { IdentityContext, useTeamIdentity } from "./identity";
+import {
+  type ReviewComment,
+  type ReviewPost,
+  useMarkRead,
+  useMediaUrls,
+  useReviewComments,
+  useReviewLinks,
+  useReviewPosts,
+  useReviewReads,
+} from "./review-api";
+import { ReviewLinkMenu } from "./ReviewLinkMenu";
+import { unreadCount } from "./review-share";
+import { TeamFeedback } from "./TeamFeedback";
 import { domainOf, normalizeUrl } from "./review-formats";
 import { etToIso } from "./review-rules";
 import { ReviewPreview } from "./ReviewPreview";
@@ -27,6 +41,10 @@ export function ReviewPage() {
   const clientId = client.data?.id;
   const links = useReviewLinks(clientId);
   const posts = useReviewPosts(clientId);
+  const comments = useReviewComments(clientId);
+  const reads = useReviewReads(!!clientId);
+  const markRead = useMarkRead();
+  const identity = useTeamIdentity();
   const composer = useComposer(clientId);
   const toast = useToast();
   const [params, setParams] = useSearchParams();
@@ -47,13 +65,36 @@ export function ReviewPage() {
   }, [wanted, posts.data, state.postId, load, setParams]);
 
   const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
+  const savedPost = allPosts.find((p) => p.id === state.postId && !state.isNew) ?? null;
   const paths = useMemo(() => {
     const out = [...state.items, ...state.thread.flatMap((p) => p.items)]
       .filter((i) => !i.localUrl)
       .map((i) => i.path);
     for (const p of allPosts) if (p.media[0]) out.push(p.media[0].path);
+    for (const m of savedPost?.media ?? []) out.push(m.path);
     return out;
-  }, [state.items, state.thread, allPosts]);
+  }, [state.items, state.thread, allPosts, savedPost]);
+
+  const commentRows = comments.data;
+  const commentsByPost = useMemo(() => {
+    const out = new Map<string, ReviewComment[]>();
+    for (const c of commentRows ?? []) out.set(c.post_id, [...(out.get(c.post_id) ?? []), c]);
+    return out;
+  }, [commentRows]);
+  const unread = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const [postId, list] of commentsByPost) {
+      const n = unreadCount(list, reads.data?.get(postId));
+      if (n) out.set(postId, n);
+    }
+    return out;
+  }, [commentsByPost, reads.data]);
+  // Opening a post (or a new client comment on the open one) marks its comments as seen, for me.
+  const openUnread = savedPost ? (unread.get(savedPost.id) ?? 0) : 0;
+  const { mutate: markSeen } = markRead;
+  useEffect(() => {
+    if (savedPost && openUnread > 0 && reads.data) markSeen(savedPost.id);
+  }, [savedPost, openUnread, reads.data, markSeen]);
   const urls = useMediaUrls(paths);
 
   const toPreview = (items: ComposerItem[]): PreviewMedia[] =>
@@ -113,10 +154,23 @@ export function ReviewPage() {
       title="Review"
       description={DESCRIPTION}
       actions={
-        <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
-          All posts
-          <span className="font-mono text-small text-muted">{allPosts.length}</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {clientId && links.data && (
+            <ReviewLinkMenu clientId={clientId} links={links.data} focusId={state.linkId} />
+          )}
+          <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
+            All posts
+            <span className="font-mono text-small text-muted">{allPosts.length}</span>
+            {unread.size > 0 && (
+              <span className="sr-only">
+                , {[...unread.values()].reduce((a, b) => a + b, 0)} unread comments
+              </span>
+            )}
+            {unread.size > 0 && (
+              <span aria-hidden="true" className="size-2 rounded-full bg-spark" />
+            )}
+          </Button>
+        </div>
       }
     />
   );
@@ -149,8 +203,15 @@ export function ReviewPage() {
       </>
     );
 
+  const savedMedia = (savedPost?.media ?? []).map((m) => ({
+    ...m,
+    key: m.path,
+    url: urls.data?.get(m.path) ?? null,
+  }));
+  const postComments = savedPost ? (commentsByPost.get(savedPost.id) ?? []) : [];
+
   return (
-    <>
+    <IdentityContext.Provider value={identity}>
       {header}
       <div className="grid items-stretch gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)]">
         <Composer
@@ -161,30 +222,41 @@ export function ReviewPage() {
           onSave={(status) => void save(status)}
           onError={(messages) => showError(messages.join(" "))}
         />
-        <ReviewPreview
-          // A new or opened post starts on its first platform's feed, the same way every time.
-          key={state.postId}
-          platforms={composer.platforms}
-          formats={composer.formats}
-          caption={state.caption}
-          captions={state.captions}
-          onCaption={composer.setPlatformCaption}
-          media={media}
-          others={others}
-          goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
-          poll={state.poll}
-          thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
-          link={
-            normalizeUrl(state.link.input)
-              ? (state.link.card ?? {
-                  url: normalizeUrl(state.link.input)!,
-                  domain: domainOf(normalizeUrl(state.link.input)!),
-                  title: null,
-                  image: null,
-                })
-              : null
-          }
-        />
+        <div className="flex min-w-0 flex-col gap-6">
+          <ReviewPreview
+            // A new or opened post starts on its first platform's feed, the same way every time.
+            key={state.postId}
+            platforms={composer.platforms}
+            formats={composer.formats}
+            caption={state.caption}
+            captions={state.captions}
+            onCaption={composer.setPlatformCaption}
+            media={media}
+            others={others}
+            goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
+            poll={state.poll}
+            thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
+            link={
+              normalizeUrl(state.link.input)
+                ? (state.link.card ?? {
+                    url: normalizeUrl(state.link.input)!,
+                    domain: domainOf(normalizeUrl(state.link.input)!),
+                    title: null,
+                    image: null,
+                  })
+                : null
+            }
+          />
+          {savedPost && (savedPost.status === "in_review" || postComments.length > 0) && (
+            <TeamFeedback
+              key={`feedback-${savedPost.id}`}
+              clientId={clientId}
+              post={savedPost}
+              comments={postComments}
+              media={savedMedia}
+            />
+          )}
+        </div>
       </div>
 
       <AllPostsDrawer
@@ -192,6 +264,7 @@ export function ReviewPage() {
         onClose={() => setDrawerOpen(false)}
         clientId={clientId}
         posts={allPosts}
+        unread={unread}
         links={links.data ?? []}
         urls={urls.data}
         currentId={state.postId}
@@ -232,6 +305,6 @@ export function ReviewPage() {
             });
         }}
       />
-    </>
+    </IdentityContext.Provider>
   );
 }

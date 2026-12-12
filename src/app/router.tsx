@@ -19,6 +19,7 @@ import { PostsPage } from "../features/studio/PostsPage";
 import { StudioNewPage } from "../features/studio/StudioNewPage";
 import { StudioPage } from "../features/studio/StudioPage";
 import { ReviewPage } from "../features/review/ReviewPage";
+import { ClientReviewPage } from "../features/review/client/ClientReviewPage";
 import { CompetitorsPage } from "../features/competitors/CompetitorsPage";
 import { SocialPage } from "../features/social/SocialPage";
 import { AppShell } from "./AppShell";
@@ -125,6 +126,8 @@ export const routes: RouteObject[] = [
   { path: "welcome", element: <WelcomePage /> },
   { path: "wrong-account", element: <WrongAccountPage /> },
   { path: "access-removed", element: <AccessRemovedPage /> },
+  // Review Part 2 (22a / 22b / 22c): the client's review link. No login, no app shell; the token is the key.
+  { path: "r/:token", element: <ClientReviewPage /> },
   // Protected
   { element: <RequireTeam />, children: appRoutes },
 ];

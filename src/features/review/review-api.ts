@@ -6,12 +6,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import type { Captions, Formats, LinkCard, Poll, ThreadPart } from "./review-formats";
+import type { ClientStatus } from "./review-share";
 import type { ReviewMedia, ReviewPlatform } from "./review-rules";
 
 export const REVIEW_BUCKET = "review-media";
 
-export type ReviewLink = { id: string; client_id: string; name: string; created_at: string };
+export type ReviewLink = {
+  id: string;
+  client_id: string;
+  name: string;
+  created_at: string;
+  /** Part 2: the client's link is /r/{share_token}; it works until expires_at, unless revoked. */
+  share_token: string;
+  expires_at: string;
+  revoked_at: string | null;
+};
 export type ReviewStatus = "draft" | "in_review";
+/** The client's answer on the review link (Part 2). */
+export type { ClientStatus };
 export type ReviewPost = {
   id: string;
   client_id: string;
@@ -26,12 +38,20 @@ export type ReviewPost = {
   poll: Poll | null;
   thread: ThreadPart<ReviewMedia>[];
   link: LinkCard | null;
+  /** Part 2: shown to the client in the list (empty = the caption's first line). */
+  title: string | null;
+  client_status: ClientStatus;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  /** Edited after the client approved it (back to waiting). */
+  changed_after_approval: boolean;
   created_at: string;
   updated_at: string;
 };
 
 const POST_COLUMNS =
-  "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, formats, captions, poll, thread, link, created_at, updated_at";
+  "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, formats, captions, poll, thread, link, title, client_status, decided_by_name, decided_at, changed_after_approval, created_at, updated_at";
+const LINK_COLUMNS = "id, client_id, name, created_at, share_token, expires_at, revoked_at";
 
 /** Rows saved before round 2 have no formats etc.: fill them in. */
 const withDefaults = (row: Partial<ReviewPost>): ReviewPost =>
@@ -42,6 +62,11 @@ const withDefaults = (row: Partial<ReviewPost>): ReviewPost =>
     poll: row.poll ?? null,
     thread: row.thread ?? [],
     link: row.link ?? null,
+    title: row.title ?? null,
+    client_status: row.client_status ?? "waiting",
+    decided_by_name: row.decided_by_name ?? null,
+    decided_at: row.decided_at ?? null,
+    changed_after_approval: row.changed_after_approval ?? false,
   }) as ReviewPost;
 
 export const reviewLinksKey = (clientId: string | undefined) => ["review_links", clientId] as const;
@@ -54,7 +79,7 @@ export function useReviewLinks(clientId: string | undefined) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("review_links")
-        .select("id, client_id, name, created_at")
+        .select(LINK_COLUMNS)
         .eq("client_id", clientId!)
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -67,6 +92,8 @@ export function useReviewPosts(clientId: string | undefined) {
   return useQuery({
     queryKey: reviewPostsKey(clientId),
     enabled: !!clientId,
+    // Part 2: the client approves and comments from their link; coming back to the tab shows it.
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("review_posts")
@@ -87,7 +114,7 @@ export function useCreateLink(clientId: string | undefined) {
       const { data, error } = await supabase
         .from("review_links")
         .insert({ id: crypto.randomUUID(), client_id: clientId, name: name.trim() })
-        .select("id, client_id, name, created_at")
+        .select(LINK_COLUMNS)
         .single();
       if (error)
         throw new Error(
@@ -119,6 +146,7 @@ export type PostDraft = Pick<
   | "poll"
   | "thread"
   | "link"
+  | "title"
 >;
 
 /** Save a post: insert the first time, update after. Files no longer in it are removed afterwards. */
@@ -263,4 +291,168 @@ export async function fetchLinkCard(url: string): Promise<LinkCard> {
   } catch {
     return { url, domain, title: null, image: null };
   }
+}
+
+// ───────────────────────────────────────────── Part 2: the client's review link (11 Dec)
+
+/** The address the client opens. */
+export const reviewUrl = (token: string, origin = window.location.origin) => `${origin}/r/${token}`;
+
+/** Change a link's expiry, or revoke it (revoked_at = now). */
+export function useUpdateLink(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      ...change
+    }: {
+      id: string;
+      expires_at?: string;
+      revoked_at?: string | null;
+    }): Promise<ReviewLink> => {
+      const { data, error } = await supabase
+        .from("review_links")
+        .update(change)
+        .eq("id", id)
+        .select(LINK_COLUMNS)
+        .single();
+      if (error) throw new Error("Couldn’t change the link. Try again.");
+      return data as ReviewLink;
+    },
+    onSuccess: (link) =>
+      queryClient.setQueryData<ReviewLink[]>(reviewLinksKey(clientId), (old) =>
+        (old ?? []).map((l) => (l.id === link.id ? link : l)),
+      ),
+  });
+}
+
+/** "New link": a new token and 30 more days; the old address stops working. */
+export function useNewToken(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await supabase.rpc("new_review_token", { p_link: id });
+      const row = (Array.isArray(data) ? data[0] : data) as
+        Pick<ReviewLink, "share_token" | "expires_at" | "revoked_at"> | undefined;
+      if (error || !row) throw new Error("Couldn’t make a new link. Try again.");
+      return { id, ...row };
+    },
+    onSuccess: (row) =>
+      queryClient.setQueryData<ReviewLink[]>(reviewLinksKey(clientId), (old) =>
+        (old ?? []).map((l) => (l.id === row.id ? { ...l, ...row } : l)),
+      ),
+  });
+}
+
+export type ReviewComment = {
+  id: string;
+  post_id: string;
+  author_name: string;
+  author_kind: "team" | "client";
+  body: string;
+  slide: number;
+  pin_x: number | null;
+  pin_y: number | null;
+  resolved_at: string | null;
+  created_at: string;
+};
+const COMMENT_COLUMNS =
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, resolved_at, created_at";
+
+export const reviewCommentsKey = (clientId: string | undefined) =>
+  ["review_comments", clientId] as const;
+
+/** Every comment on this client's posts, oldest first (the counts in All posts and the open post's thread). */
+export function useReviewComments(clientId: string | undefined) {
+  return useQuery({
+    queryKey: reviewCommentsKey(clientId),
+    enabled: !!clientId,
+    refetchOnWindowFocus: true,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("review_comments")
+        .select(COMMENT_COLUMNS)
+        .eq("client_id", clientId!)
+        .order("created_at");
+      if (error) throw error;
+      return ((data ?? []) as ReviewComment[]).map((c) => ({
+        ...c,
+        pin_x: c.pin_x == null ? null : Number(c.pin_x),
+        pin_y: c.pin_y == null ? null : Number(c.pin_y),
+      }));
+    },
+  });
+}
+
+/** The team's reply (signed in; author_kind team). */
+export function useAddTeamComment(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (c: { post_id: string; author_name: string; body: string }) => {
+      const { data, error } = await supabase
+        .from("review_comments")
+        .insert({ ...c, author_kind: "team" })
+        .select(COMMENT_COLUMNS)
+        .single();
+      if (error) throw new Error("Couldn’t send the reply. Try again.");
+      return data as ReviewComment;
+    },
+    onSuccess: (comment) =>
+      queryClient.setQueryData<ReviewComment[]>(reviewCommentsKey(clientId), (old) => [
+        ...(old ?? []),
+        comment,
+      ]),
+  });
+}
+
+/** Resolve (or reopen) a comment. */
+export function useResolveComment(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, resolved }: { id: string; resolved: boolean }) => {
+      const resolved_at = resolved ? new Date().toISOString() : null;
+      const { error } = await supabase.from("review_comments").update({ resolved_at }).eq("id", id);
+      if (error) throw new Error("Couldn’t change the comment. Try again.");
+      return { id, resolved_at };
+    },
+    onSuccess: ({ id, resolved_at }) =>
+      queryClient.setQueryData<ReviewComment[]>(reviewCommentsKey(clientId), (old) =>
+        (old ?? []).map((c) => (c.id === id ? { ...c, resolved_at } : c)),
+      ),
+  });
+}
+
+export const reviewReadsKey = ["review_reads"] as const;
+
+/** When I last opened each post: post id → ISO time (only mine; RLS). */
+export function useReviewReads(enabled: boolean) {
+  return useQuery({
+    queryKey: reviewReadsKey,
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("review_reads").select("post_id, seen_at");
+      if (error) throw error;
+      return new Map(
+        ((data ?? []) as { post_id: string; seen_at: string }[]).map((r) => [r.post_id, r.seen_at]),
+      );
+    },
+  });
+}
+
+/** I've seen this post's comments (opening it). A failure only leaves the count up, so it isn't shown. */
+export function useMarkRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (postId: string) => {
+      const seen_at = new Date().toISOString();
+      await supabase
+        .from("review_reads")
+        .upsert({ post_id: postId, seen_at }, { onConflict: "user_id,post_id" });
+      return { postId, seen_at };
+    },
+    onMutate: (postId) =>
+      queryClient.setQueryData<Map<string, string>>(reviewReadsKey, (old) =>
+        new Map(old ?? []).set(postId, new Date().toISOString()),
+      ),
+  });
 }

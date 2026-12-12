@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import {
+  byGoLive,
+  cleanName,
+  cleanPin,
+  linkOpen,
+  mediaPaths,
+  overLimit,
+  parseRequest,
+  publicMedia,
+} from "./logic.ts";
+
+const TOKEN = "a".repeat(43);
+const POST = "3f2b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+
+describe("review-public requests", () => {
+  it("needs a token that looks like one", () => {
+    expect(parseRequest({ action: "load", token: TOKEN })).toEqual({
+      action: "load",
+      token: TOKEN,
+    });
+    for (const token of ["", "short", "a".repeat(42), `${"a".repeat(42)}!`, 12, null])
+      expect(parseRequest({ action: "load", token })).toEqual({
+        error: "bad_request",
+        field: "token",
+      });
+  });
+
+  it("reads a comment, with or without a pin", () => {
+    expect(
+      parseRequest({
+        action: "comment",
+        token: TOKEN,
+        post_id: POST,
+        name: "  Doug  ",
+        body: " Could it say “appetite”? ",
+        slide: 2,
+        pin_x: 41.234,
+        pin_y: 12,
+      }),
+    ).toEqual({
+      action: "comment",
+      token: TOKEN,
+      postId: POST,
+      name: "Doug",
+      body: "Could it say “appetite”?",
+      slide: 2,
+      pin: { x: 41.23, y: 12 },
+      trap: false,
+    });
+    const plain = parseRequest({
+      action: "comment",
+      token: TOKEN,
+      post_id: POST,
+      name: "D",
+      body: "Hi",
+    });
+    expect(plain).toMatchObject({ slide: 0, pin: null });
+  });
+
+  it("refuses bad comments", () => {
+    const base = { action: "comment", token: TOKEN, post_id: POST, name: "Doug", body: "Hi" };
+    expect(parseRequest({ ...base, post_id: "1" })).toMatchObject({ field: "post_id" });
+    expect(parseRequest({ ...base, name: "  " })).toMatchObject({ field: "name" });
+    expect(parseRequest({ ...base, name: "x".repeat(61) })).toMatchObject({ field: "name" });
+    expect(parseRequest({ ...base, body: "" })).toMatchObject({ field: "body" });
+    expect(parseRequest({ ...base, body: "x".repeat(2001) })).toMatchObject({ field: "body" });
+    expect(parseRequest({ ...base, slide: -1 })).toMatchObject({ field: "slide" });
+    expect(parseRequest({ ...base, slide: 1.5 })).toMatchObject({ field: "slide" });
+    expect(parseRequest({ ...base, pin_x: 120, pin_y: 3 })).toMatchObject({ field: "pin" });
+    expect(parseRequest({ ...base, pin_x: 20 })).toMatchObject({ field: "pin" });
+    expect(parseRequest({ ...base, action: "delete" })).toMatchObject({ field: "action" });
+  });
+
+  it("marks the hidden field", () => {
+    expect(
+      parseRequest({
+        action: "comment",
+        token: TOKEN,
+        post_id: POST,
+        name: "Bot",
+        body: "Buy now",
+        website: "http://spam.test",
+      }),
+    ).toMatchObject({ trap: true });
+  });
+
+  it("approves without a note, asks for changes only with one", () => {
+    const base = { action: "decide", token: TOKEN, post_id: POST, name: "Doug" };
+    expect(parseRequest({ ...base, decision: "approved" })).toMatchObject({
+      decision: "approved",
+      note: "",
+    });
+    expect(parseRequest({ ...base, decision: "changes" })).toMatchObject({ field: "note" });
+    expect(parseRequest({ ...base, decision: "changes", note: "   " })).toMatchObject({
+      field: "note",
+    });
+    expect(
+      parseRequest({
+        ...base,
+        decision: "changes",
+        note: "Say appetite",
+        slide: 1,
+        pin_x: 5,
+        pin_y: 6,
+      }),
+    ).toMatchObject({ decision: "changes", note: "Say appetite", slide: 1, pin: { x: 5, y: 6 } });
+    expect(parseRequest({ ...base, decision: "maybe" })).toMatchObject({ field: "decision" });
+  });
+});
+
+describe("review-public rules", () => {
+  const link = {
+    id: "l",
+    client_id: "c",
+    name: "OBU · Week 3",
+    expires_at: "2026-12-24T00:00:00Z",
+    revoked_at: null,
+  };
+  const now = Date.parse("2026-12-11T12:00:00Z");
+
+  it("opens a link until it is revoked or expires", () => {
+    expect(linkOpen(link, now)).toBe(true);
+    expect(linkOpen(null, now)).toBe(false);
+    expect(linkOpen({ ...link, revoked_at: "2026-12-10T00:00:00Z" }, now)).toBe(false);
+    expect(linkOpen(link, Date.parse("2026-12-24T00:00:00Z"))).toBe(false);
+  });
+
+  it("limits client comments to 10 a minute", () => {
+    expect(overLimit(9)).toBe(false);
+    expect(overLimit(10)).toBe(true);
+  });
+
+  it("cleans names and pins", () => {
+    expect(cleanName(" Doug   O ")).toBe("Doug O");
+    expect(cleanPin(null, null)).toBe(null);
+    expect(cleanPin(0, 100)).toEqual({ x: 0, y: 100 });
+    expect(cleanPin(Number.NaN, 2)).toBe(undefined);
+  });
+
+  it("gives files without their storage path", () => {
+    const m = { path: "c/p/1.jpg", type: "image" as const, width: 1080, height: 1350 };
+    expect(publicMedia(m, "p:0", new Map([["c/p/1.jpg", "https://signed"]]))).toEqual({
+      key: "p:0",
+      type: "image",
+      width: 1080,
+      height: 1350,
+      url: "https://signed",
+    });
+    expect(mediaPaths({ media: [m], thread: [{ media: [{ ...m, path: "c/p/2.jpg" }] }] })).toEqual([
+      "c/p/1.jpg",
+      "c/p/2.jpg",
+    ]);
+  });
+
+  it("orders posts by when they go live", () => {
+    const p = (goes_live_at: string | null, created_at: string) => ({ goes_live_at, created_at });
+    const list = [
+      p(null, "2026-12-01"),
+      p("2026-12-30", "2026-12-02"),
+      p("2026-12-28", "2026-12-05"),
+      p(null, "2026-11-30"),
+    ].sort(byGoLive);
+    expect(list.map((x) => x.goes_live_at ?? x.created_at)).toEqual([
+      "2026-12-28",
+      "2026-12-30",
+      "2026-11-30",
+      "2026-12-01",
+    ]);
+  });
+});

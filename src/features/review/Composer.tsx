@@ -19,12 +19,14 @@ import { type DragEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { Button } from "../../components/Button";
 import { ResponsiveDialog } from "../../components/ResponsiveDialog";
 import { TextField } from "../../components/TextField";
+import { Tooltip } from "../../components/Tooltip";
 import { FormatFields } from "./FormatFields";
 import { PlatformChips } from "./PlatformChips";
 import { type ReviewLink, useCreateLink } from "./review-api";
-import { formatProblem, mainCaptionPlatforms, normalizeUrl } from "./review-formats";
+import { mainCaptionPlatforms, normalizeUrl, saveBlockers } from "./review-formats";
 import {
   charCount,
+  firstLine,
   MAX_IMAGES,
   mediaSummary,
   overLimit,
@@ -33,6 +35,7 @@ import {
   savedAgo,
   strictestLimit,
 } from "./review-rules";
+import { TITLE_MAX } from "./review-share";
 import type { Composer as ComposerApi, ComposerItem } from "./use-composer";
 
 const ACCEPT =
@@ -61,7 +64,7 @@ export function Composer({
   const limit = strictestLimit(mainOn);
   const over = overLimit(state.caption, mainOn);
   const count = charCount(state.caption);
-  const problem = formatProblem({
+  const format = {
     platforms,
     caption: state.caption,
     captions: state.captions,
@@ -72,29 +75,21 @@ export function Composer({
     link: normalizeUrl(state.link.input)
       ? (state.link.card ?? { url: "", domain: "", title: null, image: null })
       : null,
-  });
+  };
   const hasContent =
     composer.media.length > 0 || !!state.caption.trim() || !!normalizeUrl(state.link.input);
   const [newLinkOpen, setNewLinkOpen] = useState(false);
 
-  const addReason = composer.uploading
-    ? "Wait for the uploads to finish."
-    : composer.failed
-      ? "Remove the files that didn’t upload first."
-      : !hasContent
-        ? "Add media or write a caption first."
-        : !platforms.length
-          ? composer.media.length
-            ? "Pick at least one platform."
-            : "Instagram and TikTok need media. Add some, or pick Facebook, X or LinkedIn for a text post."
-          : (problem ?? (!state.linkId ? "Pick a review link." : null));
-  const draftReason = composer.uploading
-    ? "Wait for the uploads to finish."
-    : composer.failed
-      ? "Remove the files that didn’t upload first."
-      : !hasContent
-        ? "Add media or write a caption first."
-        : null;
+  // Why the buttons are off, most important first: the first under them, all of them in a tooltip.
+  const blockers = saveBlockers({
+    uploading: composer.uploading,
+    failed: composer.failed,
+    hasContent,
+    ticked: state.platforms,
+    linkId: state.linkId,
+    format,
+  });
+  const reasonId = useId();
 
   return (
     <section
@@ -111,6 +106,29 @@ export function Composer({
       <MediaPicker composer={composer} urls={urls} onError={onError} />
 
       <hr className="border-line" />
+
+      <div>
+        <div className="mb-2.5 flex items-baseline justify-between gap-2">
+          <label htmlFor="review-title" className="text-body-sm font-medium">
+            Title <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <span className="font-mono text-small text-muted">
+            {Array.from(state.title).length} / {TITLE_MAX}
+          </span>
+        </div>
+        <input
+          id="review-title"
+          value={state.title}
+          onChange={(e) => update((s) => ({ ...s, title: e.target.value }))}
+          maxLength={TITLE_MAX}
+          aria-describedby="title-note"
+          placeholder={state.caption.trim() ? firstLine(state.caption, 60) : ""}
+          className="block min-h-11 w-full rounded-control border border-line bg-surface px-3.5 text-body outline-none placeholder:text-muted focus:border-ink"
+        />
+        <p id="title-note" className="mt-2.5 text-small text-muted">
+          The client sees it in the list. Empty: the caption’s first line.
+        </p>
+      </div>
 
       <div>
         <div className="mb-2.5 flex items-baseline justify-between gap-2">
@@ -215,25 +233,33 @@ export function Composer({
       </div>
 
       <div className="mt-auto flex flex-col gap-2.5 pt-2">
-        <div className="flex gap-3">
-          <Button
-            fullWidth
-            disabled={!!addReason || composer.saving}
-            onClick={() => onSave("in_review")}
-          >
-            Add to review link
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={!!draftReason || composer.saving}
-            onClick={() => onSave("draft")}
-          >
-            Save draft
-          </Button>
-        </div>
-        {(addReason || draftReason) && (
-          <p className="text-small text-muted">{draftReason ?? addReason}</p>
-        )}
+        <Tooltip
+          content={<ReasonList reasons={blockers.add} />}
+          enabled={blockers.add.length > 0}
+          className="w-full"
+        >
+          {() => (
+            <div className="flex w-full gap-3">
+              <Button
+                fullWidth
+                disabled={blockers.add.length > 0 || composer.saving}
+                aria-describedby={blockers.add.length ? reasonId : undefined}
+                onClick={() => onSave("in_review")}
+              >
+                Add to review link
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={blockers.draft.length > 0 || composer.saving}
+                aria-describedby={blockers.draft.length ? reasonId : undefined}
+                onClick={() => onSave("draft")}
+              >
+                Save draft
+              </Button>
+            </div>
+          )}
+        </Tooltip>
+        {blockers.add.length > 0 && <SaveReason id={reasonId} reasons={blockers.add} />}
       </div>
 
       <NewLinkDialog
@@ -655,5 +681,50 @@ function Thumb({
         </span>
       </button>
     </li>
+  );
+}
+
+/** Under the buttons: the first reason, then "+N more" (tap, hover or focus it for the whole list). */
+function SaveReason({ id, reasons }: { id: string; reasons: string[] }) {
+  const more = reasons.length - 1;
+  return (
+    <>
+      {/* What the buttons' aria-describedby reads: every reason, in one sentence. */}
+      <span id={id} hidden>
+        {reasons[0]}
+        {more > 0 ? `. Also: ${reasons.slice(1).join(". ")}.` : ""}
+      </span>
+      <div
+        className="flex flex-wrap items-center gap-x-1.5 text-small text-muted"
+        data-testid="save-reason"
+      >
+        <span>{reasons[0]}</span>
+        {more > 0 && (
+          <Tooltip content={<ReasonList reasons={reasons} />}>
+            {(tip) => (
+              <button
+                type="button"
+                aria-describedby={tip["aria-describedby"]}
+                onClick={tip.onToggle}
+                className="-my-3 inline-flex min-h-11 items-center font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink md:my-0 md:min-h-0"
+              >
+                +{more} more
+              </button>
+            )}
+          </Tooltip>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Every reason, one per line (inside a tooltip, so spans rather than a list). */
+function ReasonList({ reasons }: { reasons: string[] }) {
+  return (
+    <span className="flex flex-col gap-0.5" data-testid="save-reasons">
+      {reasons.map((r) => (
+        <span key={r}>· {r}</span>
+      ))}
+    </span>
   );
 }

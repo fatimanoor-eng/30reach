@@ -3,7 +3,8 @@ import {
   autoFormat,
   captionFor,
   FORMATS,
-  formatProblem,
+  formatProblems,
+  saveBlockers,
   formatReason,
   mainCaptionPlatforms,
   normalizePlatforms,
@@ -353,25 +354,96 @@ describe("what blocks “Add to review link”", () => {
     media: NONE,
   };
   it("nothing for a plain text post", () => {
-    expect(formatProblem(input)).toBeNull();
-    expect(formatProblem({ ...input, caption: "" })).toBe("Write the caption for the text post.");
+    expect(formatProblems(input)).toEqual([]);
+    expect(formatProblems({ ...input, caption: "" })).toEqual([
+      "Write the caption for the text post",
+    ]);
   });
   it("a link format needs the link, a poll its options, a thread its parts", () => {
-    expect(formatProblem({ ...input, formats: { x: "link" } })).toBe("Add the link.");
+    expect(formatProblems({ ...input, formats: { x: "link" } })).toEqual(["Add the link"]);
     expect(
-      formatProblem({
+      formatProblems({
         ...input,
         formats: { x: "poll" },
         poll: { options: ["a", ""], x_days: 1, linkedin: "1w" },
       }),
-    ).toBe("Poll needs 2–4 options (has 1).");
-    expect(formatProblem({ ...input, formats: { x: "thread" }, thread: [] })).toBe(
-      "Thread: 1 part, add a second.",
-    );
+    ).toEqual(["Poll needs 2–4 options (has 1)"]);
+    expect(formatProblems({ ...input, formats: { x: "thread" }, thread: [] })).toEqual([
+      "Thread: 1 part, add a second",
+    ]);
   });
-  it("a caption over any platform's own limit", () => {
-    expect(formatProblem({ ...input, captions: { x: "a".repeat(281) } })).toBe(
-      "Shorten the caption for X.",
-    );
+  it("a caption over any platform's own limit, each platform named with its limit", () => {
+    expect(formatProblems({ ...input, captions: { x: "a".repeat(281) } })).toEqual([
+      "Caption is over X’s 280 limit",
+    ]);
+    expect(
+      formatProblems({
+        ...input,
+        platforms: ["x", "linkedin"],
+        caption: "a".repeat(3001),
+      }),
+    ).toEqual(["Caption is over X’s 280 limit", "Caption is over LinkedIn’s 3,000 limit"]);
+  });
+  it("lists every problem, not just the first", () => {
+    expect(
+      formatProblems({
+        ...input,
+        platforms: ["x", "linkedin"],
+        caption: "",
+        formats: { x: "poll", linkedin: "link" },
+        poll: { options: ["a"], x_days: 1, linkedin: "1w" },
+      }),
+    ).toEqual([
+      "Add the link",
+      "Poll needs 2–4 options (has 1)",
+      "Write the poll question in the caption",
+    ]);
+  });
+});
+
+describe("why the save buttons are off", () => {
+  const IMG = [{ type: "image" as const, width: 1080, height: 1350 }];
+  const base = {
+    uploading: false,
+    failed: false,
+    hasContent: true,
+    ticked: ["x" as const],
+    linkId: "link-1",
+    format: { caption: "Hello", platforms: ["x" as const], media: NONE },
+  };
+  it("nothing when the post is ready", () => {
+    expect(saveBlockers(base)).toEqual({ add: [], draft: [] });
+  });
+  it("a draft only waits for uploads and needs something in it", () => {
+    const b = saveBlockers({ ...base, uploading: true, failed: true, linkId: null });
+    expect(b.draft).toEqual(["Wait for uploads to finish", "Remove the files that didn’t upload"]);
+    expect(b.add).toEqual([...b.draft, "Pick a review link"]);
+    expect(
+      saveBlockers({ ...base, hasContent: false, format: { ...base.format, caption: "" } }).draft,
+    ).toEqual(["Add media or write a caption"]);
+  });
+  it("the ticked platforms that can't take the post say why, when none is left", () => {
+    expect(
+      saveBlockers({
+        ...base,
+        ticked: ["instagram", "tiktok"],
+        format: { ...base.format, platforms: [] },
+      }).add,
+    ).toEqual(["Instagram needs a photo or a video", "TikTok needs a video or photos"]);
+    expect(
+      saveBlockers({ ...base, ticked: [], format: { ...base.format, platforms: [] } }).add,
+    ).toEqual(["Pick a platform"]);
+  });
+  it("a ticked platform the media rules out doesn't block when another can take it", () => {
+    expect(saveBlockers({ ...base, ticked: ["instagram", "x"] }).add).toEqual([]);
+  });
+  it("format problems, then the review link, in that order", () => {
+    expect(
+      saveBlockers({
+        ...base,
+        linkId: null,
+        format: { caption: "a".repeat(281), platforms: ["x", "instagram"], media: IMG },
+      }).add,
+    ).toEqual(["Caption is over X’s 280 limit", "Pick a review link"]);
   });
 });

@@ -1,6 +1,7 @@
 // "All posts" (22d header button): every review post of this client, newest first. A row opens the post in the
-// composer; the bin deletes it (and its files) after our ConfirmDialog.
-import { Trash2 } from "lucide-react";
+// composer; the bin deletes it (and its files) after our ConfirmDialog. Part 2: each post in review shows the
+// client's answer (Waiting / Approved / Changes asked) and how many of their comments I haven't seen.
+import { MessageCircle, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -9,12 +10,14 @@ import { EmptyState } from "../../components/EmptyState";
 import { PLATFORM_LOGO } from "./PlatformChips";
 import { type ReviewLink, type ReviewPost, useDeletePost } from "./review-api";
 import { etDay, firstLine, goesLiveLabel, REVIEW_PLATFORM_NAME } from "./review-rules";
+import { STATUS_LABEL, STATUS_PILL } from "./review-share";
 
 export function AllPostsDrawer({
   open,
   onClose,
   clientId,
   posts,
+  unread,
   links,
   urls,
   currentId,
@@ -27,6 +30,8 @@ export function AllPostsDrawer({
   onClose: () => void;
   clientId: string;
   posts: ReviewPost[];
+  /** Client comments I haven't seen, per post. */
+  unread: Map<string, number>;
   links: ReviewLink[];
   urls: Map<string, string> | undefined;
   currentId: string;
@@ -88,7 +93,7 @@ export function AllPostsDrawer({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-body-sm font-medium">
-                        {firstLine(post.caption)}
+                        {post.title?.trim() || firstLine(post.caption)}
                       </span>
                       <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-muted">
                         <span
@@ -106,14 +111,31 @@ export function AllPostsDrawer({
                         {link && <span className="truncate">· {link}</span>}
                       </span>
                     </span>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-small ${
-                        post.status === "in_review"
-                          ? "bg-status-approved text-fresh"
-                          : "bg-soft text-muted-strong"
-                      }`}
-                    >
-                      {post.status === "in_review" ? "In review" : "Draft"}
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      {post.status === "in_review" ? (
+                        <span
+                          data-testid="client-status"
+                          className={`rounded-full px-2 py-0.5 text-small ${STATUS_PILL[post.client_status]}`}
+                        >
+                          {STATUS_LABEL[post.client_status]}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-soft px-2 py-0.5 text-small text-muted-strong">
+                          Draft
+                        </span>
+                      )}
+                      {(unread.get(post.id) ?? 0) > 0 && (
+                        <span
+                          data-testid="unread"
+                          className="inline-flex items-center gap-1 text-small font-medium text-spark-text"
+                        >
+                          <MessageCircle size={12} aria-hidden="true" />
+                          {unread.get(post.id)} new
+                          <span className="sr-only">
+                            {unread.get(post.id) === 1 ? " comment" : " comments"}
+                          </span>
+                        </span>
+                      )}
                     </span>
                   </button>
                   <button

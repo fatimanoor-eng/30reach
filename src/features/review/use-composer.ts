@@ -65,6 +65,8 @@ export type ComposerState = {
   /** Not inserted yet: the first save inserts. */
   isNew: boolean;
   items: ComposerItem[];
+  /** Part 2: shown to the client in the list ("" = the caption's first line). */
+  title: string;
   caption: string;
   platforms: ReviewPlatform[];
   /** Formats picked by hand; the others follow the media. */
@@ -91,6 +93,7 @@ const blank = (): ComposerState => ({
   postId: crypto.randomUUID(),
   isNew: true,
   items: [],
+  title: "",
   caption: "",
   platforms: ["instagram"],
   formats: {},
@@ -110,6 +113,7 @@ const fromPost = (post: ReviewPost): ComposerState => ({
   postId: post.id,
   isNew: false,
   items: post.media.map(toItem),
+  title: post.title ?? "",
   caption: post.caption,
   platforms: post.platforms,
   formats: post.formats ?? {},
@@ -379,6 +383,7 @@ export function useComposer(clientId: string | undefined) {
     const draft: PostDraft = {
       id: state.postId,
       review_link_id: state.linkId,
+      title: state.title.trim() || null,
       caption: state.caption,
       platforms,
       media,

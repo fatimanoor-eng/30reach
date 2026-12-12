@@ -1,0 +1,290 @@
+// `review-public` Edge Function (Review Part 2, 11 Dec 2026): everything a client does on the review link
+// /r/{token}, with no login. Clients never touch the tables; this function (service role) checks the token first.
+//
+// POST { action: "load", token } →
+//   200 { link: { name, expires_at }, client: { name, handles, logo, website }, posts: [...] }
+//       Only this link's posts that are in review, with their comments; files as signed URLs (1 hour), never
+//       their storage paths.
+// POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, website? } → 200 { comment }
+// POST { action: "decide", token, post_id, name, decision: "approved" | "changes", note?, slide?, pin_x?, pin_y?,
+//        website? }
+//   → 200 { post: { client_status, decided_by_name, decided_at, changed_after_approval }, comment | null }
+//       "changes" needs a note: it is saved as the client's comment.
+//
+//   400 { error: "bad_request", field }   a field is missing, too long or not the right kind
+//   404 { error: "link_ended" }           no such token, revoked or expired (the same answer for all three)
+//   404 { error: "post_not_found" }       the post isn't on this link (or isn't in review)
+//   429 { error: "slow_down" }            more than 10 client comments on this link in the last minute
+//
+// Who can call it: anyone with the link (verify_jwt = false, auth "none"); the token is the key: 32 random bytes.
+// Abuse: the token is checked on every call, a hidden field ("website") a person never fills in (filled → 200
+// with nothing saved), length caps on names and comments, and the per-link minute limit.
+import { json, readJson, type SupabaseClient, withSupabase } from "../_shared/server.ts";
+import {
+  byGoLive,
+  type LinkRow,
+  linkOpen,
+  MEDIA_URL_SECONDS,
+  mediaPaths,
+  overLimit,
+  parseRequest,
+  publicMedia,
+  type StoredMedia,
+} from "./logic.ts";
+
+const BUCKET = "review-media";
+const COMMENT_COLUMNS =
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, resolved_at, created_at";
+const POST_COLUMNS =
+  "id, title, caption, platforms, media, goes_live_at, formats, captions, poll, thread, link, client_status, decided_by_name, decided_at, changed_after_approval, created_at";
+
+type PostRow = {
+  id: string;
+  title: string | null;
+  caption: string;
+  platforms: string[];
+  media: StoredMedia[];
+  goes_live_at: string | null;
+  formats: Record<string, string> | null;
+  captions: Record<string, string> | null;
+  poll: unknown;
+  thread: { text: string; media: StoredMedia[] }[] | null;
+  link: unknown;
+  client_status: string;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  changed_after_approval: boolean;
+  created_at: string;
+};
+
+const ended = () => json({ error: "link_ended" }, 404);
+
+async function openLink(admin: SupabaseClient, token: string): Promise<LinkRow | null> {
+  const { data } = await admin
+    .from("review_links")
+    .select("id, client_id, name, expires_at, revoked_at")
+    .eq("share_token", token)
+    .maybeSingle();
+  const link = (data ?? null) as LinkRow | null;
+  return linkOpen(link) ? link : null;
+}
+
+/** A post on this link that the client may see (in review), or null. */
+async function postOnLink(admin: SupabaseClient, link: LinkRow, postId: string) {
+  const { data } = await admin
+    .from("review_posts")
+    .select("id, client_status")
+    .eq("id", postId)
+    .eq("review_link_id", link.id)
+    .eq("status", "in_review")
+    .maybeSingle();
+  return (data ?? null) as { id: string; client_status: string } | null;
+}
+
+/** Client comments on this link in the last minute. */
+async function recentClientComments(admin: SupabaseClient, link: LinkRow): Promise<number> {
+  const { data: posts } = await admin
+    .from("review_posts")
+    .select("id")
+    .eq("review_link_id", link.id);
+  const ids = ((posts ?? []) as { id: string }[]).map((p) => p.id);
+  if (!ids.length) return 0;
+  const { count } = await admin
+    .from("review_comments")
+    .select("id", { count: "exact", head: true })
+    .in("post_id", ids)
+    .eq("author_kind", "client")
+    .gte("created_at", new Date(Date.now() - 60_000).toISOString());
+  return count ?? 0;
+}
+
+async function signed(admin: SupabaseClient, bucket: string, paths: string[]) {
+  const out = new Map<string, string>();
+  if (!paths.length) return out;
+  const { data } = await admin.storage.from(bucket).createSignedUrls(paths, MEDIA_URL_SECONDS);
+  for (const row of data ?? []) if (row.path && row.signedUrl) out.set(row.path, row.signedUrl);
+  return out;
+}
+
+async function load(admin: SupabaseClient, link: LinkRow) {
+  const [client, platforms, logos, posts] = await Promise.all([
+    admin
+      .from("clients")
+      .select("name, short_name, website, logo_path")
+      .eq("id", link.client_id)
+      .maybeSingle(),
+    admin
+      .from("client_platforms")
+      .select("platform, account_handle")
+      .eq("client_id", link.client_id),
+    admin
+      .from("brand_assets")
+      .select("bucket, path")
+      .eq("client_id", link.client_id)
+      .eq("kind", "logo")
+      .order("position")
+      .order("created_at")
+      .limit(1),
+    admin
+      .from("review_posts")
+      .select(POST_COLUMNS)
+      .eq("review_link_id", link.id)
+      .eq("status", "in_review"),
+  ]);
+  if (posts.error) throw new Error("posts");
+  const rows = ((posts.data ?? []) as PostRow[]).sort(byGoLive);
+
+  const ids = rows.map((p) => p.id);
+  const comments = ids.length
+    ? await admin
+        .from("review_comments")
+        .select(COMMENT_COLUMNS)
+        .in("post_id", ids)
+        .order("created_at")
+    : { data: [] };
+  const byPost = new Map<string, unknown[]>();
+  for (const c of (comments.data ?? []) as { post_id: string }[])
+    byPost.set(c.post_id, [...(byPost.get(c.post_id) ?? []), c]);
+
+  const urls = await signed(
+    admin,
+    BUCKET,
+    rows.flatMap((p) => mediaPaths({ media: p.media, thread: p.thread ?? [] })),
+  );
+
+  const c = (client.data ?? {}) as {
+    name?: string;
+    short_name?: string | null;
+    website?: string | null;
+    logo_path?: string | null;
+  };
+  const brandLogo = ((logos.data ?? []) as { bucket: string; path: string }[])[0];
+  const logoBucket = brandLogo?.bucket ?? (c.logo_path ? "client-logos" : null);
+  const logoPath = brandLogo?.path ?? c.logo_path ?? null;
+  const logo =
+    logoBucket && logoPath
+      ? ((await signed(admin, logoBucket, [logoPath])).get(logoPath) ?? null)
+      : null;
+
+  const handles: Record<string, string> = {};
+  for (const row of (platforms.data ?? []) as {
+    platform: string;
+    account_handle: string | null;
+  }[]) {
+    const h = row.account_handle?.replace(/^@/, "").trim();
+    if (h) handles[row.platform] = h;
+  }
+
+  return {
+    link: { name: link.name, expires_at: link.expires_at },
+    client: {
+      name: c.short_name?.trim() || c.name || "",
+      handles,
+      logo,
+      website: c.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") || null,
+    },
+    posts: rows.map((p) => ({
+      id: p.id,
+      title: p.title,
+      caption: p.caption,
+      platforms: p.platforms,
+      media: p.media.map((m, i) => publicMedia(m, `${p.id}:${i}`, urls)),
+      goes_live_at: p.goes_live_at,
+      formats: p.formats ?? {},
+      captions: p.captions ?? {},
+      poll: p.poll ?? null,
+      thread: (p.thread ?? []).map((part, n) => ({
+        text: part.text,
+        media: part.media.map((m, i) => publicMedia(m, `${p.id}:t${n}:${i}`, urls)),
+      })),
+      link: p.link ?? null,
+      client_status: p.client_status,
+      decided_by_name: p.decided_by_name,
+      decided_at: p.decided_at,
+      changed_after_approval: p.changed_after_approval,
+      comments: byPost.get(p.id) ?? [],
+    })),
+  };
+}
+
+async function addComment(
+  admin: SupabaseClient,
+  postId: string,
+  name: string,
+  body: string,
+  slide = 0,
+  pin: { x: number; y: number } | null = null,
+) {
+  const { data, error } = await admin
+    .from("review_comments")
+    .insert({
+      post_id: postId,
+      author_name: name,
+      author_kind: "client",
+      body,
+      slide,
+      pin_x: pin?.x ?? null,
+      pin_y: pin?.y ?? null,
+      created_by: null,
+    })
+    .select(COMMENT_COLUMNS)
+    .single();
+  if (error) throw new Error("comment");
+  return data;
+}
+
+export default {
+  fetch: withSupabase({ auth: "none" }, async (req, ctx) => {
+    if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const parsed = parseRequest(await readJson(req));
+    if ("error" in parsed) return json(parsed, 400);
+    const admin = ctx.supabaseAdmin;
+
+    try {
+      const link = await openLink(admin, parsed.token);
+      if (!link) return ended();
+      if (parsed.action === "load") return json(await load(admin, link));
+
+      const post = await postOnLink(admin, link, parsed.postId);
+      if (!post) return json({ error: "post_not_found" }, 404);
+      // The hidden field was filled in: looks done, nothing saved.
+      if (parsed.trap) return json({ comment: null, post: null });
+
+      const writesComment = parsed.action === "comment" || parsed.decision === "changes";
+      if (writesComment && overLimit(await recentClientComments(admin, link)))
+        return json({ error: "slow_down" }, 429);
+
+      if (parsed.action === "comment")
+        return json({
+          comment: await addComment(
+            admin,
+            post.id,
+            parsed.name,
+            parsed.body,
+            parsed.slide,
+            parsed.pin,
+          ),
+        });
+
+      const comment = parsed.note
+        ? await addComment(admin, post.id, parsed.name, parsed.note, parsed.slide, parsed.pin)
+        : null;
+      const { data, error } = await admin
+        .from("review_posts")
+        .update({
+          client_status: parsed.decision,
+          decided_by_name: parsed.name,
+          decided_at: new Date().toISOString(),
+          changed_after_approval: false,
+        })
+        .eq("id", post.id)
+        .select("client_status, decided_by_name, decided_at, changed_after_approval")
+        .single();
+      if (error) throw new Error("decide");
+      return json({ post: data, comment });
+    } catch (err) {
+      console.error(`review-public ${parsed.action} failed (${(err as Error).message})`);
+      return json({ error: "failed" }, 500);
+    }
+  }),
+};

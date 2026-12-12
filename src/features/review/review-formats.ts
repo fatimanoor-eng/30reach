@@ -557,36 +557,68 @@ export function reviewChecks(input: CheckInput): ReviewCheck[] {
 }
 
 /**
- * Why "Add to review link" can't be pressed yet (after uploads, platforms and link are checked), or null.
- * Every ticked platform's caption must fit, and each format must have what it needs.
+ * What the formats still need before "Add to review link" (after uploads, platforms and link), in the order they're
+ * listed: every ticked platform's caption must fit, and each format must have what it needs. [] = nothing.
  */
-export function formatProblem(input: Omit<CheckInput, "platform">): string | null {
+export function formatProblems(input: Omit<CheckInput, "platform">): string[] {
   const { platforms, caption, media } = input;
   const captions = input.captions ?? {};
   const formats = input.formats ?? {};
   const resolved = (p: ReviewPlatform) => resolveFormat(p, formats[p], media);
   const on = (f: FormatId) => platforms.filter((p) => resolved(p) === f);
+  const out: string[] = [];
 
-  const over = overLimitPer(platforms, caption, captions, formats);
-  if (over.length)
-    return `Shorten the caption for ${over.map((o) => REVIEW_PLATFORM_NAME[o.platform]).join(" and ")}.`;
-  if (on("link").length && !input.link) return "Add the link.";
+  for (const o of overLimitPer(platforms, caption, captions, formats))
+    out.push(
+      `Caption is over ${REVIEW_PLATFORM_NAME[o.platform]}’s ${CAPTION_LIMIT[o.platform].toLocaleString("en-US")} limit`,
+    );
+  if (on("link").length && !input.link) out.push("Add the link");
   const polls = on("poll") as ("x" | "linkedin")[];
   if (polls.length) {
     const { count, length } = pollProblems(input.poll ?? null, polls);
-    if (count) return `${count}.`;
-    if (length) return `${length}.`;
+    if (count) out.push(count);
+    if (length) out.push(length);
     if (!captionFor(polls[0], caption, captions).trim())
-      return "Write the poll question in the caption.";
+      out.push("Write the poll question in the caption");
   }
   if (on("thread").length) {
     const t = threadCheck(captionFor("x", caption, captions), input.thread ?? []);
-    if (!t.ok) return `${t.label}.`;
+    if (!t.ok) out.push(t.label);
   }
   const textOnly = platforms.filter((p) => resolved(p) === "text");
   if (textOnly.some((p) => !captionFor(p, caption, captions).trim()))
-    return "Write the caption for the text post.";
-  return null;
+    out.push("Write the caption for the text post");
+  return out;
+}
+
+/**
+ * Why "Add to review link" and "Save draft" can't be pressed, most important first ([] = they can). A draft only
+ * needs finished uploads and something in it; "Add to review link" also needs a platform that can take the post,
+ * everything its formats need, and a review link. `ticked` = the platforms as ticked (some may not fit the media).
+ */
+export function saveBlockers(input: {
+  uploading: boolean;
+  failed: boolean;
+  hasContent: boolean;
+  ticked: readonly ReviewPlatform[];
+  linkId: string | null;
+  format: Omit<CheckInput, "platform">;
+}): { add: string[]; draft: string[] } {
+  const draft: string[] = [];
+  if (input.uploading) draft.push("Wait for uploads to finish");
+  if (input.failed) draft.push("Remove the files that didn’t upload");
+  if (!input.hasContent) draft.push("Add media or write a caption");
+
+  const add = [...draft];
+  const { platforms, media } = input.format;
+  if (input.hasContent && !platforms.length) {
+    // Nothing left that can take it: say what the ticked ones are missing, else ask for one.
+    const why = input.ticked.map((p) => platformBlocked(p, media)).filter((r) => r !== null);
+    add.push(...(why.length ? why.map((r) => r.replace(/\.$/, "")) : ["Pick a platform"]));
+  }
+  if (input.hasContent && platforms.length) add.push(...formatProblems(input.format));
+  if (!input.linkId) add.push("Pick a review link");
+  return { add, draft };
 }
 
 // ───────────────────────────────────────────── preview views

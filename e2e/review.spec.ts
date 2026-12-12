@@ -24,6 +24,9 @@ const WEEK_3 = {
   client_id: CLIENT,
   name: "OBU · Week 3",
   created_at: "2026-12-09T10:00:00Z",
+  share_token: "t".repeat(43),
+  expires_at: "2027-12-24T04:59:00.000Z",
+  revoked_at: null,
 };
 const savedPost = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -39,6 +42,11 @@ const savedPost = (id: string, over: Record<string, unknown> = {}) => ({
   poll: null,
   thread: [],
   link: null,
+  title: null,
+  client_status: "waiting",
+  decided_by_name: null,
+  decided_at: null,
+  changed_after_approval: false,
   created_at: "2026-12-09T12:00:00Z",
   updated_at: "2026-12-09T12:00:00Z",
   ...over,
@@ -164,6 +172,11 @@ async function setup(
   await page.route(CARD_IMAGE, (r) =>
     r.fulfill({ status: 200, contentType: "image/png", body: solidPng([30, 90, 160], 191, 100) }),
   );
+  // Part 2: no client comments yet; my "seen" marks are accepted.
+  await page.route("**/rest/v1/review_comments**", (r) => r.fulfill(json([])));
+  await page.route("**/rest/v1/review_reads**", (r) =>
+    r.request().method() === "GET" ? r.fulfill(json([])) : r.fulfill({ status: 201, body: "" }),
+  );
   await page.route("**/storage/v1/object/list/review-media", (r) =>
     r.fulfill(json([{ name: "1.jpg" }])),
   );
@@ -229,6 +242,63 @@ test.describe("Review", () => {
     if (isPhone(page)) await tapTargetsOk(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page).toHaveScreenshot("review-empty.png", { fullPage: true });
+  });
+
+  test("a disabled save says why: the first reason, +N more, and the full list", async ({
+    page,
+  }) => {
+    await setup(page);
+    await ready(page, "/review");
+    const add = page.getByRole("button", { name: "Add to review link" });
+    const draft = page.getByRole("button", { name: "Save draft" });
+    const reason = page.getByTestId("save-reason");
+
+    // Empty: both buttons are off; the line names the first reason, and the buttons point to it.
+    await expect(add).toBeDisabled();
+    await expect(draft).toBeDisabled();
+    await expect(reason).toContainText("Add media or write a caption");
+    await expect(add).toHaveAccessibleDescription(/^Add media or write a caption/);
+
+    // A text post on X that's too long, with no review link picked: two reasons, the first shown.
+    await page.getByRole("button", { name: "X", exact: true }).click();
+    await page.getByLabel("Caption").fill("a".repeat(300));
+    await page.getByLabel("Review link", { exact: true }).selectOption("");
+    await expect(draft).toBeEnabled();
+    await expect(add).toBeDisabled();
+    await expect(reason).toContainText("Caption is over X’s 280 limit");
+    const more = reason.getByRole("button", { name: "+1 more" });
+    await expect(more).toBeVisible();
+    await expect(add).toHaveAccessibleDescription(
+      "Caption is over X’s 280 limit. Also: Pick a review link.",
+    );
+
+    // The full list: tap / click "+1 more" (works on touch; scrolling closes it, so get there first) …
+    await more.scrollIntoViewIfNeeded();
+    await more.click();
+    const tip = page.getByRole("tooltip").filter({ visible: true });
+    await expect(tip).toHaveCount(1);
+    await expect(tip.getByTestId("save-reasons")).toHaveText(
+      "· Caption is over X’s 280 limit· Pick a review link",
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip").filter({ visible: true })).toHaveCount(0);
+    // … or hover the buttons (pointer devices).
+    if (!isPhone(page)) {
+      await add.hover({ force: true });
+      await expect(page.getByRole("tooltip").filter({ visible: true })).toContainText(
+        "Pick a review link",
+      );
+      await page.mouse.move(0, 0);
+    }
+    if (isPhone(page)) await tapTargetsOk(page);
+
+    // One left: no "+N more". None left: the line goes and the button is on.
+    await page.getByLabel("Caption").fill("Short enough");
+    await expect(reason).toHaveText("Pick a review link");
+    await expect(reason.getByRole("button")).toHaveCount(0);
+    await page.getByLabel("Review link", { exact: true }).selectOption(WEEK_3.id);
+    await expect(reason).toHaveCount(0);
+    await expect(add).toBeEnabled();
   });
 
   test("upload images, reorder, platforms, views, save to a new link", async ({ page }) => {
@@ -432,7 +502,7 @@ test.describe("Review", () => {
     );
     await expect(drawer.getByRole("listitem").first()).toContainText("28 Dec, 12 pm ET");
     await expect(drawer.getByRole("listitem").first()).toContainText("OBU · Week 3");
-    await expect(drawer.getByRole("listitem").first()).toContainText("In review");
+    await expect(drawer.getByRole("listitem").first()).toContainText("Waiting");
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page).toHaveScreenshot("review-all-posts.png");
 
@@ -610,7 +680,7 @@ test.describe("Review formats (round 2)", () => {
     await page.getByLabel("Facebook format").selectOption("link");
     await page.getByLabel("LinkedIn format").selectOption("link");
     await expect(page.getByRole("button", { name: "Add to review link" })).toBeDisabled();
-    await expect(page.getByText("Add the link.")).toBeVisible();
+    await expect(page.getByTestId("save-reason")).toContainText("Add the link");
     await page.getByLabel("Link for Facebook and LinkedIn").fill("obuhealth.com/glp1");
     await page.getByLabel("Link for Facebook and LinkedIn").press("Enter");
     await expect(
@@ -686,7 +756,7 @@ test.describe("Review formats (round 2)", () => {
     await page.getByRole("button", { name: "Add option" }).click();
     await page.getByLabel("Option 3", { exact: true }).fill("Something a lot longer than X");
     await expect(checks(page)).toContainText("Option 3 is over X’s 25");
-    await expect(page.getByText("Option 3 is over X’s 25.")).toBeVisible();
+    await expect(page.getByTestId("save-reason")).toContainText("Option 3 is over X’s 25");
     await page.getByLabel("Option 3", { exact: true }).fill("Dance class");
     await expect(checks(page)).toContainText("Poll has 3 options");
     await page.getByLabel("Length on X").selectOption("3");
@@ -759,7 +829,9 @@ test.describe("Review formats (round 2)", () => {
     await uploadsDone(page);
     await expect(page.getByText("PDF · 3 pages")).toBeVisible();
     expect(stub.uploads[0]).toMatch(/\/1\.pdf$/);
-    await expect(page.getByText("A PDF posts to LinkedIn only (as a document).")).toBeVisible();
+    await expect(
+      page.getByText("A PDF posts to LinkedIn only (as a document).", { exact: true }),
+    ).toBeVisible();
     for (const name of ["Instagram", "Facebook", "X", "TikTok"])
       await expect(chip(page, name)).toHaveAttribute("aria-disabled", "true");
     await chip(page, "LinkedIn").click();

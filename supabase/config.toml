@@ -574,3 +574,9 @@ entrypoint = "./functions/community-ideas/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/link-preview/index.ts"
+
+# Review Part 2 (11 Dec): the client review link /r/{token}. No login: the function checks the token itself.
+[functions.review-public]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/review-public/index.ts"

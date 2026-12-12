@@ -30,17 +30,21 @@ export function Tooltip({
   enabled?: boolean;
   children: (props: {
     "aria-describedby": string;
-    onToggle: (e: { currentTarget: Element }) => void;
+    onToggle: (e: { currentTarget: Element; timeStamp?: number }) => void;
   }) => ReactElement;
   className?: string;
 }) {
   const id = useId();
   const [style, setStyle] = useState<CSSProperties | null>(null);
+  // When it opened (an event's timeStamp). A tap focuses the trigger (opens it) and then clicks it (toggles):
+  // that click must not close what the same tap just opened.
+  const [openedAt, setOpenedAt] = useState(0);
 
   /** Position next to `el` (the hovered wrapper or the tapped trigger). */
   const show = useCallback(
-    (el: Element) => {
+    (el: Element, at: number) => {
       if (!enabled) return;
+      setOpenedAt(at);
       const r = el.getBoundingClientRect();
       const clampX = (x: number) => Math.min(Math.max(x, HALF_MAX), window.innerWidth - HALF_MAX);
       const cx = clampX(r.left + r.width / 2);
@@ -70,15 +74,18 @@ export function Tooltip({
   return (
     <span
       className={`inline-flex ${className}`}
-      onMouseEnter={(e) => show(e.currentTarget)}
+      onMouseEnter={(e) => show(e.currentTarget, e.timeStamp)}
       onMouseLeave={hide}
-      onFocus={(e) => show(e.currentTarget)}
+      onFocus={(e) => show(e.currentTarget, e.timeStamp)}
       onBlur={hide}
       onKeyDown={(e) => e.key === "Escape" && hide()}
     >
       {children({
         "aria-describedby": enabled ? id : "",
-        onToggle: (e) => (style ? hide() : show(e.currentTarget)),
+        onToggle: (e) => {
+          if (!style) show(e.currentTarget, e.timeStamp ?? 0);
+          else if ((e.timeStamp ?? Infinity) - openedAt > 400) hide();
+        },
       })}
       <span
         role="tooltip"
