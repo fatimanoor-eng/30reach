@@ -1,34 +1,48 @@
-// The phone the Review preview sits in (22d / 22e), and what every platform view shares: the client's name,
-// handle and logo, and a photo or video (videos play muted, on a loop).
-import { Image as ImageIcon } from "lucide-react";
+// The phone the Review preview sits in, and what every platform view shares: the client's name, handle and logo,
+// and a photo or video (videos play muted, on a loop).
+// Round D (15 Dec 2026, phone kits 8009–8016): the kit's phone, 300 × 650 at most (it shrinks to fit): a thin bezel
+// with an inner edge, the Dynamic Island, the status bar (9:41, signal, Wi-Fi, battery), the tab bar with the home
+// indicator, and a screen that scrolls with no visible scrollbar. Full-screen views (`bleed`) run under the status
+// bar, as on a real phone.
+import { Image as ImageIcon, Wifi } from "lucide-react";
 import type { ReactNode } from "react";
-import { Avatar } from "../../components/Avatar";
 import { initialsFor } from "../../lib/auth/domain";
 import type { Identity, PreviewMedia } from "./identity";
 
+const SIZE = { xs: "size-6", sm: "size-8", lg: "size-20" } as const;
+
+/**
+ * The client's logo (or initials) as the account picture. `className` sets the size (e.g. "size-8.5");
+ * `ring`: Instagram's story ring; `square`: LinkedIn's company logo.
+ */
 export function BrandAvatar({
   who,
   size = "sm",
+  className,
   ring = false,
+  square = false,
 }: {
   who: Identity;
-  size?: "xs" | "sm" | "lg";
+  size?: keyof typeof SIZE;
+  className?: string;
   ring?: boolean;
+  square?: boolean;
 }) {
-  const box = size === "lg" ? "size-20" : size === "xs" ? "size-6" : "size-8";
+  const box = className ?? SIZE[size];
+  const shape = square ? "rounded-xs" : "rounded-full";
   const img = who.logo ? (
     <img
       src={who.logo}
       alt=""
-      className={`${box} shrink-0 rounded-full border border-line bg-surface object-contain`}
+      className={`${box} shrink-0 ${shape} border border-line bg-surface object-contain`}
     />
   ) : (
-    <span className={`${box} inline-flex shrink-0 items-center justify-center`}>
-      <Avatar
-        initials={initialsFor(who.name, "")}
-        tone="user"
-        size={size === "lg" ? "lg" : size === "xs" ? "sm" : "md"}
-      />
+    <span
+      aria-hidden="true"
+      className={`${box} [container-type:inline-size] inline-flex shrink-0 items-center justify-center ${shape} bg-ink font-medium text-white`}
+    >
+      {/* Scales with the picture: 36 % of its width. */}
+      <span style={{ fontSize: "36cqw" }}>{initialsFor(who.name, "")}</span>
     </span>
   );
   return ring ? (
@@ -69,55 +83,100 @@ export function MediaView({
         className={`block bg-ink object-cover ${className}`}
       />
     );
-  return <img src={media.url} alt="" className={`block object-cover ${className}`} />;
+  return (
+    <img src={media.url} alt="" draggable={false} className={`block object-cover ${className}`} />
+  );
 }
 
-/** The phone: status bar, a screen that scrolls, and an optional bar pinned to the bottom. */
+/** 9:41, the island, signal, Wi-Fi and battery (kit 8009:2). */
+function StatusBar({ over }: { over: boolean }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`h-11.5 shrink-0 ${over ? "pointer-events-none absolute inset-x-0 top-0 z-20 text-white" : "relative"}`}
+    >
+      <span className="absolute top-4 left-7.5 text-body-sm leading-none font-semibold">9:41</span>
+      <span className="absolute top-2.5 left-1/2 h-6.5 w-21.5 -translate-x-1/2 rounded-full bg-black" />
+      <span className="absolute top-4.5 right-4.5 flex h-2.75 items-end gap-1.5">
+        <span className="flex items-end gap-[1.5px]">
+          {["h-1", "h-1.5", "h-2", "h-2.5"].map((h) => (
+            <span key={h} className={`w-0.75 rounded-[1px] bg-current ${h}`} />
+          ))}
+        </span>
+        <Wifi size={15} strokeWidth={2.75} className="-my-0.5" />
+        <span className="relative h-2.75 w-5.5 rounded-[3px] border border-sidebar-text p-px">
+          <span className="block h-full w-full rounded-[1.5px] bg-current" />
+          <span className="absolute top-1/2 -right-0.75 h-1 w-0.5 -translate-y-1/2 rounded-r-full bg-sidebar-text" />
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/** The home indicator (kit: 110 × 4, 6 px from the bottom). */
+export function HomeIndicator({ dark = false }: { dark?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`absolute bottom-1.5 left-1/2 z-20 h-1 w-27.5 -translate-x-1/2 rounded-full ${dark ? "bg-white" : "bg-ink"}`}
+    />
+  );
+}
+
+/** The phone: status bar, a screen that scrolls, and the app's bar pinned to the bottom. */
 export function PhoneFrame({
   label,
   dark = false,
+  bleed = false,
   bottom,
   children,
 }: {
   label: string;
   dark?: boolean;
+  /** The screen runs under the status bar (full-screen video, stories). */
+  bleed?: boolean;
   bottom?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <figure
       aria-label={label}
-      className={`mx-auto flex aspect-[30/73] w-full max-w-75 flex-col overflow-hidden rounded-sheet border-6 border-ink shadow-sm ${
-        dark ? "bg-ink text-white" : "bg-surface text-ink"
-      }`}
+      className="mx-auto aspect-[30/65] w-full max-w-75 rounded-phone bg-bezel p-0.5 shadow-lg"
     >
-      <div
-        aria-hidden="true"
-        className="flex shrink-0 items-center justify-between px-6 pt-2.5 pb-1.5 text-small font-medium"
-      >
-        <span>9:41</span>
-        <span className="h-5 w-20 rounded-full bg-ink" />
-        <span className="flex items-center gap-1">
-          <span className="flex items-end gap-px">
-            <span className="h-1 w-0.5 rounded-full bg-current" />
-            <span className="h-1.5 w-0.5 rounded-full bg-current" />
-            <span className="h-2 w-0.5 rounded-full bg-current" />
-          </span>
-          <span className="h-2.5 w-5 rounded-sm border border-current p-px">
-            <span className="block h-full w-3/4 rounded-xs bg-current" />
-          </span>
-        </span>
+      <div className="size-full rounded-phone-inner bg-sidebar p-1.25">
+        <div
+          className={`relative flex size-full flex-col overflow-hidden rounded-phone-screen ${
+            dark ? "bg-ink text-white" : "bg-surface text-ink"
+          }`}
+        >
+          <StatusBar over={bleed} />
+          {/* Scrolls like a real phone: no visible scrollbar. */}
+          <div
+            data-testid="phone-screen"
+            className="relative min-h-0 flex-1 [scrollbar-width:none] overflow-y-auto overscroll-contain [&::-webkit-scrollbar]:hidden"
+          >
+            {children}
+          </div>
+          {bottom}
+          {!bottom && <HomeIndicator dark={dark} />}
+        </div>
       </div>
-      {/* Scrolls like a real phone: no visible scrollbar. */}
-      <div className="relative min-h-0 flex-1 [scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden">
-        {children}
-      </div>
-      {bottom}
     </figure>
   );
 }
 
-/** Grey bars standing in for text we don't have (follower counts, other accounts' names). */
-export function Placeholder({ className = "" }: { className?: string }) {
-  return <span aria-hidden="true" className={`inline-block rounded-full bg-soft ${className}`} />;
+/** Grey bars standing in for what we don't have (follower counts, likes, other accounts' names). */
+export function Placeholder({
+  className = "",
+  dark = false,
+}: {
+  className?: string;
+  dark?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-block rounded-full align-middle ${dark ? "bg-white/30" : "bg-soft"} ${className}`}
+    />
+  );
 }

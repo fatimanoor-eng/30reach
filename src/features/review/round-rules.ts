@@ -238,10 +238,25 @@ export function railGroups<N extends Note & { created_at: string }>(input: {
   );
 }
 
-/** "Box · slide 1", "Pin · slide 2", "Note" (where a note is, in the rail). */
-export function placeLine(note: Pick<ReviewComment, "pin_x" | "box_w" | "slide">) {
+const VIEW_NAME: Partial<Record<NonNullable<ReviewComment["view"]>, string>> = {
+  feed: "Feed",
+  opened: "Opened",
+  full: "Full screen",
+  profile: "Profile",
+};
+
+/**
+ * "Box · slide 1", "Pin · slide 2 · Opened", "Note" (where a note is, in the rail). Round D: a note left on a phone
+ * view says which (Feed, Opened, Full screen); the Post view and older notes don't.
+ */
+export function placeLine(
+  note: Pick<ReviewComment, "pin_x" | "box_w" | "slide"> & {
+    view?: ReviewComment["view"];
+  },
+) {
   if (note.pin_x == null) return "Note";
-  return `${note.box_w != null ? "Box" : "Pin"} · slide ${note.slide + 1}`;
+  const where = note.view ? VIEW_NAME[note.view] : undefined;
+  return `${note.box_w != null ? "Box" : "Pin"} · slide ${note.slide + 1}${where ? ` · ${where}` : ""}`;
 }
 
 /** "Hide from Doug" / "Hidden from Doug" (the eye toggle's label). */

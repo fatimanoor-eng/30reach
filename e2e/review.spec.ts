@@ -410,11 +410,11 @@ test.describe("Review", () => {
     await expect(page.getByRole("list", { name: "Checks" })).toContainText("3 of 20 slides");
     await expect(versionRow(page, "Instagram")).toContainText("Carousel · main media");
 
-    // The three views (Instagram), then X: no profile grid there.
+    // The three views (Instagram), then X: its profile too (Round D: every platform has one).
     const platformTabs = page.getByRole("radiogroup", { name: "Platform" });
     const views = page.getByRole("radiogroup", { name: "View" });
-    await views.getByRole("radio", { name: "Profile grid" }).click();
-    await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile grid");
+    await views.getByRole("radio", { name: "Profile" }).click();
+    await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile");
     await views.getByRole("radio", { name: "Opened" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram post, opened");
     await expect(phone(page).getByText("#OurBestUs")).toHaveClass(/text-blue/);
@@ -427,10 +427,11 @@ test.describe("Review", () => {
     await expect(phone(page).getByRole("button", { name: "… more" })).toHaveCount(0);
     await platformTabs.getByRole("radio", { name: "X" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "X feed");
-    await expect(views.getByRole("radio", { name: "Profile grid" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    await views.getByRole("radio", { name: "Profile" }).click();
+    await expect(phone(page)).toHaveAttribute("aria-label", "X profile");
+    await expect(phone(page).getByText("Pinned")).toBeVisible();
+    await expect(phone(page).getByTestId("this-post")).toHaveCount(1);
+    await views.getByRole("radio", { name: "Feed" }).click();
     await platformTabs.getByRole("radio", { name: "Instagram" }).click();
 
     // Goes live (ET) and a new review link.
@@ -492,7 +493,9 @@ test.describe("Review", () => {
     await turnOn(page, "TikTok");
     const platformTabs = page.getByRole("radiogroup", { name: "Platform" });
     await expect(platformTabs.getByRole("radio", { name: "TikTok" })).toBeChecked();
-    await expect(phone(page)).toHaveAttribute("aria-label", "TikTok feed");
+    await expect(phone(page)).toHaveAttribute("aria-label", "TikTok For You");
+    // TikTok: For You and Profile only.
+    await expect(views(page).getByRole("radio")).toHaveText(["For You", "Profile"]);
     await expect(phone(page).locator("video")).toHaveAttribute("autoplay", "");
     expect(
       await phone(page)
@@ -502,9 +505,9 @@ test.describe("Review", () => {
     await expect(page.getByRole("list", { name: "Checks" })).toContainText("Video size unknown");
     await page
       .getByRole("radiogroup", { name: "View" })
-      .getByRole("radio", { name: "Profile grid" })
+      .getByRole("radio", { name: "Profile" })
       .click();
-    await expect(phone(page)).toHaveAttribute("aria-label", "TikTok profile grid");
+    await expect(phone(page)).toHaveAttribute("aria-label", "TikTok profile");
 
     // Mixing: refused with a clear message.
     await fileInput(page).setInputFiles([IMAGES[0]]);
@@ -719,7 +722,7 @@ const shot = async (page: Page, name: string) => {
 };
 
 test.describe("Review formats (round 2)", () => {
-  test("a saved post has the same views as a new one, Profile grid included", async ({ page }) => {
+  test("a saved post has the same views as a new one, Profile included", async ({ page }) => {
     await setup(page, {
       posts: [
         savedPost("p-1"),
@@ -730,9 +733,10 @@ test.describe("Review formats (round 2)", () => {
     await ready(page, "/review/link-3/p-1");
     await expect(mainCaption(page)).toHaveValue("Small steps count. #OurBestUs");
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram feed");
-    await views(page).getByRole("radio", { name: "Profile grid" }).click();
-    await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile grid");
-    await expect(phone(page).locator(".outline-flash")).toHaveCount(1);
+    await views(page).getByRole("radio", { name: "Profile" }).click();
+    await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile");
+    await expect(phone(page).getByTestId("this-post")).toHaveCount(1);
+    await expect(phone(page).getByText("This post", { exact: true })).toBeVisible();
     await views(page).getByRole("radio", { name: "Opened" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram post, opened");
 
@@ -745,12 +749,12 @@ test.describe("Review formats (round 2)", () => {
       .click();
     await expect(mainCaption(page)).toHaveValue("Second post");
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram feed");
-    await expect(views(page).getByRole("radio", { name: "Profile grid" })).not.toHaveAttribute(
+    await expect(views(page).getByRole("radio", { name: "Profile" })).not.toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    await views(page).getByRole("radio", { name: "Profile grid" }).click();
-    await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile grid");
+    await views(page).getByRole("radio", { name: "Profile" }).click();
+    await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile");
   });
 
   test("Instagram Reel and Story: Feed / Full screen", async ({ page }) => {
@@ -780,11 +784,7 @@ test.describe("Review formats (round 2)", () => {
     await fileInput(page).setInputFiles([VIDEO]);
     await uploadsDone(page);
     await page.getByLabel("Instagram format").selectOption("reel");
-    await expect(views(page).getByRole("radio")).toHaveText([
-      "Feed",
-      "Profile grid",
-      "Full screen",
-    ]);
+    await expect(views(page).getByRole("radio")).toHaveText(["Feed", "Profile", "Full screen"]);
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram reel, full screen");
     await expect(phone(page).getByText("Original audio")).toBeVisible();
     await expect(checks(page)).toContainText("Reel size unknown");
@@ -802,7 +802,18 @@ test.describe("Review formats (round 2)", () => {
     await expect(page.getByLabel("Facebook format")).toHaveValue("photos");
     await tabs(page).getByRole("radio", { name: "Facebook" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "Facebook feed");
-    await expect(phone(page).getByText("+1", { exact: true })).toBeVisible();
+    // Six photos (kit 8012:210): one over two, "+3" on the last.
+    await expect(phone(page).getByTestId("fb-collage")).toBeVisible();
+    await expect(phone(page).getByText("+3", { exact: true })).toBeVisible();
+    // Opened: every photo, one under the other, and "Write a comment…".
+    await views(page).getByRole("radio", { name: "Opened" }).click();
+    await expect(phone(page).locator('img[alt=""]')).toHaveCount(6);
+    await expect(phone(page).getByText("Write a comment…")).toBeVisible();
+    // The page, with this post outlined.
+    await views(page).getByRole("radio", { name: "Profile" }).click();
+    await expect(phone(page)).toHaveAttribute("aria-label", "Facebook page");
+    await expect(phone(page).getByTestId("this-post")).toHaveCount(1);
+    await views(page).getByRole("radio", { name: "Feed" }).click();
     await page.getByLabel("Facebook format").selectOption("story");
     await expect(phone(page)).toHaveAttribute("aria-label", "Facebook stories row");
     await views(page).getByRole("radio", { name: "Full screen" }).click();
@@ -877,7 +888,7 @@ test.describe("Review formats (round 2)", () => {
     await tabs(page).getByRole("radio", { name: "LinkedIn" }).click();
     await page.getByRole("button", { name: "Use main caption" }).click();
     await expect(page.getByLabel("LinkedIn caption")).toHaveCount(0);
-    await phone(page).getByRole("button", { name: "…see more" }).click();
+    await phone(page).getByRole("button", { name: "…more" }).click();
     await expect(phone(page).getByText("#GLP1")).toBeVisible();
   });
 
@@ -960,11 +971,18 @@ test.describe("Review formats (round 2)", () => {
     await page.getByRole("button", { name: "Add part" }).click();
     await page.getByLabel("Part 3", { exact: true }).fill("3/ More at obuhealth.com");
     await expect(checks(page)).toContainText("Thread: 3 parts");
+    // The timeline shows the first post and "Show this thread"; opened, the next parts under it ("2/3", "3/3"),
+    // joined by the line (kit 8013:220).
     await expect(phone(page)).toHaveAttribute("aria-label", "X thread");
+    await expect(phone(page).getByText("Show this thread")).toBeVisible();
+    await views(page).getByRole("radio", { name: "Opened" }).click();
+    await expect(phone(page)).toHaveAttribute("aria-label", "X thread, opened");
     await expect(
       phone(page).getByRole("list", { name: "Thread" }).getByRole("listitem"),
-    ).toHaveCount(3);
-    await expect(phone(page).getByTestId("thread-line")).toHaveCount(2);
+    ).toHaveCount(2);
+    await expect(phone(page).getByText("2/3")).toBeVisible();
+    await expect(phone(page).getByText("3/3")).toBeVisible();
+    await expect(phone(page).getByTestId("thread-line")).toHaveCount(1);
     await shot(page, "review-x-thread.png");
 
     await page.getByRole("button", { name: "Save draft" }).click();

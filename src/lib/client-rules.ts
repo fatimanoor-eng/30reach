@@ -315,3 +315,6 @@ export function checkCopy(client: {
     clear: `Nothing breaks ${who} content rules.`,
   };
 }
+
+/** Round D (15 Dec 2026): the client's bio, typed once (Edit brand); Review cuts it per platform (BIO_LIMIT). */
+export const BIO_MAX = 150;

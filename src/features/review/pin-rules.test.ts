@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxBetween, nudge } from "./pin-rules";
+import { boxBetween, nudge, sameMedia } from "./pin-rules";
 
 describe("boxBetween (drag = box)", () => {
   it("is the corner nearest the top-left, with the size, whichever way you drag", () => {
@@ -43,5 +43,19 @@ describe("nudge (arrow keys)", () => {
       w: 30,
       h: 20,
     });
+  });
+});
+
+describe("sameMedia (the team draws on the phone only over the saved media)", () => {
+  const a = { key: "c/p/1.jpg" };
+  const b = { key: "c/p/2.jpg" };
+  it("is true for the same files in the same order", () => {
+    expect(sameMedia([a, b], [a, b])).toBe(true);
+    expect(sameMedia([], [])).toBe(true);
+  });
+  it("is false when a file was added, removed or moved", () => {
+    expect(sameMedia([a, b, { key: "c/p/3.jpg" }], [a, b])).toBe(false);
+    expect(sameMedia([a], [a, b])).toBe(false);
+    expect(sameMedia([b, a], [a, b])).toBe(false);
   });
 });

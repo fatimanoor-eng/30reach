@@ -22,6 +22,8 @@ export type Identity = {
   handle: string;
   logo: string | null;
   website: string | null;
+  /** Round D: the bio from Client settings (null: none yet), cut per platform where it shows. */
+  bio: string | null;
 };
 
 export type IdentityFor = (platform: ReviewPlatform) => Identity;
@@ -46,12 +48,14 @@ export function identityFrom(client: {
   handles: Partial<Record<string, string>>;
   logo: string | null;
   website: string | null;
+  bio?: string | null;
 }): IdentityFor {
   return (platform) => ({
     name: client.name,
     handle: client.handles[platform] || handleFrom(client.name),
     logo: client.logo,
     website: client.website,
+    bio: client.bio ?? null,
   });
 }
 
@@ -67,6 +71,7 @@ export function useTeamIdentity(): IdentityFor {
   const logo = (logos[0] && logoUrls.data?.get(logos[0].path)) || clientLogo.data || null;
   const website =
     client.data?.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") || null;
+  const bio = client.data?.bio?.trim() || null;
   const handles = rows.data;
   return useCallback(
     (platform: ReviewPlatform) => {
@@ -74,8 +79,8 @@ export function useTeamIdentity(): IdentityFor {
         ?.find((r) => r.platform === platform)
         ?.account_handle?.replace(/^@/, "")
         .trim();
-      return { name, handle: saved || handleFrom(name), logo, website };
+      return { name, handle: saved || handleFrom(name), logo, website, bio };
     },
-    [handles, name, logo, website],
+    [handles, name, logo, website, bio],
   );
 }

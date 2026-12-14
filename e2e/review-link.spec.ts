@@ -419,6 +419,8 @@ test.describe("Review link (client)", () => {
     page,
     browser,
   }, info) => {
+    // Two browsers and the whole flow: ~13 s alone, more when the suite runs in parallel.
+    test.slow();
     const db = freshDb();
     await stubTeam(page, db);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -452,14 +454,15 @@ test.describe("Review link (client)", () => {
       const viewport = client.viewportSize()!;
       expect(phone.y).toBeGreaterThan(0);
       expect(phone.y + phone.height).toBeLessThanOrEqual(viewport.height);
-      expect(phone.width / phone.height).toBeCloseTo(30 / 73, 1);
+      expect(phone.width / phone.height).toBeCloseTo(30 / 65, 1);
       expect(
         await client.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
       ).toBeLessThanOrEqual(0);
-      // The profile is its own view, still one phone.
-      await first.getByRole("radio", { name: "Profile grid" }).click();
+      // The profile is its own view, still one phone, this post outlined.
+      await first.getByRole("radio", { name: "Profile" }).click();
       await expect(phones).toHaveCount(1);
-      await expect(first.getByRole("figure", { name: "Instagram profile grid" })).toBeVisible();
+      await expect(first.getByRole("figure", { name: "Instagram profile" })).toBeVisible();
+      await expect(first.getByTestId("this-post")).toHaveCount(1);
       // Pins go on the post itself.
       await first.getByRole("radio", { name: "Post" }).click();
     }
@@ -568,7 +571,13 @@ test.describe("Review link (client)", () => {
     await expect(decisions).toHaveCount(2);
     await expect(decisions.nth(0)).toContainText(/Instagram\s*Approved by Dana/);
     await expect(decisions.nth(1)).toContainText(/Facebook\s*Approved by Dana/);
-    await expect(feedback.getByRole("button", { name: "Pin 1", exact: true })).toBeVisible();
+    // Round D: the client's pin is on the phone; the rail numbers its note.
+    await expect(
+      page
+        .getByRole("region", { name: "Preview" })
+        .getByRole("button", { name: "Pin 1", exact: true }),
+    ).toBeVisible();
+    await expect(feedback.getByRole("button", { name: "Show pin 1" })).toBeVisible();
     await expect(feedback.getByTestId("comment")).toContainText("Can the headline be bigger here?");
     await expect.poll(() => db.reads.map((r) => r.post_id)).toContain("p-1");
 
@@ -1134,7 +1143,10 @@ test.describe("Review rounds (round C)", () => {
     await stubTeam(page, db);
     await ready(page, "/review/link-4/p-1");
     const rail = page.getByRole("region", { name: "Notes" });
-    const media = rail.getByRole("button", { name: "Leave a note on the post" });
+    // Round D: the notes are on the phone (the Feed view here), the new note's box under it.
+    const preview = page.getByRole("region", { name: "Preview" });
+    const media = preview.getByRole("button", { name: "Leave a note on the post" });
+    await expect(preview.getByTestId("notes-hint")).toBeVisible();
     await media.scrollIntoViewIfNeeded();
     const b = (await media.boundingBox())!;
     const phone = isPhone(page);
@@ -1144,12 +1156,12 @@ test.describe("Review rounds (round C)", () => {
       await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.2);
       await page.mouse.down();
       await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.4, { steps: 6 });
-      await expect(rail.getByTestId("drawing-box")).toBeVisible();
+      await expect(preview.getByTestId("drawing-box")).toBeVisible();
       await page.mouse.up();
-      await expect(rail.getByTestId("draft-box")).toBeVisible();
+      await expect(preview.getByTestId("draft-box")).toBeVisible();
     }
-    // 23f: the note beside its area, numbered; in a client round it can stay hidden from Doug.
-    const pop = rail.getByTestId("note-popover");
+    // 23f: the note, numbered; in a client round it can stay hidden from Doug.
+    const pop = preview.getByRole("form", { name: /New note/ });
     await expect(pop).toContainText(phone ? "1New note here" : "1New note on this area");
     await expect(pop.getByRole("textbox", { name: "New note" })).toBeFocused();
     await pop.getByRole("textbox", { name: "New note" }).fill("Can the bowl be a bit brighter?");
@@ -1162,7 +1174,7 @@ test.describe("Review rounds (round C)", () => {
     expect(saved).toMatchObject({
       body: "Can the bowl be a bit brighter?",
       platform: "instagram",
-      view: "post",
+      view: "feed",
       slide: 0,
       hidden_from_client: true,
       round_id: "link-4:r2",
@@ -1176,14 +1188,34 @@ test.describe("Review rounds (round C)", () => {
     }
     await expect(pop).toHaveCount(0);
     await expect(
-      rail.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }),
+      preview.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }),
     ).toBeVisible();
     await expect(rail.getByTestId("comment")).toContainText(
-      phone ? "Pin · slide 1" : "Box · slide 1",
+      phone ? "Pin · slide 1 · Feed" : "Box · slide 1 · Feed",
     );
+
+    // The same spot on another view: Opened shows the pin too, and saves "opened".
+    await preview
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: "Opened" })
+      .click();
+    await expect(
+      preview.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }),
+    ).toBeVisible();
+    // Profile: no notes there.
+    await preview
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: "Profile" })
+      .click();
+    await expect(preview.getByRole("button", { name: "Leave a note on the post" })).toHaveCount(0);
+    await expect(preview.getByTestId("notes-hint")).toHaveText("Notes go on the other views.");
 
     // Keyboard: Enter drops a pin in the middle; back on the media, the arrows move it (2 % a press).
     if (!phone) {
+      await preview
+        .getByRole("radiogroup", { name: "View" })
+        .getByRole("radio", { name: "Opened" })
+        .click();
       await media.focus();
       await page.keyboard.press("Enter");
       await expect(pop).toContainText("2New note here");
@@ -1194,7 +1226,7 @@ test.describe("Review rounds (round C)", () => {
       await pop.getByRole("textbox", { name: "New note" }).fill("A pin from the keyboard");
       await pop.getByRole("button", { name: "Add note" }).click();
       await expect.poll(() => db.comments.length).toBe(2);
-      expect(db.comments[1]).toMatchObject({ pin_x: 54, pin_y: 48, box_w: null });
+      expect(db.comments[1]).toMatchObject({ pin_x: 54, pin_y: 48, box_w: null, view: "opened" });
     }
 
     // The client draws one too (a pin on phones); it's saved with its platform, view and box.

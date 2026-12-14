@@ -8,7 +8,7 @@ import { Drawer } from "../../components/Drawer";
 import { SelectField } from "../../components/SelectField";
 import { TextField } from "../../components/TextField";
 import { ClientMark } from "../../app/ClientMark";
-import { normaliseWebsite, siteHost } from "../../lib/client-rules";
+import { BIO_MAX, normaliseWebsite, siteHost } from "../../lib/client-rules";
 import { COUNTRIES, countryName, LANGUAGES, languageName } from "../../lib/countries";
 import { useClients } from "../../lib/useClient";
 import { isSiteTaken, siteOwner } from "../../lib/site-match";
@@ -38,6 +38,7 @@ export function EditBrandDrawer({
   const [shortName, setShortName] = useState(client.short_name ?? "");
   const [aliases, setAliases] = useState(aliasesText(client.aliases));
   const [description, setDescription] = useState(client.description ?? "");
+  const [bio, setBio] = useState(client.bio ?? "");
   const [website, setWebsite] = useState(client.website?.replace(/^https?:\/\//, "") ?? "");
   const [country, setCountry] = useState(client.country);
   const [language, setLanguage] = useState(client.language);
@@ -48,6 +49,7 @@ export function EditBrandDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const descId = useId();
+  const bioId = useId();
   const fileId = useId();
 
   useEffect(() => () => (logo ? URL.revokeObjectURL(logo.url) : undefined), [logo]);
@@ -74,6 +76,7 @@ export function EditBrandDrawer({
         short_name: shortNameValue(shortName, name),
         aliases: parseAliases(aliases, name, shortName),
         description: description.trim() || null,
+        bio: bio.trim().slice(0, BIO_MAX) || null,
         website: website.trim() ? normaliseWebsite(website) : null,
         country,
         language,
@@ -191,6 +194,28 @@ export function EditBrandDrawer({
             maxLength={400}
             className="[field-sizing:content] min-h-20 w-full resize-none rounded-control border border-line bg-surface px-3.5 py-2.5 text-body outline-none focus:border-ink"
           />
+        </div>
+        <div>
+          <div className="mb-2 flex items-baseline justify-between gap-3">
+            <label htmlFor={bioId} className="ui-label text-muted">
+              Bio
+            </label>
+            <span aria-hidden="true" className="ui-label text-muted">
+              {Array.from(bio).length} / {BIO_MAX}
+            </span>
+          </div>
+          <textarea
+            id={bioId}
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            rows={2}
+            maxLength={BIO_MAX}
+            aria-describedby={`${bioId}-hint`}
+            className="[field-sizing:content] min-h-20 w-full resize-none rounded-control border border-line bg-surface px-3.5 py-2.5 text-body outline-none focus:border-ink"
+          />
+          <p id={`${bioId}-hint`} className="mt-1.5 text-small text-muted">
+            Shown on the profile previews in Review, cut to each platform’s limit.
+          </p>
         </div>
         <TextField
           label="Website"

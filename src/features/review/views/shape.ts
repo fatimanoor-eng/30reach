@@ -13,3 +13,12 @@ export function slidesOf(media: PreviewMedia[]): PreviewMedia[] {
     return Array.from({ length: Math.max(1, first.pages ?? 1) }, () => first);
   return media;
 }
+
+/**
+ * Round D (kit 8012:210): Facebook's photo collage. One photo alone; two side by side; three or more = one on top
+ * and two under it, the last with "+N" for the ones not shown.
+ */
+export function fbCollage(count: number): { shown: number; more: number } {
+  const shown = Math.min(Math.max(0, count), 3);
+  return { shown, more: Math.max(0, count - 3) };
+}

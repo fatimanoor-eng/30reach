@@ -244,6 +244,8 @@ export type TestClient = {
   audience_is_kids?: boolean;
   health_months?: boolean;
   content_rules?: unknown[];
+  /** Round D: the bio on the Review profile previews. */
+  bio?: string | null;
 };
 export const OBU: TestClient = {
   id: "client-1",
@@ -294,6 +296,7 @@ const DETAIL_DEFAULTS = {
   audience_is_kids: false,
   health_months: false,
   content_rules: [],
+  bio: null,
 };
 
 /** OBU's platforms as the 17a migration left them (website links always on; LinkedIn / Facebook team). */

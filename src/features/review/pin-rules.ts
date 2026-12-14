@@ -39,3 +39,11 @@ export function nudge(spot: PinSpot, dx: number, dy: number): PinSpot {
     y: round2(clamp(spot.y + dy, 0, 100 - h)),
   };
 }
+
+/**
+ * Round D: the phone shows the media notes were left on. The team draws on the preview only when it shows the saved
+ * media (same files, same order), so a pin never lands on a photo the client hasn't got yet.
+ */
+export function sameMedia(shown: readonly { key: string }[], saved: readonly { key: string }[]) {
+  return shown.length === saved.length && shown.every((m, i) => m.key === saved[i].key);
+}

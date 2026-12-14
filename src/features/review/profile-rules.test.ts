@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BIO_LIMIT,
+  bioFor,
   itemTitle,
   partFor,
   partLabel,
@@ -130,5 +131,28 @@ describe("profileChecks", () => {
       image: { type: "image", width: null, height: null },
     });
     expect(r).toEqual({ blockers: [], checks: [] });
+  });
+});
+
+describe("bioFor (Round D: the bio from Client settings, cut per platform)", () => {
+  const long = "Our Best Us. Doctor-led weight care, online. ".repeat(4).trim(); // 179 characters
+  it("is null with no bio, so the profile shows grey lines", () => {
+    expect(bioFor(null, "instagram")).toBeNull();
+    expect(bioFor("   ", "x")).toBeNull();
+  });
+  it("keeps a bio that fits whole", () => {
+    expect(bioFor(" Our Best Us. ", "tiktok")).toBe("Our Best Us.");
+  });
+  it("cuts at each platform's limit with …", () => {
+    for (const p of ["instagram", "tiktok", "x", "facebook", "linkedin"] as const) {
+      const cut = bioFor(long.slice(0, 150), p)!;
+      expect(Array.from(cut).length).toBeLessThanOrEqual(BIO_LIMIT[p]);
+      if (BIO_LIMIT[p] < 150) expect(cut.endsWith("…")).toBe(true);
+    }
+    expect(bioFor(long.slice(0, 150), "instagram")).toBe(long.slice(0, 150));
+  });
+  it("counts emoji as one character", () => {
+    expect(bioFor("👋".repeat(80), "tiktok")).toBe("👋".repeat(80));
+    expect(bioFor("👋".repeat(81), "tiktok")).toBe(`${"👋".repeat(79)}…`);
   });
 });

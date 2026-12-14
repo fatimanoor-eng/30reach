@@ -110,6 +110,11 @@ const appRoutes: RouteObject[] = [
       // draft saved into a link keeps the same editor (and what it knows about its uploads).
       { path: "review", element: <ReviewHomePage /> },
       { path: "review/drafts", element: <ReviewLinkPage key="drafts" drafts /> },
+      // Round D: every phone kit screen side by side. Team only; no link in the sidebar or More.
+      {
+        path: "review/kits",
+        lazy: () => import("../features/review/KitsPage").then((m) => ({ Component: m.KitsPage })),
+      },
       { path: "review/drafts/:postId", element: <ReviewPage key="editor" drafts /> },
       { path: "review/:linkId", element: <ReviewLinkPage key="link" /> },
       { path: "review/:linkId/:postId", element: <ReviewPage key="editor" /> },

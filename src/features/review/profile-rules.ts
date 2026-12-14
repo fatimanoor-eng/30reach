@@ -141,3 +141,19 @@ export function profileChecks(input: {
   }
   return { blockers, checks };
 }
+
+/**
+ * Round D (15 Dec 2026): the client's bio (typed once in Client settings, up to 150) as a platform shows it: whole
+ * when it fits the platform's limit, else cut there with "…". null: no bio (the preview shows grey bars).
+ */
+export function bioFor(bio: string | null | undefined, platform: ReviewPlatform): string | null {
+  const text = bio?.trim();
+  if (!text) return null;
+  const chars = Array.from(text);
+  const limit = BIO_LIMIT[platform];
+  if (chars.length <= limit) return text;
+  return `${chars
+    .slice(0, limit - 1)
+    .join("")
+    .trimEnd()}…`;
+}

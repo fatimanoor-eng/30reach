@@ -5,11 +5,16 @@
 // Round B1 (14 Dec, 24c): the tab is the version being edited (the same as the Versions list), with the client's
 // status as a dot; each tab shows that version's own media and caption. "Edit for this platform" moved to the
 // version's panel.
+// Round D (15 Dec 2026): the phone kits; a Profile view on every platform. The team's pins and boxes are on the phone
+// (the view on screen is saved with the note), and the new note's box opens under it. Drawing needs the saved media:
+// until changes are saved the phone says so instead.
 import { CircleAlert, CircleCheck, CircleDashed } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { VersionStatus } from "../../../supabase/functions/_shared/review-versions";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import type { PreviewMedia } from "./identity";
+import { type MediaPin, PinLayerContext, type PinLayerValue } from "./pin-layer";
+import { type PinSpot, sameMedia } from "./pin-rules";
 import { PLATFORM_LOGO } from "./PlatformChips";
 import { PlatformView } from "./PlatformViews";
 import {
@@ -24,16 +29,26 @@ import {
   previewViews,
   type ReviewCheck,
   reviewChecks,
+  viewLabel,
 } from "./review-formats";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 import { VERSION_STATUS_DOT, VERSION_STATUS_LABEL } from "./version-rules";
 import type { PreviewThreadPart } from "./views/types";
 
-const VIEW_LABEL: Record<PreviewView, string> = {
-  feed: "Feed",
-  grid: "Profile grid",
-  opened: "Opened",
-  full: "Full screen",
+/** The team's notes on the saved post, for the phone (Round D). */
+export type PreviewNotes = {
+  /** The platform the notes are on, and its saved media (drawing needs the preview to show these). */
+  platform: ReviewPlatform | null;
+  media: PreviewMedia[];
+  pins: MediaPin[];
+  active: string | null;
+  onPin: (id: string) => void;
+  slide: number;
+  onSlide: (slide: number) => void;
+  draft: PinSpot | null;
+  onPlace: (spot: PinSpot & { view: PreviewView }) => void;
+  /** The new note's box (shown under the phone while a pin or box is placed). */
+  composer: ReactNode;
 };
 
 export function ReviewPreview({
@@ -51,6 +66,7 @@ export function ReviewPreview({
   poll,
   thread,
   link,
+  notes,
 }: {
   platforms: ReviewPlatform[];
   /** The version on the tab (the one being edited). */
@@ -69,6 +85,8 @@ export function ReviewPreview({
   poll: Poll | null;
   thread: PreviewThreadPart[];
   link: LinkCard | null;
+  /** A saved post's notes: pins on the phone, and a click or drag leaves one. */
+  notes?: PreviewNotes;
 }) {
   const [chosenView, setView] = useState<PreviewView>("feed");
   const platform = wanted && platforms.includes(wanted) ? wanted : (platforms[0] ?? null);
@@ -76,6 +94,23 @@ export function ReviewPreview({
   const format = platform ? (formats[platform] ?? null) : null;
   const view = pickView(chosenView, platform, format);
   const views = previewViews(platform, format);
+  // Notes sit on the saved media of their platform: drawn only when the phone shows exactly that.
+  const onSaved =
+    !!notes && !!platform && notes.platform === platform && sameMedia(shown, notes.media);
+  const canDraw = onSaved && view !== "profile";
+  const layer: PinLayerValue | null =
+    notes && onSaved
+      ? {
+          pins: notes.pins,
+          draft: notes.draft,
+          active: notes.active,
+          onPin: notes.onPin,
+          onPlace: canDraw ? (spot) => notes.onPlace({ ...spot, view }) : undefined,
+          boxes: true,
+          slide: notes.slide,
+          onSlide: notes.onSlide,
+        }
+      : null;
   const checks = reviewChecks({
     platform,
     platforms,
@@ -134,27 +169,28 @@ export function ReviewPreview({
           onChange={setView}
           options={views.map(({ view: v, enabled }) => ({
             value: v,
-            label: VIEW_LABEL[v],
+            label: viewLabel(v, platform),
             disabled: !enabled,
-            tooltip: enabled ? undefined : "Profile grid is for Instagram and TikTok.",
           }))}
         />
       </div>
 
-      <div className="rounded-card bg-soft px-4 py-6 md:px-8 md:py-8">
+      <div className="flex flex-col gap-3 rounded-card bg-soft px-4 py-6 md:px-8 md:py-8">
         {platform ? (
-          <PlatformView
-            platform={platform}
-            view={view}
-            format={format}
-            caption={captionFor(platform, caption, captions)}
-            media={shown}
-            others={others}
-            goesLiveAt={goesLiveAt}
-            poll={poll}
-            thread={thread}
-            link={link}
-          />
+          <PinLayerContext.Provider value={layer}>
+            <PlatformView
+              platform={platform}
+              view={view}
+              format={format}
+              caption={captionFor(platform, caption, captions)}
+              media={shown}
+              others={others}
+              goesLiveAt={goesLiveAt}
+              poll={poll}
+              thread={thread}
+              link={link}
+            />
+          </PinLayerContext.Provider>
         ) : (
           <p className="mx-auto max-w-60 py-24 text-center text-body-sm text-muted">
             {shown.length
@@ -162,6 +198,8 @@ export function ReviewPreview({
               : "Add a photo or video, or pick Facebook, X or LinkedIn for a text post."}
           </p>
         )}
+        {notes && platform && shown.length > 0 && <NotesHint drawing={canDraw} saved={onSaved} />}
+        {notes?.draft && canDraw && <div className="mx-auto w-full max-w-75">{notes.composer}</div>}
       </div>
 
       <ul aria-label="Checks" className="flex flex-wrap justify-center gap-x-5 gap-y-2">
@@ -170,6 +208,26 @@ export function ReviewPreview({
         ))}
       </ul>
     </section>
+  );
+}
+
+/** What a click on the phone does, or why it does nothing here. */
+function NotesHint({ drawing, saved }: { drawing: boolean; saved: boolean }) {
+  return (
+    <p data-testid="notes-hint" className="text-center text-small text-muted">
+      {drawing ? (
+        <>
+          <span className="pointer-coarse:max-md:hidden">
+            Click a spot, or drag a box, to leave a note
+          </span>
+          <span className="hidden pointer-coarse:max-md:inline">Tap a spot to leave a note</span>
+        </>
+      ) : saved ? (
+        "Notes go on the other views."
+      ) : (
+        "Save the changes to leave notes on them."
+      )}
+    </p>
   );
 }
 

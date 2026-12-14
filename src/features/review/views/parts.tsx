@@ -1,10 +1,15 @@
 // What every platform view shares (Review preview, 22d / 22e; round 2, 11 Dec): caption text with a "more" that
 // opens the rest inline (like the apps), a carousel, dots, the bottom bar, profile tiles, story progress bars
 // and a full-screen frame switcher.
+// Round D (15 Dec 2026, phone kits 8009–8016): the kits' tab bar (with the home indicator, labels for LinkedIn and
+// TikTok), "This post" (a yellow outline and tag) on profile views, and the carousel's slide shared with the notes
+// (PinLayer) so pins sit on the phone.
 import { ChevronLeft, ChevronRight, Clapperboard, Play } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { PreviewMedia } from "../identity";
-import { MediaView } from "../PhoneFrame";
+import { HomeIndicator, MediaView, Placeholder } from "../PhoneFrame";
+import { Shot } from "../PinLayer";
+import { usePinLayer, useSlide } from "../pin-layer";
 import { captionParts, feedCut, gridTiles } from "../review-rules";
 
 export const NO_CAPTION = "No caption yet.";
@@ -70,26 +75,27 @@ export function CaptionText({
   );
 }
 
-/** A carousel: swipe, or the arrows; "1/6" in the corner (unless `counter` is false). */
+/**
+ * A carousel: swipe, or the arrows; "1/6" in the corner (unless `counter` is false). The slide is the notes' when
+ * the preview carries them (PinLayer); while the team can draw, a drag draws a box instead of swiping.
+ */
 export function Carousel({
   media,
-  at,
-  onSlide,
   className,
   counter = true,
 }: {
   media: PreviewMedia[];
-  at: number;
-  onSlide: (i: number) => void;
   className: string;
   counter?: boolean;
 }) {
+  const [at, onSlide] = useSlide(media.length);
+  const drawing = !!usePinLayer()?.onPlace;
   const [startX, setStartX] = useState<number | null>(null);
   const last = Math.max(0, media.length - 1);
   return (
     <div
       className={`relative touch-pan-y overflow-hidden bg-soft ${className}`}
-      onPointerDown={(e) => setStartX(e.clientX)}
+      onPointerDown={(e) => !drawing && setStartX(e.clientX)}
       onPointerUp={(e) => {
         if (startX == null) return;
         const dx = e.clientX - startX;
@@ -98,11 +104,11 @@ export function Carousel({
         else if (dx > 40) onSlide(Math.max(0, at - 1));
       }}
     >
-      <MediaView media={media[at]} className="size-full" />
+      <Shot media={media} index={at} className="size-full" />
       {last > 0 && (
         <>
           {counter && (
-            <span className="absolute top-2.5 right-2.5 rounded-full bg-ink/70 px-2 py-0.5 text-small text-white">
+            <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-full bg-ink/60 px-2 py-0.5 text-phone-sm text-white">
               {at + 1}/{last + 1}
             </span>
           )}
@@ -132,7 +138,7 @@ export function SlideButton({
       aria-label={label ?? (dir === "prev" ? "Previous slide" : "Next slide")}
       disabled={disabled}
       onClick={onClick}
-      className={`absolute top-1/2 ${dir === "prev" ? "left-1" : "right-1"} z-10 inline-flex size-11 -translate-y-1/2 items-center justify-center disabled:hidden`}
+      className={`absolute top-1/2 ${dir === "prev" ? "left-1" : "right-1"} z-20 inline-flex size-11 -translate-y-1/2 items-center justify-center disabled:hidden`}
     >
       <span className="inline-flex size-7 items-center justify-center rounded-full bg-surface/90 text-ink shadow-sm">
         <Icon size={16} aria-hidden="true" />
@@ -156,7 +162,7 @@ export function Dots({ count, at, light = false }: { count: number; at: number; 
             i === at
               ? light
                 ? "size-1.5 bg-white"
-                : "size-1.5 bg-blue"
+                : "size-1.5 bg-ig-blue"
               : `${(i === start && start > 0) || (i === start + 4 && start + 5 < count) ? "size-1" : "size-1.5"} ${light ? "bg-white/50" : "bg-line-strong"}`
           }`}
         />
@@ -165,66 +171,125 @@ export function Dots({ count, at, light = false }: { count: number; at: number; 
   );
 }
 
+/** The app's bottom bar (kits: 56 px, the home indicator under the tabs). Tabs are <NavTab>s. */
 export function NavBar({ dark = false, children }: { dark?: boolean; children: ReactNode }) {
   return (
     <div
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-around border-t px-2 pt-2.5 pb-4 ${
-        dark ? "border-sidebar-line bg-ink text-white" : "border-line bg-surface text-ink"
+      className={`relative h-14 shrink-0 border-t ${
+        dark ? "border-sidebar-line bg-black text-white" : "border-line bg-surface text-ink"
       }`}
     >
+      <div className="flex items-start justify-around px-1.5 pt-1.5">{children}</div>
+      <HomeIndicator dark={dark} />
+    </div>
+  );
+}
+
+/** One tab: its icon, and a label under it (LinkedIn, TikTok); `bar`: LinkedIn's line over the active tab. */
+export function NavTab({
+  children,
+  label,
+  active = false,
+  bar = false,
+}: {
+  children: ReactNode;
+  label?: string;
+  active?: boolean;
+  bar?: boolean;
+}) {
+  return (
+    <span
+      className={`relative flex min-w-11 flex-col items-center gap-0.5 ${label && !active ? "opacity-60" : ""}`}
+    >
+      {bar && active && <span className="absolute -top-1.5 h-0.5 w-7.5 rounded-full bg-current" />}
+      <span className="flex h-6 items-center">{children}</span>
+      {label && <span className="text-phone-sm leading-none whitespace-nowrap">{label}</span>}
+    </span>
+  );
+}
+
+/** "This post" (kits): the small yellow tag on the post in a profile. */
+export function ThisPostTag({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`pointer-events-none z-10 rounded-xs bg-flash px-1.5 py-px text-phone-sm leading-tight font-medium text-ink ${className}`}
+    >
+      This post
+    </span>
+  );
+}
+
+/** The post on a profile page (Facebook, X, LinkedIn): outlined in yellow, tagged at the top right. */
+export function ThisPost({
+  children,
+  className = "",
+  tagClass = "top-2 right-3",
+}: {
+  children: ReactNode;
+  className?: string;
+  /** Where the tag sits (Facebook: left of the post's "…"). */
+  tagClass?: string;
+}) {
+  return (
+    <div
+      data-testid="this-post"
+      className={`relative outline-3 -outline-offset-3 outline-flash ${className}`}
+    >
+      <ThisPostTag className={`absolute ${tagClass}`} />
       {children}
     </div>
   );
 }
 
-function NewBadge() {
-  return (
-    <span className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-surface px-1.5 text-small text-ink">
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-spark" />
-      New
-    </span>
-  );
-}
-
-/** Tiles for a 3-column profile grid: this post, the link's other posts ("New"), then grey. */
+/**
+ * Tiles for a 3-column profile grid (3:4, 1 px apart): this post first (outlined, "This post"), the link's other
+ * posts, then grey. `views`: TikTok's play count on each (a grey bar: we don't have it).
+ */
 export function ProfileTiles({
   current,
   others,
-  video,
-  reel,
+  views = false,
+  reel = false,
+  count = 12,
 }: {
   current: PreviewMedia | undefined;
   others: PreviewMedia[];
-  video?: boolean;
+  views?: boolean;
   /** This post is a Reel (Instagram marks it). */
   reel?: boolean;
+  count?: number;
 }) {
   return (
     <div className="grid grid-cols-3 gap-px">
-      {gridTiles(current, others, 12).map((t, i) =>
+      {gridTiles(current, others, count).map((t, i) =>
         t.kind === "empty" ? (
           <span key={i} aria-hidden="true" className="aspect-[3/4] bg-soft" />
         ) : (
           <span
             key={i}
-            className={`relative aspect-[3/4] overflow-hidden bg-soft ${t.kind === "current" ? "outline-2 -outline-offset-2 outline-flash" : ""}`}
+            data-testid={t.kind === "current" ? "this-post" : undefined}
+            className={`relative aspect-[3/4] overflow-hidden bg-soft ${
+              t.kind === "current" ? "outline-3 -outline-offset-3 outline-flash" : ""
+            }`}
           >
             <MediaView media={t.item} className="size-full" />
-            <NewBadge />
+            {t.kind === "current" && <ThisPostTag className="absolute top-1.5 left-1.5" />}
             {reel && t.kind === "current" && (
               <Clapperboard
                 size={14}
                 aria-label="Reel"
-                className="absolute top-1.5 left-1.5 text-white drop-shadow"
+                className="absolute top-1.5 right-1.5 text-white drop-shadow"
               />
             )}
-            {video && t.item?.type === "video" && (
-              <Play
-                size={14}
+            {views && t.kind === "other" && (
+              <span
                 aria-hidden="true"
-                className="absolute bottom-1.5 left-1.5 fill-white text-white"
-              />
+                className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white drop-shadow"
+              >
+                <Play size={10} className="fill-white" />
+                <Placeholder dark className="h-1.5 w-5" />
+              </span>
             )}
           </span>
         ),
@@ -258,7 +323,26 @@ export function FrameButtons({
   at: number;
   onFrame: (i: number) => void;
 }) {
+  const drawing = !!usePinLayer()?.onPlace;
   if (count < 2) return null;
+  // While the team can draw on the frame, the arrows move between frames instead.
+  if (drawing)
+    return (
+      <>
+        <SlideButton
+          dir="prev"
+          label="Previous frame"
+          disabled={at === 0}
+          onClick={() => onFrame(at - 1)}
+        />
+        <SlideButton
+          dir="next"
+          label="Next frame"
+          disabled={at === count - 1}
+          onClick={() => onFrame(at + 1)}
+        />
+      </>
+    );
   return (
     <>
       <button

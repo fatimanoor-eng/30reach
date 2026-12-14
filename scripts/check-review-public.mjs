@@ -454,6 +454,15 @@ async function checkRounds() {
       "only sent posts reach the client",
       `HTTP ${load.status}; ${ids.includes(sentId) ? "sent post in" : "sent post MISSING"}, ${ids.includes(waitingId) ? "unsent post IN" : "unsent post out"}`,
     );
+    // Round D: the profile previews need the client's bio (a string, or null when none is set yet).
+    const sent = load.body?.client ?? {};
+    report(
+      "bio" in sent && (sent.bio === null || typeof sent.bio === "string"),
+      "the client's bio is sent",
+      "bio" in sent
+        ? `bio: ${sent.bio === null ? "null (none set)" : `${sent.bio.length} characters`}`
+        : "NO bio key — redeploy review-public",
+    );
     const notes = load.body?.posts?.find((p) => p.id === sentId)?.comments ?? [];
     report(
       notes.map((n) => n.body).join() === "shown",

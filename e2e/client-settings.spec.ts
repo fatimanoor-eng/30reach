@@ -127,7 +127,7 @@ test("team platforms switch on / off; rules and topics save", async ({ page }, i
     .toEqual(["health", "medical claims", "weight loss", "pharma", "finance"]);
 });
 
-test("Edit brand: name, website taken by another client, colour", async ({ page }, info) => {
+test("Edit brand: name, website taken by another client, colour, bio", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-1440", "behaviour check, once");
   const calls = await recordWrites(page);
   await ready(page, "/client-settings");
@@ -154,10 +154,19 @@ test("Edit brand: name, website taken by another client, colour", async ({ page 
   await expect(drawer.getByText("Use a hex colour like #C8493F.")).toBeVisible();
   await drawer.getByRole("textbox", { name: "Brand colour" }).fill("#12ab90");
   await drawer.getByLabel("Name", { exact: true }).fill("OBU Health Co");
+  // Round D: the bio for Review's profile previews, at most 150 characters, saved trimmed.
+  const bio = drawer.getByLabel("Bio");
+  await expect(bio).toHaveAttribute("maxlength", "150");
+  await bio.fill("  GLP-1 care that fits your life.  ");
+  await expect(drawer.getByText("35 / 150")).toBeVisible();
+  await bio.fill("x".repeat(160));
+  await expect(bio).toHaveValue("x".repeat(150));
+  await bio.fill("  GLP-1 care that fits your life.  ");
   await drawer.getByRole("button", { name: "Save" }).click();
   await expect(drawer).toBeHidden();
   expect(calls.find((c) => c.method === "PATCH")?.body).toMatchObject({
     name: "OBU Health Co",
+    bio: "GLP-1 care that fits your life.",
     website: "https://obuhealth.com",
     brand_color: "#12AB90",
     country: "US",

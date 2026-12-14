@@ -27,6 +27,9 @@
  * across posts) is refused; a box needs a pin, is at least 1 % each way and stays inside the media; a view is one of
  * the known ones; the send functions refuse anyone not on the team; moving a post clears sent_at and moves its notes
  * to the new link's Round 1; deleting a link keeps its posts' notes. Same clean-up as above.
+ *
+ * Round D (15 Dec 2026, 20261227200000_client_bio.sql): with the service role, clients.bio takes 150 characters and
+ * refuses 151 or a blank one (clients_bio_check). It writes to the first client and puts its own bio back after.
  */
 
 const URL_ = process.env.VITE_SUPABASE_URL;
@@ -228,6 +231,43 @@ if (!SERVICE) {
   await checkProfile();
   console.log("\nReview rounds and notes (service role, throwaway rows):\n");
   await checkRounds();
+  console.log("\nThe client's bio (service role, put back after):\n");
+  await checkBio();
+}
+
+/** Round D: clients.bio takes 1–150 characters or null; a longer or blank one is refused. */
+async function checkBio() {
+  let client;
+  try {
+    [client] = await admin("GET", "clients?select=id,bio&order=created_at&limit=1");
+  } catch (e) {
+    return report(false, "bio column", `${e.message} — run db push first`);
+  }
+  if (!client) return report("warn", "bio", "skipped — no client");
+  const tryBio = async (label, bio, ok) => {
+    let accepted = false;
+    try {
+      await admin("PATCH", `clients?id=eq.${client.id}`, { bio }, "return=minimal");
+      accepted = true;
+    } catch (e) {
+      if (ok) return report(false, label, e.message);
+      const named = e.message.includes("clients_bio_check");
+      return report(named, label, named ? "refused (clients_bio_check)" : e.message);
+    }
+    report(ok, label, ok ? "accepted" : "ACCEPTED — the database should have refused it");
+    // Put the client's own bio back whatever happened.
+    if (accepted)
+      await admin("PATCH", `clients?id=eq.${client.id}`, { bio: client.bio }, "return=minimal");
+  };
+  await tryBio("a 150-character bio", "b".repeat(150), true);
+  await tryBio("a 151-character bio", "b".repeat(151), false);
+  await tryBio("a blank bio", "   ", false);
+  const [after] = await admin("GET", `clients?id=eq.${client.id}&select=bio`);
+  report(
+    after?.bio === client.bio,
+    "bio put back",
+    after?.bio === client.bio ? "unchanged" : "CHANGED — reset it in Client settings",
+  );
 }
 
 async function admin(method, path, body, prefer = "return=representation") {
@@ -752,7 +792,7 @@ console.log(
     ? `\n✗ ${failures} check(s) failed.`
     : "\n✓ Review is closed to anonymous requests" +
         (SERVICE
-          ? ", the triggers match versionsReset, profile items follow the rules, and rounds and notes do too."
+          ? ", the triggers match versionsReset, profile items follow the rules, rounds and notes do too, and the bio check holds."
           : "."),
 );
 process.exit(failures ? 1 : 0);

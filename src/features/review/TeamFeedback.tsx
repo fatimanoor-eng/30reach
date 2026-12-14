@@ -11,107 +11,57 @@
 //   - The team leaves notes on the media: click = pin, drag = box, and "New note on this area" beside it. In a
 //     client round the client sees it unless "Hide from Doug" is ticked.
 //   - The box at the bottom: "Reply to Doug…" in a client round, a note for the team otherwise.
+// Round D (15 Dec 2026): the pins and boxes moved onto the phone preview (ReviewPreview). The notes' state lives in
+// useTeamNotes (on the Review page), shared by the phone and this rail: picking a note here shows its slide there.
 import { Check, ChevronDown, Eye, EyeOff, RotateCcw, SendHorizontal } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Bone, Skeleton } from "../../components/Skeleton";
 import { useToast } from "../../components/toast-context";
-import { useAuth } from "../../lib/auth/auth-context";
-import { useCurrentUser } from "../../lib/auth/useCurrentUser";
-import type { PreviewMedia } from "./identity";
-import { type MediaPin, PinnedMedia, type PinSpot } from "./PinnedMedia";
+import type { TeamNotes } from "./use-team-notes";
 import {
   type ReviewComment,
   type ReviewPost,
-  type ReviewRound,
-  useAddTeamComment,
   useHideComment,
   useResolveComment,
 } from "./review-api";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 import { authorLabel, shortAgo, STATUS_LABEL, STATUS_PILL } from "./review-share";
-import { hideLabel, placeLine, platformLabel, type RailGroup, railGroups } from "./round-rules";
+import { hideLabel, placeLine, platformLabel, type RailGroup } from "./round-rules";
 import { VERSION_STATUS_DOT, VERSION_STATUS_LABEL } from "./version-rules";
 
 type Group = RailGroup<ReviewComment>;
-type NewNoteInput = Parameters<ReturnType<typeof useAddTeamComment>["mutate"]>[0];
 
 export function TeamFeedback({
   clientId,
   post,
-  comments,
-  media,
-  platform,
-  rounds,
+  notes,
   roundsLoading = false,
-  currentRoundId,
+  withClient,
   reviewer,
 }: {
   clientId: string;
   post: ReviewPost;
-  comments: ReviewComment[];
-  /** The saved media of the platform the preview shows (its own, else the main media): the pins are on these. */
-  media: PreviewMedia[];
-  /** The platform the preview shows (null: none on yet). */
-  platform: ReviewPlatform | null;
-  /** The post's link's rounds (none for a draft in no link). */
-  rounds: ReviewRound[];
+  /** The notes' state, shared with the phone (useTeamNotes). */
+  notes: TeamNotes;
   /** The rounds are still loading: the notes wait, so none shows as a draft's for a moment. */
   roundsLoading?: boolean;
-  currentRoundId: string | null;
+  /** The current round is the client's. */
+  withClient: boolean;
   /** "Doug" (the link's reviewer), for "Reply to Doug…" and "Hide from Doug". */
   reviewer: string | null;
 }) {
   const toast = useToast();
-  const me = useCurrentUser();
-  const { user } = useAuth();
-  const add = useAddTeamComment(clientId);
   const resolve = useResolveComment(clientId);
   const hide = useHideComment(clientId);
-  const [slide, setSlide] = useState(0);
-  const [active, setActive] = useState<string | null>(null);
-  const [draft, setDraft] = useState<PinSpot | null>(null);
   const [text, setText] = useState("");
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const fail = (e: Error) => toast.show({ title: e.message, pose: "error" });
-
-  const current = rounds.find((r) => r.id === currentRoundId) ?? null;
-  const withClient = current?.kind === "client";
-  const groups = railGroups({
-    notes: comments,
-    rounds,
-    currentRoundId,
-    platform,
-    me: user?.id ?? null,
-  });
+  const { groups, active, save } = notes;
+  const platform = notes.platform;
   const open = groups.reduce((n, g) => n + g.open, 0);
-  // The current round's group (or a draft's): its pins show and its numbers go on.
-  const live = groups.find((g) => g.current) ?? groups.find((g) => !g.round) ?? null;
-  const pins: MediaPin[] = (roundsLoading ? [] : (live?.notes ?? [])).flatMap(
-    ({ note: c, number }) =>
-      !c.resolved_at && number != null && c.pin_x != null && c.pin_y != null
-        ? [{ id: c.id, n: number, slide: c.slide, x: c.pin_x, y: c.pin_y, w: c.box_w, h: c.box_h }]
-        : [],
-  );
-  const nextNumber = (live?.notes.filter((n) => n.number != null).length ?? 0) + 1;
   const isExpanded = (g: Group) =>
     g.current || !g.round || groups.length === 1 || opened.has(g.round.id);
-  const author = me.name || "Breakthirty";
-
-  const save = (body: string, extra: Partial<NewNoteInput>, done: () => void) => {
-    if (!body.trim() || add.isPending) return;
-    add.mutate(
-      {
-        post_id: post.id,
-        author_name: author,
-        body: body.trim(),
-        platform,
-        view: "post",
-        ...extra,
-      },
-      { onSuccess: done, onError: fail },
-    );
-  };
 
   return (
     <section
@@ -143,62 +93,6 @@ export function TeamFeedback({
       </div>
       {post.sent_at && <Decisions post={post} />}
 
-      {media.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <div className="mx-auto w-full max-w-64">
-            <PinnedMedia
-              media={media}
-              slide={slide}
-              onSlide={(s) => {
-                setSlide(s);
-                setActive(null);
-                setDraft(null);
-              }}
-              pins={pins}
-              active={active}
-              onPin={setActive}
-              draft={draft}
-              boxes
-              onPlace={(spot) => {
-                setDraft(spot);
-                setActive(null);
-              }}
-              composer={
-                draft ? (
-                  <NewNote
-                    n={nextNumber}
-                    box={draft.w != null}
-                    reviewer={withClient ? (reviewer ?? "the client") : null}
-                    busy={add.isPending}
-                    onCancel={() => setDraft(null)}
-                    onAdd={(body, hidden) =>
-                      save(
-                        body,
-                        {
-                          slide: draft.slide,
-                          pin_x: draft.x,
-                          pin_y: draft.y,
-                          box_w: draft.w ?? null,
-                          box_h: draft.h ?? null,
-                          hidden_from_client: hidden,
-                        },
-                        () => setDraft(null),
-                      )
-                    }
-                  />
-                ) : null
-              }
-            />
-          </div>
-          <p className="text-center text-small text-muted">
-            <span className="pointer-coarse:max-md:hidden">
-              Click a spot, or drag a box, to leave a note
-            </span>
-            <span className="hidden pointer-coarse:max-md:inline">Tap a spot to leave a note</span>
-          </p>
-        </div>
-      )}
-
       {roundsLoading ? (
         <Skeleton label="Loading notes" className="flex flex-col gap-2.5">
           <Bone className="h-4 w-32" />
@@ -224,11 +118,8 @@ export function TeamFeedback({
               }
               reviewer={reviewer}
               active={active}
-              busy={add.isPending}
-              onPick={(c) => {
-                setSlide(c.slide);
-                setActive(c.id);
-              }}
+              busy={notes.busy}
+              onPick={notes.pick}
               onResolve={(c, resolved) => resolve.mutate({ id: c.id, resolved }, { onError: fail })}
               onHide={(c, hidden) => hide.mutate({ id: c.id, hidden }, { onError: fail })}
               onReply={(c, body, done) =>
@@ -283,7 +174,7 @@ export function TeamFeedback({
         />
         <button
           type="submit"
-          disabled={!text.trim() || add.isPending}
+          disabled={!text.trim() || notes.busy}
           aria-label="Send note"
           className="inline-flex size-11 shrink-0 items-center justify-center text-muted hover:text-ink disabled:opacity-40"
         >
@@ -337,8 +228,8 @@ function Decisions({ post }: { post: ReviewPost }) {
   return null;
 }
 
-/** "3 New note on this area" (23f): the note for the pin or box just placed. */
-function NewNote({
+/** "3 New note on this area" (23f): the note for the pin or box just placed (under the phone, Round D). */
+export function NewNote({
   n,
   box,
   reviewer,

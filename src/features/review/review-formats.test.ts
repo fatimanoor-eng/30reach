@@ -15,6 +15,7 @@ import {
   pollFooter,
   pollProblems,
   previewViews,
+  viewLabel,
   resolveFormat,
   resolveFormats,
   reviewChecks,
@@ -199,26 +200,37 @@ describe("links", () => {
   });
 });
 
-describe("the View toggle follows the format", () => {
-  it("Feed / Profile grid / Opened for posts; grid only on Instagram and TikTok", () => {
-    expect(previewViews("instagram", "carousel")).toEqual([
-      { view: "feed", enabled: true },
-      { view: "grid", enabled: true },
-      { view: "opened", enabled: true },
-    ]);
-    expect(previewViews("x", "text")[1]).toEqual({ view: "grid", enabled: false });
+describe("the View toggle follows the format (Round D: a profile view on every platform)", () => {
+  it("Feed / Profile / Opened for posts on Instagram, Facebook, X and LinkedIn", () => {
+    for (const p of ["instagram", "facebook", "x", "linkedin"] as const)
+      expect(previewViews(p, p === "x" ? "text" : "photo")).toEqual([
+        { view: "feed", enabled: true },
+        { view: "profile", enabled: true },
+        { view: "opened", enabled: true },
+      ]);
   });
-  it("Feed / Full screen for Stories (no grid), plus the grid for Instagram Reels", () => {
+  it("TikTok: For You and Profile only", () => {
+    expect(previewViews("tiktok", "video").map((v) => v.view)).toEqual(["feed", "profile"]);
+    expect(viewLabel("feed", "tiktok")).toBe("For You");
+    expect(viewLabel("feed", "instagram")).toBe("Feed");
+    expect(viewLabel("profile", "x")).toBe("Profile");
+  });
+  it("Feed / Full screen for Stories (no profile), plus the profile for Instagram Reels", () => {
     expect(previewViews("instagram", "story").map((v) => v.view)).toEqual(["feed", "full"]);
-    expect(previewViews("instagram", "reel").map((v) => v.view)).toEqual(["feed", "grid", "full"]);
+    expect(previewViews("instagram", "reel").map((v) => v.view)).toEqual([
+      "feed",
+      "profile",
+      "full",
+    ]);
     expect(previewViews("facebook", "reel").map((v) => v.view)).toEqual(["feed", "full"]);
   });
-  it("keeps the closest view when the format changes", () => {
+  it("keeps the closest view when the format or platform changes", () => {
     expect(pickView("opened", "instagram", "story")).toBe("full");
     expect(pickView("full", "x", "text")).toBe("opened");
-    expect(pickView("grid", "instagram", "story")).toBe("feed");
-    expect(pickView("grid", "facebook", "photo")).toBe("feed");
-    expect(pickView("grid", "instagram", "post")).toBe("grid");
+    expect(pickView("profile", "instagram", "story")).toBe("feed");
+    expect(pickView("profile", "facebook", "photo")).toBe("profile");
+    expect(pickView("opened", "tiktok", "video")).toBe("feed");
+    expect(pickView("profile", "tiktok", "video")).toBe("profile");
   });
 });
 

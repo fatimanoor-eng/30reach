@@ -81,6 +81,8 @@ export type PublicReview = {
     handles: Partial<Record<ReviewPlatform, string>>;
     logo: string | null;
     website: string | null;
+    /** Round D: the client's bio (null: none). */
+    bio?: string | null;
   };
   posts: PublicPost[];
 };

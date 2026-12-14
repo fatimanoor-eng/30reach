@@ -25,6 +25,8 @@ export type ClientDetails = {
   aliases: string[];
   website: string | null;
   description: string | null;
+  /** Round D: shown on Review's profile previews, cut per platform (≤ 150). */
+  bio: string | null;
   industry: string | null;
   audience: string | null;
   country: string;
@@ -50,7 +52,7 @@ export type ClientPlatformRow = {
 };
 
 const DETAILS =
-  "id, slug, name, short_name, aliases, website, description, industry, audience, country, language, initials, brand_color, logo_path, regulated, audience_is_kids, health_months, content_rules, is_demo, archived_at, archived_by";
+  "id, slug, name, short_name, aliases, website, description, bio, industry, audience, country, language, initials, brand_color, logo_path, regulated, audience_is_kids, health_months, content_rules, is_demo, archived_at, archived_by";
 
 export const detailsKey = (id: string | undefined) => ["client-details", id] as const;
 export const platformRowsKey = (id: string | undefined) => ["client_platform_rows", id] as const;
@@ -120,6 +122,7 @@ export type ClientPatch = Partial<
     | "aliases"
     | "website"
     | "description"
+    | "bio"
     | "industry"
     | "country"
     | "language"

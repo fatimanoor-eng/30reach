@@ -3,6 +3,8 @@
 import { FileText, Link2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PreviewMedia } from "../identity";
+import { PinOverlay } from "../PinLayer";
+import { noteLabel, usePinLayer, useSlide } from "../pin-layer";
 import type { LinkCard as Card, Poll } from "../review-formats";
 import { SlideButton } from "./parts";
 
@@ -113,7 +115,7 @@ export function PollBox({
  * first time a document is shown; each page is drawn at the phone's width (not full resolution).
  */
 export function DocumentView({ media }: { media: PreviewMedia | undefined }) {
-  const [page, setPage] = useState(1);
+  const layer = usePinLayer();
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [total, setTotal] = useState<number | null>(media?.pages ?? null);
   /** The page on the canvas once pdf.js has finished drawing it. */
@@ -145,7 +147,10 @@ export function DocumentView({ media }: { media: PreviewMedia | undefined }) {
     };
   }, [url]);
 
-  const shown = Math.min(page, total ?? 1);
+  // The page is the notes' slide (PinLayer) when the preview carries them: page n = slide n − 1.
+  const [slide, setSlide] = useSlide(total ?? 1);
+  const shown = slide + 1;
+  const setPage = (n: number) => setSlide(n - 1);
   useEffect(() => {
     if (state !== "ready" || !doc.current || !canvas.current) return;
     const width = box.current?.clientWidth || 280;
@@ -174,15 +179,42 @@ export function DocumentView({ media }: { media: PreviewMedia | undefined }) {
           {shown} / {total ?? "?"}
         </span>
       </div>
-      <div ref={box} className="relative bg-soft" style={{ aspectRatio: aspect(media) }}>
+      <div
+        ref={box}
+        data-testid={layer ? "pinned-media" : undefined}
+        className="relative overflow-hidden bg-soft"
+        style={{ aspectRatio: aspect(media) }}
+      >
         {state === "ready" ? (
-          <canvas
-            ref={canvas}
-            aria-busy={drawn !== shown}
-            data-drawn={drawn}
-            aria-label={`Page ${shown}`}
-            className="block size-full bg-surface"
-          />
+          layer ? (
+            <PinOverlay
+              slide={slide}
+              label={noteLabel(slide, total ?? 1, true)}
+              content={
+                <canvas
+                  ref={canvas}
+                  aria-busy={drawn !== shown}
+                  data-drawn={drawn}
+                  aria-label={`Page ${shown}`}
+                  className="block size-full bg-surface"
+                />
+              }
+              pins={layer.pins}
+              draft={layer.draft}
+              onPlace={layer.onPlace}
+              boxes={layer.boxes}
+              active={layer.active}
+              onPin={layer.onPin}
+            />
+          ) : (
+            <canvas
+              ref={canvas}
+              aria-busy={drawn !== shown}
+              data-drawn={drawn}
+              aria-label={`Page ${shown}`}
+              className="block size-full bg-surface"
+            />
+          )
         ) : (
           <span className="flex size-full items-center justify-center text-small text-muted">
             {state === "error" || !url ? "Couldn’t show the PDF" : "Loading pages…"}

@@ -642,33 +642,30 @@ export function saveBlockers(input: {
 
 // ───────────────────────────────────────────── preview views
 
-/** Feed / Profile grid / Opened, or for a Story or Reel Feed / Full screen (no grid for Stories). */
-export type PreviewView = "feed" | "grid" | "opened" | "full";
-
-const GRID_PLATFORMS: readonly ReviewPlatform[] = ["instagram", "tiktok"];
+/**
+ * Feed / Profile / Opened (Round D, phone kits: a profile view on every platform). TikTok: For You / Profile (no
+ * opened view: the video is already full screen). A Story: Feed / Full screen (stories aren't on the profile); a
+ * Reel: Feed / Full screen, and on Instagram its Profile too.
+ */
+export type PreviewView = "feed" | "profile" | "opened" | "full";
 
 /** The View toggle's options for a platform and format: every option, and whether it can be picked. */
 export function previewViews(
   platform: ReviewPlatform | null,
   format: FormatId | null,
 ): { view: PreviewView; enabled: boolean }[] {
-  const grid = !!platform && GRID_PLATFORMS.includes(platform);
-  if (format === "story")
-    return [
-      { view: "feed", enabled: true },
-      { view: "full", enabled: true },
-    ];
+  const on = (view: PreviewView) => ({ view, enabled: true });
+  if (format === "story") return [on("feed"), on("full")];
   if (format === "reel")
-    return [
-      { view: "feed", enabled: true },
-      ...(platform === "instagram" ? [{ view: "grid" as const, enabled: true }] : []),
-      { view: "full", enabled: true },
-    ];
-  return [
-    { view: "feed", enabled: true },
-    { view: "grid", enabled: grid },
-    { view: "opened", enabled: true },
-  ];
+    return [on("feed"), ...(platform === "instagram" ? [on("profile")] : []), on("full")];
+  if (platform === "tiktok") return [on("feed"), on("profile")];
+  return [on("feed"), on("profile"), on("opened")];
+}
+
+/** The View toggle's name for a view ("For You" on TikTok). */
+export function viewLabel(view: PreviewView, platform: ReviewPlatform | null): string {
+  if (view === "feed") return platform === "tiktok" ? "For You" : "Feed";
+  return { profile: "Profile", opened: "Opened", full: "Full screen" }[view];
 }
 
 /** The view to show: the one picked if this platform and format have it, else its nearest (opened ↔ full). */

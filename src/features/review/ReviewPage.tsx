@@ -12,6 +12,8 @@
 // and asks first when one of them was approved.
 // Round B2 (14 Dec): "new?kind=profile" starts a profile setup item: its own editor (ProfileComposer) and the page
 // preview (ProfilePreview). Feedback shows the pins and decisions of the platform the preview shows.
+// Round D (15 Dec 2026): the pins and boxes are on the phone. The notes' state (useTeamNotes) is here, shared by the
+// phone (ReviewPreview) and the Notes rail (TeamFeedback).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
@@ -41,7 +43,8 @@ import {
 import { RoundPill } from "./RoundPill";
 import { currentRound } from "./round-rules";
 import { unreadCount } from "./review-share";
-import { TeamFeedback } from "./TeamFeedback";
+import { NewNote, TeamFeedback } from "./TeamFeedback";
+import { useTeamNotes } from "./use-team-notes";
 import { domainOf, normalizeUrl } from "./review-formats";
 import { etToIso } from "./review-rules";
 import { ProfileComposer } from "./ProfileComposer";
@@ -162,6 +165,33 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         .filter((p) => p.review_link_id === state.linkId && p.id !== state.postId && p.media[0])
         .map((p) => ({ ...p.media[0], key: p.id, url: urls.data?.get(p.media[0].path) ?? null }))
     : [];
+
+  // The pins are on the saved media of the platform the preview shows: its own, else the main media.
+  const feedbackPlatform =
+    state.selected && savedPost?.platforms.includes(state.selected)
+      ? state.selected
+      : (savedPost?.platforms[0] ?? null);
+  const savedVersion = savedPost?.versions.find((v) => v.platform === feedbackPlatform);
+  const savedMedia = (savedVersion?.media ?? savedPost?.media ?? []).map((m) => ({
+    ...m,
+    key: m.path,
+    url: urls.data?.get(m.path) ?? null,
+  }));
+  const postComments = savedPost ? (commentsByPost.get(savedPost.id) ?? []) : [];
+  const postLink = links.data?.find((l) => l.id === savedPost?.review_link_id) ?? null;
+  const postRounds = (rounds.data ?? []).filter((r) => r.link_id === postLink?.id);
+  const notes = useTeamNotes({
+    clientId,
+    post: savedPost,
+    comments: postComments,
+    platform: feedbackPlatform,
+    rounds: postRounds,
+    roundsLoading: !!postLink && rounds.isPending,
+    currentRoundId: postLink?.current_round_id ?? null,
+  });
+  const noteRound = postRounds.find((r) => r.id === postLink?.current_round_id) ?? null;
+  const noteReviewer =
+    noteRound?.kind === "client" ? (postLink?.reviewer_name ?? "the client") : null;
 
   const showError = (title: string) => toast.show({ title, pose: "error" });
 
@@ -309,21 +339,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
       </>
     );
 
-  // The pins are on the saved media of the platform the preview shows: its own, else the main media.
-  const feedbackPlatform =
-    state.selected && savedPost?.platforms.includes(state.selected)
-      ? state.selected
-      : (savedPost?.platforms[0] ?? null);
-  const savedVersion = savedPost?.versions.find((v) => v.platform === feedbackPlatform);
-  const savedMedia = (savedVersion?.media ?? savedPost?.media ?? []).map((m) => ({
-    ...m,
-    key: m.path,
-    url: urls.data?.get(m.path) ?? null,
-  }));
   const profile = state.kind === "profile";
-  const postComments = savedPost ? (commentsByPost.get(savedPost.id) ?? []) : [];
-  const postLink = links.data?.find((l) => l.id === savedPost?.review_link_id) ?? null;
-  const postRounds = (rounds.data ?? []).filter((r) => r.link_id === postLink?.id);
 
   return (
     <IdentityContext.Provider value={identity}>
@@ -385,6 +401,32 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
               poll={state.poll}
               thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
+              notes={
+                savedPost && !(!!postLink && rounds.isPending)
+                  ? {
+                      platform: feedbackPlatform,
+                      media: savedMedia,
+                      pins: notes.pins,
+                      active: notes.active,
+                      onPin: notes.setActive,
+                      slide: notes.slide,
+                      onSlide: notes.setSlide,
+                      draft: notes.draft,
+                      onPlace: notes.place,
+                      composer: notes.draft ? (
+                        <NewNote
+                          key={`${notes.draft.slide}`}
+                          n={notes.nextNumber}
+                          box={notes.draft.w != null}
+                          reviewer={noteReviewer}
+                          busy={notes.busy}
+                          onCancel={notes.cancel}
+                          onAdd={notes.addDraftNote}
+                        />
+                      ) : null,
+                    }
+                  : undefined
+              }
               link={
                 normalizeUrl(state.link.input)
                   ? (state.link.card ?? {
@@ -404,12 +446,9 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               key={`feedback-${savedPost.id}`}
               clientId={clientId}
               post={savedPost}
-              comments={postComments}
-              media={savedMedia}
-              platform={feedbackPlatform}
-              rounds={postRounds}
+              notes={notes}
               roundsLoading={!!postLink && rounds.isPending}
-              currentRoundId={postLink?.current_round_id ?? null}
+              withClient={noteRound?.kind === "client"}
               reviewer={postLink?.reviewer_name ?? null}
             />
           </div>

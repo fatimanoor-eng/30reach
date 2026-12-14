@@ -11,14 +11,17 @@
 // Round C (15 Dec 2026): a drag on the media draws a box (mouse, pen, and fingers from tablet width up; a tap on a
 // phone is a pin); each note says its platform, view, slide and pin or box. The notes of this round are the thread;
 // earlier rounds' notes sit under it, collapsed and read-only. Replies from the team show under their note.
+// Round D (15 Dec 2026, phone kits): "Profile" on every platform (not for Stories); "On a phone" and "Profile" use the
+// new phones. The pins show on the phone too (read-only: the client still leaves notes on the Post view).
 import {
   Check,
-  Grid3x3,
   Monitor,
   PenLine,
+  Plus,
   SendHorizontal,
   Smartphone,
   Square,
+  SquareUser,
   X,
 } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -27,7 +30,8 @@ import { SegmentedControl } from "../../../components/SegmentedControl";
 import { useToast } from "../../../components/toast-context";
 import { FeedbackThread } from "../FeedbackThread";
 import type { PreviewMedia } from "../identity";
-import type { MediaPin, PinSpot } from "../PinnedMedia";
+import { type MediaPin, PinLayerContext } from "../pin-layer";
+import type { PinSpot } from "../PinnedMedia";
 import { PLATFORM_LOGO } from "../PlatformChips";
 import { PlatformView } from "../PlatformViews";
 import { profileLine } from "../profile-rules";
@@ -49,8 +53,7 @@ import { PostCard } from "./PostCard";
 import { type PublicPost, type PublicVersion, useComment, useDecide } from "./public-api";
 import type { NoteView } from "../review-api";
 
-type View = "post" | "phone" | "grid";
-const GRID_PLATFORMS: ReviewPlatform[] = ["instagram", "tiktok"];
+type View = "post" | "phone" | "profile";
 
 export function PostReview({
   post,
@@ -84,12 +87,10 @@ export function PostReview({
   // Round B1: a version with its own media shows it on its tab.
   const shown: PublicPost = { ...post, media: post.own_media?.[platform] ?? post.media };
   const [chosenView, setView] = useState<View>("phone");
+  // Stories aren't on the profile.
+  const noProfile = (post.formats[platform] ?? null) === "story";
   const view: View =
-    layout === "narrow"
-      ? "post"
-      : chosenView === "grid" && !GRID_PLATFORMS.includes(platform)
-        ? "post"
-        : chosenView;
+    layout === "narrow" ? "post" : chosenView === "profile" && noProfile ? "phone" : chosenView;
   const [pageView, setPageView] = useState<PageView>("desktop");
   const [slide, setSlide] = useState(0);
   const pickPlatform = (p: ReviewPlatform) => {
@@ -226,8 +227,8 @@ export function PostReview({
     >
       {draft && (
         <p className="flex items-center gap-2 text-small text-muted-strong">
-          <span className="inline-flex size-5 items-center justify-center rounded-full border-2 border-dashed border-ink bg-flash text-small">
-            +
+          <span className="inline-flex size-5 items-center justify-center rounded-full border-2 border-dashed border-ink bg-flash">
+            <Plus size={12} aria-hidden="true" />
           </span>
           {draft.w != null ? "Box" : "Pinned"}
           {many
@@ -427,7 +428,7 @@ export function PostReview({
                 <div className="mx-auto w-full max-w-200">{page("desktop")}</div>
               </div>
             ) : (
-              <div className="[container-type:size] flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/73))]">
+              <div className="[container-type:size] flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/65))]">
                 {page("phone")}
               </div>
             )}
@@ -450,12 +451,10 @@ export function PostReview({
                     label: <ViewLabel icon={<Smartphone size={14} />}>On a phone</ViewLabel>,
                   },
                   {
-                    value: "grid",
-                    label: <ViewLabel icon={<Grid3x3 size={14} />}>Profile grid</ViewLabel>,
-                    disabled: !GRID_PLATFORMS.includes(platform),
-                    tooltip: GRID_PLATFORMS.includes(platform)
-                      ? undefined
-                      : "Profile grid is for Instagram and TikTok.",
+                    value: "profile",
+                    label: <ViewLabel icon={<SquareUser size={14} />}>Profile</ViewLabel>,
+                    disabled: noProfile,
+                    tooltip: noProfile ? "Stories don’t show on the profile." : undefined,
                   },
                 ]}
               />
@@ -465,7 +464,22 @@ export function PostReview({
                 <div className="mx-auto w-full max-w-110">{card}</div>
               </div>
             ) : (
-              <Phones post={shown} platform={platform} others={others} view={view} />
+              <PinLayerContext.Provider
+                value={{
+                  pins,
+                  draft: null,
+                  active,
+                  onPin: setActive,
+                  boxes: false,
+                  slide,
+                  onSlide: (s) => {
+                    setSlide(s);
+                    setActive(null);
+                  },
+                }}
+              >
+                <Phones post={shown} platform={platform} others={others} view={view} />
+              </PinLayerContext.Provider>
             )}
             <p className="shrink-0 text-center text-small text-muted">
               {view === "post"
@@ -474,7 +488,7 @@ export function PostReview({
                   : "Leave a note in Feedback."
                 : view === "phone"
                   ? "The post in a real feed."
-                  : "How this link’s posts look on the profile."}
+                  : "This post on your profile, with this link’s other posts."}
             </p>
           </>
         )}
@@ -547,8 +561,8 @@ function PlatformTabs({
   );
 }
 
-/** "On a phone" (the post in the feed; Stories and Reels full screen) or "Profile grid": one phone either
- * way, as tall as the space allows (keeping its shape, at most 300 px wide). */
+/** "On a phone" (the post in the feed; Stories and Reels full screen) or "Profile": one phone either way, as
+ * tall as the space allows (keeping its shape, at most 300 px wide). */
 function Phones({
   post,
   platform,
@@ -558,11 +572,11 @@ function Phones({
   post: PublicPost;
   platform: ReviewPlatform;
   others: PreviewMedia[];
-  view: "phone" | "grid";
+  view: "phone" | "profile";
 }) {
   const format = post.formats[platform] ?? null;
   return (
-    <div className="[container-type:size] flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/73))]">
+    <div className="[container-type:size] flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/65))]">
       <PlatformView
         platform={platform}
         format={format}
@@ -573,7 +587,9 @@ function Phones({
         poll={post.poll}
         thread={post.thread}
         link={post.link}
-        view={view === "grid" ? "grid" : format === "story" || format === "reel" ? "full" : "feed"}
+        view={
+          view === "profile" ? "profile" : format === "story" || format === "reel" ? "full" : "feed"
+        }
       />
     </div>
   );

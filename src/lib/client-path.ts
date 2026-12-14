@@ -22,6 +22,8 @@ export type ClientSummary = {
   /** Slice 17e: holidays / marketing dates and health months follow the client. */
   country?: string;
   health_months?: boolean;
+  /** Round D (15 Dec 2026): the bio on Review's profile previews. */
+  bio?: string | null;
 };
 
 const PREFIX = /^\/c\/([^/?#]+)/;

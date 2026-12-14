@@ -309,6 +309,13 @@ describe("the notes rail (24c)", () => {
     expect(placeLine({ pin_x: null, box_w: null, slide: 0 })).toBe("Note");
     expect(placeLine({ pin_x: 10, box_w: null, slide: 0 })).toBe("Pin · slide 1");
     expect(placeLine({ pin_x: 10, box_w: 20, slide: 1 })).toBe("Box · slide 2");
+    expect(placeLine({ pin_x: 10, box_w: null, slide: 0, view: "opened" })).toBe(
+      "Pin · slide 1 · Opened",
+    );
+    expect(placeLine({ pin_x: 10, box_w: 20, slide: 2, view: "full" })).toBe(
+      "Box · slide 3 · Full screen",
+    );
+    expect(placeLine({ pin_x: 10, box_w: null, slide: 0, view: "post" })).toBe("Pin · slide 1");
     expect(hideLabel(false, "Doug")).toBe("Hide from Doug");
     expect(hideLabel(true, null)).toBe("Hidden from the client");
   });

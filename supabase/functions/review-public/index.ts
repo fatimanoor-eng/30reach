@@ -2,7 +2,7 @@
 // /r/{token}, with no login. Clients never touch the tables; this function (service role) checks the token first.
 //
 // POST { action: "load", token, opened?, name?, preview? } →
-//   200 { link: { name, expires_at }, client: { name, handles, logo, website }, posts: [...] }
+//   200 { link: { name, expires_at }, client: { name, handles, logo, website, bio }, posts: [...] }
 //       Only this link's posts that are in review, with their comments; files as signed URLs (1 hour), never
 //       their storage paths.
 //       Round A (14 Dec 2026): `opened: true` (the page's first load, not its hourly reload) records
@@ -155,7 +155,7 @@ async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
   const [client, platforms, logos, posts] = await Promise.all([
     admin
       .from("clients")
-      .select("name, short_name, website, logo_path")
+      .select("name, short_name, website, logo_path, bio")
       .eq("id", link.client_id)
       .maybeSingle(),
     admin
@@ -215,6 +215,7 @@ async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
     short_name?: string | null;
     website?: string | null;
     logo_path?: string | null;
+    bio?: string | null;
   };
   const brandLogo = ((logos.data ?? []) as { bucket: string; path: string }[])[0];
   const logoBucket = brandLogo?.bucket ?? (c.logo_path ? "client-logos" : null);
@@ -240,6 +241,8 @@ async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
       handles,
       logo,
       website: c.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") || null,
+      // Round D: the bio for the profile previews (cut per platform in the page).
+      bio: c.bio?.trim() || null,
     },
     posts: rows.map((p) => {
       const { own, thread, ...fromVersions } = postFromVersions(p.versions ?? []);
