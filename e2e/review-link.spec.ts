@@ -102,7 +102,13 @@ async function stubPublic(target: BrowserContext, db: Db) {
     if (ended) return r.fulfill(json({ error: "link_ended" }, 404));
     const onLink = db.posts.filter((p) => p.review_link_id === l.id && p.status === "in_review");
 
-    if (body.action === "load")
+    if (body.action === "load") {
+      // Round A: the first load records the open (a team preview doesn't; the stub trusts the flag).
+      if (body.opened === true && body.preview !== true)
+        Object.assign(l, {
+          client_opened_at: new Date().toISOString(),
+          client_opened_name: body.name ?? null,
+        });
       return r.fulfill(
         json({
           link: { name: l.name, expires_at: l.expires_at },
@@ -125,6 +131,7 @@ async function stubPublic(target: BrowserContext, db: Db) {
           })),
         }),
       );
+    }
 
     const p = onLink.find((x) => x.id === body.post_id);
     if (!p) return r.fulfill(json({ error: "post_not_found" }, 404));
@@ -271,9 +278,9 @@ test.describe("Review link (client)", () => {
     await stubTeam(page, db);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
-    // Team: copy the review link from the header.
-    await ready(page, "/review");
-    await page.getByRole("button", { name: "Copy review link" }).click();
+    // Team: copy the review link from the link's page.
+    await ready(page, "/review/link-4");
+    await page.getByRole("button", { name: "Copy link", exact: true }).click();
     await expect(page.getByText("Copied the review link for OBU · Week 4")).toBeVisible();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).toMatch(new RegExp(`/r/${TOKEN}$`));
@@ -357,21 +364,21 @@ test.describe("Review link (client)", () => {
     await expect(dialog).toBeHidden();
     expect(db.posts[1]).toMatchObject({ client_status: "changes", decided_by_name: "Dana" });
 
-    // Team: the drawer shows the client's answers and what's new.
+    // Team: the link's cards show the client's answers and what's new. They opened it before giving a name.
     await page.reload();
     await page.locator("h1").first().waitFor();
-    await page.getByRole("button", { name: /All posts/ }).click();
-    const drawer = page.getByRole("dialog", { name: "All posts" });
-    const row = (title: string) => drawer.getByRole("listitem").filter({ hasText: title });
-    await expect(row("Hunger was never the problem").getByTestId("client-status")).toHaveText(
+    await expect(page.getByText(/The client opened it just now/)).toBeVisible();
+    const card = (title: string) => page.getByRole("article").filter({ hasText: title });
+    await expect(card("Hunger was never the problem").getByTestId("card-status")).toHaveText(
       "Approved",
     );
-    await expect(row("Hunger was never the problem").getByTestId("unread")).toContainText("1 new");
-    await expect(row("Small steps").getByTestId("client-status")).toHaveText("Changes asked");
-    await expect(row("Walk it off").getByTestId("client-status")).toHaveText("Waiting");
+    await expect(card("Hunger was never the problem")).toContainText("1 new note");
+    await expect(card("Small steps").getByTestId("card-status")).toHaveText("Changes asked");
+    await expect(card("Small steps")).toContainText("Dana: “Swap the photo for a warmer one”");
+    await expect(card("Walk it off").getByTestId("card-status")).toHaveText("To review");
 
     // Opening it shows the pinned comment, marks it seen; the team replies and resolves it.
-    await drawer.getByRole("button", { name: /^Hunger was never the problem/ }).click();
+    await page.getByRole("link", { name: "Hunger was never the problem" }).click();
     const feedback = page.getByRole("region", { name: "Feedback" });
     await expect(feedback.getByTestId("client-status")).toHaveText("Approved");
     await expect(feedback.getByText(/Approved by Dana/)).toBeVisible();
@@ -379,8 +386,6 @@ test.describe("Review link (client)", () => {
     await expect(feedback.getByTestId("comment")).toContainText("Can the headline be bigger here?");
     await expect.poll(() => db.reads.map((r) => r.post_id)).toContain("p-1");
 
-    // The drawer closes first (a modal dialog: the page behind it takes no input until then).
-    await expect(drawer).toBeHidden();
     await feedback.getByLabel("Reply to the client").fill("Yes, we'll make it bigger.");
     await feedback.getByRole("button", { name: "Reply", exact: true }).click();
     await expect(feedback.getByTestId("comment")).toHaveCount(2);
@@ -462,16 +467,17 @@ test.describe("Review link (client)", () => {
     const db = freshDb();
     await stubTeam(page, db);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await ready(page, "/review");
+    await ready(page, "/review/link-4");
 
-    await page.getByRole("button", { name: "Review link options" }).click();
-    const menu = page.getByRole("dialog", { name: "Review link" });
-    await expect(menu.getByRole("status")).toContainText("Open · valid until");
-    await expect(menu.getByRole("link", { name: "Open as the client" })).toHaveAttribute(
+    // "Preview as client" opens the client's page marked as a preview (it doesn't count as the client opening it).
+    await expect(page.getByRole("link", { name: "Preview as client" })).toHaveAttribute(
       "href",
-      new RegExp(`/r/${TOKEN}$`),
+      new RegExp(`/r/${TOKEN}\\?preview=1$`),
     );
-    // The menu stays on screen at every size (it opens under "Copy review link", towards the right).
+    await page.getByRole("button", { name: "Link settings" }).click();
+    const menu = page.getByRole("dialog", { name: "Link settings" });
+    await expect(menu.getByRole("status")).toContainText("Open · valid until");
+    // The menu stays on screen at every size (it opens under the settings button).
     const box = (await menu.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -486,11 +492,12 @@ test.describe("Review link (client)", () => {
       .click();
     await expect.poll(() => db.links[0].revoked_at).not.toBeNull();
 
-    await page.getByRole("button", { name: "Copy review link" }).click();
-    await expect(page.getByText(/has ended\. Make a new link in the menu first\./)).toBeVisible();
+    // An ended link can't be copied or previewed; the pill says so.
+    await expect(page.getByRole("button", { name: "Copy link", exact: true })).toBeDisabled();
+    await expect(page.getByText("Ended", { exact: true }).first()).toBeVisible();
 
     if (!(await menu.isVisible()))
-      await page.getByRole("button", { name: "Review link options" }).click();
+      await page.getByRole("button", { name: "Link settings" }).click();
     await expect(menu.getByRole("status")).toContainText("Revoked");
     await menu.getByRole("button", { name: "New link" }).click();
     await page

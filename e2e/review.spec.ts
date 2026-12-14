@@ -222,7 +222,7 @@ const uploadsDone = (page: Page) => expect(page.getByRole("progressbar")).toHave
 test.describe("Review", () => {
   test("empty composer and preview", async ({ page }) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "Not saved yet" })).toBeVisible();
     // Instagram and TikTok need media: their chips are off, with the reason; the preview says what to do.
@@ -248,7 +248,7 @@ test.describe("Review", () => {
     page,
   }) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     const add = page.getByRole("button", { name: "Add to review link" });
     const draft = page.getByRole("button", { name: "Save draft" });
     const reason = page.getByTestId("save-reason");
@@ -303,7 +303,7 @@ test.describe("Review", () => {
 
   test("upload images, reorder, platforms, views, save to a new link", async ({ page }) => {
     const stub = await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
 
     // Upload: three images make a carousel; each goes to {client}/{post}/{n}.jpg.
     await fileInput(page).setInputFiles(IMAGES);
@@ -418,7 +418,7 @@ test.describe("Review", () => {
     expect(row.poll).toBeNull();
     expect(row.thread).toEqual([]);
     expect(row.link).toBeNull();
-    await expect(page).toHaveURL(new RegExp(`post=${row.id}`));
+    await expect(page).toHaveURL(new RegExp(`/review/${stub.links[0].id}/${row.id}$`));
     await expect(
       page.getByRole("status").filter({ hasText: "In review · saved just now" }),
     ).toBeVisible();
@@ -434,7 +434,7 @@ test.describe("Review", () => {
 
   test("one video: TikTok turns on; images can't be mixed in", async ({ page }) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles([VIDEO]);
     await expect(thumbs(page)).toHaveCount(1);
     await uploadsDone(page);
@@ -477,7 +477,7 @@ test.describe("Review", () => {
 
   test("a video over 50 MB is refused with the reason", async ({ page }, testInfo) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     // Playwright can't pass a buffer over 50 MB: write a 51 MB file and pass its path.
     const big = testInfo.outputPath("long.mov");
     writeFileSync(big, Buffer.alloc(51 * 1024 * 1024));
@@ -493,7 +493,7 @@ test.describe("Review", () => {
         savedPost("p-2", { caption: "Second post", status: "draft", review_link_id: null }),
       ],
     });
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await page.getByRole("button", { name: /All posts/ }).click();
     const drawer = page.getByRole("dialog", { name: "All posts" });
     await expect(drawer.getByRole("listitem")).toHaveCount(2);
@@ -511,7 +511,7 @@ test.describe("Review", () => {
     await expect(page.getByRole("heading", { name: "Edit post" })).toBeVisible();
     await expect(page.getByLabel("Caption")).toHaveValue("Small steps count. #OurBestUs");
     await expect(page.getByLabel("Review link", { exact: true })).toHaveValue("link-3");
-    await expect(page).toHaveURL(/post=p-1/);
+    await expect(page).toHaveURL(/\/review\/link-3\/p-1$/);
 
     await page.getByRole("button", { name: /All posts/ }).click();
     await drawer.getByRole("button", { name: "Delete “Second post”" }).click();
@@ -524,7 +524,7 @@ test.describe("Review", () => {
 
   test("load error", async ({ page }) => {
     await setup(page, { failPosts: true });
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await expect(page.getByText("Couldn’t load Review")).toBeVisible();
   });
 
@@ -575,8 +575,8 @@ test.describe("Review formats (round 2)", () => {
         savedPost("p-2", { caption: "Second post", platforms: ["x", "instagram"] }),
       ],
     });
-    // Opened straight from its address (?post=…).
-    await ready(page, "/review?post=p-1");
+    // Opened straight from its address (/review/{link}/{post}).
+    await ready(page, "/review/link-3/p-1");
     await expect(page.getByLabel("Caption")).toHaveValue("Small steps count. #OurBestUs");
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram feed");
     await views(page).getByRole("radio", { name: "Profile grid" }).click();
@@ -604,7 +604,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("Instagram Reel and Story: Feed / Full screen", async ({ page }) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles(IMAGES);
     await uploadsDone(page);
     await page.getByLabel("Instagram format").selectOption("story");
@@ -644,7 +644,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("Facebook photos, Story and Reel", async ({ page }) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles([...IMAGES, ...IMAGES]);
     await uploadsDone(page);
     await chip(page, "Facebook").click();
@@ -662,7 +662,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("text and link posts, each platform's own caption", async ({ page }) => {
     const stub = await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await chip(page, "Facebook").click();
     await chip(page, "LinkedIn").click();
     const long = `${"Hunger was never the problem, and the science says why. ".repeat(4)}#GLP1`;
@@ -728,7 +728,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("a link whose page can't be read shows a plain card with the domain", async ({ page }) => {
     await setup(page, { card: "fail" });
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await chip(page, "X").click();
     await page.getByLabel("Caption").fill("Read this.");
     await page.getByLabel("X format").selectOption("link");
@@ -743,7 +743,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("polls on X and LinkedIn", async ({ page }) => {
     const stub = await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await chip(page, "X").click();
     await chip(page, "LinkedIn").click();
     await page.getByLabel("Caption").fill("What keeps you moving?");
@@ -787,7 +787,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("an X thread with its own media per part", async ({ page }) => {
     const stub = await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles([...IMAGES, ...IMAGES]);
     await uploadsDone(page);
     await chip(page, "X").click();
@@ -824,7 +824,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("a LinkedIn document from a PDF", async ({ page }) => {
     const stub = await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles([pdfFile()]);
     await uploadsDone(page);
     await expect(page.getByText("PDF · 3 pages")).toBeVisible();
@@ -849,7 +849,7 @@ test.describe("Review formats (round 2)", () => {
 
   test("TikTok photo carousel", async ({ page }) => {
     await setup(page);
-    await ready(page, "/review");
+    await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles(IMAGES);
     await uploadsDone(page);
     await chip(page, "TikTok").click();

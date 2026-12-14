@@ -8,6 +8,7 @@ import {
   overLimit,
   parseRequest,
   publicMedia,
+  shouldStampOpened,
 } from "./logic.ts";
 
 const TOKEN = "a".repeat(43);
@@ -18,12 +19,31 @@ describe("review-public requests", () => {
     expect(parseRequest({ action: "load", token: TOKEN })).toEqual({
       action: "load",
       token: TOKEN,
+      opened: false,
+      name: null,
+      preview: false,
     });
     for (const token of ["", "short", "a".repeat(42), `${"a".repeat(42)}!`, 12, null])
       expect(parseRequest({ action: "load", token })).toEqual({
         error: "bad_request",
         field: "token",
       });
+  });
+
+  it("reads the opened mark, the name and the preview flag on load", () => {
+    expect(
+      parseRequest({ action: "load", token: TOKEN, opened: true, name: "  Doug ", preview: true }),
+    ).toEqual({ action: "load", token: TOKEN, opened: true, name: "Doug", preview: true });
+    // Only a real `true` counts; a bad or too long name is dropped, not an error.
+    expect(
+      parseRequest({
+        action: "load",
+        token: TOKEN,
+        opened: "yes",
+        name: "x".repeat(61),
+        preview: 1,
+      }),
+    ).toEqual({ action: "load", token: TOKEN, opened: false, name: null, preview: false });
   });
 
   it("reads a comment, with or without a pin", () => {
@@ -124,6 +144,20 @@ describe("review-public rules", () => {
     expect(linkOpen(null, now)).toBe(false);
     expect(linkOpen({ ...link, revoked_at: "2026-12-10T00:00:00Z" }, now)).toBe(false);
     expect(linkOpen(link, Date.parse("2026-12-24T00:00:00Z"))).toBe(false);
+  });
+
+  it("records the client opening the link, but not a reload or a team preview", async () => {
+    let asked = 0;
+    const team = (answer: boolean) => async () => {
+      asked++;
+      return answer;
+    };
+    expect(await shouldStampOpened({ opened: true, preview: false }, team(true))).toBe(true);
+    expect(asked).toBe(0);
+    expect(await shouldStampOpened({ opened: false, preview: false }, team(false))).toBe(false);
+    expect(await shouldStampOpened({ opened: true, preview: true }, team(true))).toBe(false);
+    // Someone who isn't on the team can't hide an open by saying "preview".
+    expect(await shouldStampOpened({ opened: true, preview: true }, team(false))).toBe(true);
   });
 
   it("limits client comments to 10 a minute", () => {

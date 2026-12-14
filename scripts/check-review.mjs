@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Review, Part 1 check (10 Dec 2026): an ANONYMOUS request (publishable key, no signed-in user) must not be
+ * Review check (Part 1, 10 Dec 2026; Round A, 14 Dec): an ANONYMOUS request (publishable key, no signed-in user) must not be
  * able to read or write review links / posts, or list, read, sign or upload files in the private
  * "review-media" bucket. Run after `npx supabase db push --remote`:
  *
@@ -96,6 +96,23 @@ report(
   deletedNothing
     ? `HTTP ${del.status} (nothing deleted)`
     : `HTTP ${del.status} — ${short(del.body)}`,
+);
+
+// Round A (14 Dec 2026): the reviewer's name and the "opened" columns. Only review-public may write the opened
+// columns; anonymous callers can't change any of them.
+const stampLinks = await call("PATCH", `/rest/v1/review_links?id=neq.${NO_SUCH_ID}`, {
+  headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+  body: JSON.stringify({ client_opened_at: new Date().toISOString(), reviewer_name: "anon check" }),
+});
+const stampedNothing =
+  stampLinks.status >= 400 ||
+  (stampLinks.status === 200 && Array.isArray(stampLinks.body) && stampLinks.body.length === 0);
+report(
+  stampedNothing,
+  "update review_links opened/reviewer",
+  stampedNothing
+    ? `HTTP ${stampLinks.status} (nothing changed)`
+    : `HTTP ${stampLinks.status} — ROWS CHANGED: ${short(stampLinks.body)}`,
 );
 
 // Bucket: list, public URL, signed URL, signed upload URL, direct upload.

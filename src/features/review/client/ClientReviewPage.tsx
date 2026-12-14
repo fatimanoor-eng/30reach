@@ -8,7 +8,7 @@
 // URLs that last an hour: the page loads again every 50 minutes, and at once when a file fails to load.
 import { Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { Avatar } from "../../../components/Avatar";
 import { Card } from "../../../components/Card";
 import { EmptyState } from "../../../components/EmptyState";
@@ -55,7 +55,10 @@ const readName = () => {
 
 function ClientReview() {
   const { token = "" } = useParams();
-  const review = usePublicReview(token);
+  const [search] = useSearchParams();
+  // Read once: the name the client gave on this device; "?preview=1" from the team's Preview as client.
+  const [opening] = useState(() => ({ name: readName(), preview: search.get("preview") === "1" }));
+  const review = usePublicReview(token, opening);
   const lastLoad = useRef(0);
   useEffect(() => {
     if (review.dataUpdatedAt) lastLoad.current = review.dataUpdatedAt;

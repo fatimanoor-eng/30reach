@@ -2,6 +2,7 @@
 // which checks the token. No sign-in, no table access. Media come as signed URLs that last an hour, so the page
 // loads again every 50 minutes (and when a file fails to load).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import { callFunction } from "../../../lib/pulls/api";
 import type { PreviewMedia } from "../identity";
 import type { Captions, Formats, LinkCard, Poll } from "../review-formats";
@@ -84,11 +85,27 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
   throw new PublicError("Couldn’t send it. Try again.");
 }
 
-export function usePublicReview(token: string) {
+/**
+ * The link's posts. The first load says "opened" (Round A: the team sees "Doug opened it 2 h ago"), with the name
+ * the client gave on this device; reloads don't. `preview` (the team's "Preview as client") is honoured only for a
+ * signed-in team member, so it never counts as the client opening it.
+ */
+export function usePublicReview(
+  token: string,
+  { name = "", preview = false }: { name?: string; preview?: boolean } = {},
+) {
+  const opened = useRef(false);
   return useQuery({
     queryKey: publicKey(token),
     queryFn: async () => {
-      const data = await call<PublicReview>({ action: "load", token });
+      const first = !opened.current;
+      opened.current = true;
+      const data = await call<PublicReview>({
+        action: "load",
+        token,
+        ...(first ? { opened: true, ...(name ? { name } : {}) } : {}),
+        ...(preview ? { preview: true } : {}),
+      });
       return {
         ...data,
         posts: data.posts.map((p) => ({ ...p, comments: p.comments.map(tidy) })),

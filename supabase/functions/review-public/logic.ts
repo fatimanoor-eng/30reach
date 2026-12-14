@@ -14,7 +14,16 @@ export const MEDIA_URL_SECONDS = 3600;
 export type Pin = { slide: number; x: number; y: number };
 
 export type PublicRequest =
-  | { action: "load"; token: string }
+  | {
+      action: "load";
+      token: string;
+      /** The page's first load (not its hourly reload): the client opened the link. */
+      opened: boolean;
+      /** The name the client gave on this device, if any. */
+      name: string | null;
+      /** "Preview as client": only honoured for a signed-in team member (index.ts checks). */
+      preview: boolean;
+    }
   | {
       action: "comment";
       token: string;
@@ -67,7 +76,14 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
   const token = text(body.token);
   if (!TOKEN_RE.test(token)) return { error: "bad_request", field: "token" };
   const action = body.action;
-  if (action === "load") return { action, token };
+  if (action === "load")
+    return {
+      action,
+      token,
+      opened: body.opened === true,
+      name: cleanName(body.name),
+      preview: body.preview === true,
+    };
   if (action !== "comment" && action !== "decide") return { error: "bad_request", field: "action" };
 
   const postId = text(body.post_id);
@@ -109,6 +125,19 @@ export type LinkRow = {
 /** A link works until it is revoked or its date passes. */
 export const linkOpen = (link: LinkRow | null, now = Date.now()): link is LinkRow =>
   !!link && !link.revoked_at && Date.parse(link.expires_at) > now;
+
+/**
+ * Record "the client opened it"? Only on the page's first load, and not for a team preview. `isTeam` is asked
+ * only when the request says it is a preview (it costs a call).
+ */
+export async function shouldStampOpened(
+  req: { opened: boolean; preview: boolean },
+  isTeam: () => Promise<boolean>,
+): Promise<boolean> {
+  if (!req.opened) return false;
+  if (req.preview && (await isTeam())) return false;
+  return true;
+}
 
 /** Too many client comments on this link in the last minute? */
 export const overLimit = (recent: number) => recent >= COMMENTS_PER_MINUTE;

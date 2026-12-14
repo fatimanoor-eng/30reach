@@ -20,6 +20,11 @@ export type ReviewLink = {
   share_token: string;
   expires_at: string;
   revoked_at: string | null;
+  /** Round A (24a / 24b): who reviews for the client ("Doug"). */
+  reviewer_name: string | null;
+  /** When the client last opened the link (written by review-public, never by a team preview). */
+  client_opened_at: string | null;
+  client_opened_name: string | null;
 };
 export type ReviewStatus = "draft" | "in_review";
 /** The client's answer on the review link (Part 2). */
@@ -51,7 +56,15 @@ export type ReviewPost = {
 
 const POST_COLUMNS =
   "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, formats, captions, poll, thread, link, title, client_status, decided_by_name, decided_at, changed_after_approval, created_at, updated_at";
-const LINK_COLUMNS = "id, client_id, name, created_at, share_token, expires_at, revoked_at";
+const LINK_COLUMNS =
+  "id, client_id, name, created_at, share_token, expires_at, revoked_at, reviewer_name, client_opened_at, client_opened_name";
+
+/** A new link's reviewer: the name on this client's newest link that has one (Q1, 14 Dec). */
+export function lastReviewerName(links: readonly ReviewLink[] | undefined): string | null {
+  const named = (links ?? []).filter((l) => l.reviewer_name);
+  named.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return named[0]?.reviewer_name ?? null;
+}
 
 /** Rows saved before round 2 have no formats etc.: fill them in. */
 const withDefaults = (row: Partial<ReviewPost>): ReviewPost =>
@@ -111,9 +124,17 @@ export function useCreateLink(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (name: string): Promise<ReviewLink> => {
+      const reviewer = lastReviewerName(
+        queryClient.getQueryData<ReviewLink[]>(reviewLinksKey(clientId)),
+      );
       const { data, error } = await supabase
         .from("review_links")
-        .insert({ id: crypto.randomUUID(), client_id: clientId, name: name.trim() })
+        .insert({
+          id: crypto.randomUUID(),
+          client_id: clientId,
+          name: name.trim(),
+          ...(reviewer ? { reviewer_name: reviewer } : {}),
+        })
         .select(LINK_COLUMNS)
         .single();
       if (error)
@@ -298,7 +319,7 @@ export async function fetchLinkCard(url: string): Promise<LinkCard> {
 /** The address the client opens. */
 export const reviewUrl = (token: string, origin = window.location.origin) => `${origin}/r/${token}`;
 
-/** Change a link's expiry, or revoke it (revoked_at = now). */
+/** Change a link's name, reviewer, expiry, or revoke it (revoked_at = now). */
 export function useUpdateLink(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -307,6 +328,8 @@ export function useUpdateLink(clientId: string | undefined) {
       ...change
     }: {
       id: string;
+      name?: string;
+      reviewer_name?: string | null;
       expires_at?: string;
       revoked_at?: string | null;
     }): Promise<ReviewLink> => {
@@ -316,7 +339,12 @@ export function useUpdateLink(clientId: string | undefined) {
         .eq("id", id)
         .select(LINK_COLUMNS)
         .single();
-      if (error) throw new Error("Couldn’t change the link. Try again.");
+      if (error)
+        throw new Error(
+          error.code === "23505"
+            ? "There’s already a link with that name."
+            : "Couldn’t change the link. Try again.",
+        );
       return data as ReviewLink;
     },
     onSuccess: (link) =>

@@ -1,19 +1,25 @@
 // Review, Part 1 (10 Dec 2026, Figma 22d "Review · add a post", 22e "Review · three preview views"): upload a
-// post, see it the way people will on each platform, and add it to a review link. The open post is in the URL
-// (?post=id). Desktop: composer left, preview right. Below 1200 px the preview goes under the composer.
-// Part 2 (11 Dec): "Copy review link" and its menu (expiry, revoke, new link) in the header, the open post's
-// Feedback under the preview (the client's pins, resolve, reply), client status and unread counts in All posts.
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+// post, see it the way people will on each platform, and add it to a review link. Desktop: composer left, preview
+// right. Below 1200 px the preview goes under the composer.
+// Part 2 (11 Dec): the open post's Feedback under the preview (the client's pins, resolve, reply), client status and
+// unread counts in All posts.
+// Review v2, Round A (14 Dec): the editor lives inside a link: /review/:linkId/:postId ("new" = a new post in that
+// link) and /review/drafts/:postId for posts in no link. "‹ Week 4" goes back to the link. Files dropped or pasted on
+// the link's page arrive in the navigation state; ⌘V here adds pasted images to the media (decision 9). The link's
+// Copy link and settings moved to the link's page. Round B replaces this editor.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
+import { BackLink } from "../../components/BackLink";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { LoadError } from "../../components/LoadError";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useToast } from "../../components/toast-context";
-import { useClient } from "../../lib/useClient";
+import { useClient, useClientPath } from "../../lib/useClient";
 import { AllPostsDrawer } from "./AllPostsDrawer";
 import { Composer } from "./Composer";
+import { dropFiles, peekFiles, usePasteFiles } from "./home/paste";
 import type { PreviewMedia } from "./identity";
 import { IdentityContext, useTeamIdentity } from "./identity";
 import {
@@ -26,7 +32,6 @@ import {
   useReviewPosts,
   useReviewReads,
 } from "./review-api";
-import { ReviewLinkMenu } from "./ReviewLinkMenu";
 import { unreadCount } from "./review-share";
 import { TeamFeedback } from "./TeamFeedback";
 import { domainOf, normalizeUrl } from "./review-formats";
@@ -34,9 +39,13 @@ import { etToIso } from "./review-rules";
 import { ReviewPreview } from "./ReviewPreview";
 import { type ComposerItem, useComposer } from "./use-composer";
 
+/** Where a post lives: /review/{link}/{post}, or /review/drafts/{post}. */
+const postPath = (linkId: string | null, postId: string) =>
+  `/review/${linkId ?? "drafts"}/${postId}`;
+
 const DESCRIPTION = "Upload a post, see it the way people will, then send it to the client.";
 
-export function ReviewPage() {
+export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const client = useClient();
   const clientId = client.data?.id;
   const links = useReviewLinks(clientId);
@@ -47,8 +56,14 @@ export function ReviewPage() {
   const identity = useTeamIdentity();
   const composer = useComposer(clientId);
   const toast = useToast();
-  const [params, setParams] = useSearchParams();
-  const wanted = params.get("post");
+  const params = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const path = useClientPath();
+  /** The link in the address (none for drafts) and the post ("new" = start one). */
+  const routeLink = drafts ? null : (params.linkId ?? null);
+  const wanted = params.postId ?? "new";
+  const isNewRoute = wanted === "new";
   const [drawerOpen, setDrawerOpen] = useState(false);
   /** Leaving a post with unsaved changes: what to do once they agree. */
   const [pending, setPending] = useState<(() => void) | null>(null);
@@ -56,13 +71,23 @@ export function ReviewPage() {
 
   const { state, load } = composer;
 
-  // ?post=id opens that post (on arrival, the back button, or from All posts).
+  // "new": a fresh post in the address's link, each time we arrive there. Files from the link's page come along
+  // (kept until the new post is on screen, then added below).
+  const pendingFiles = useRef<{ postId: string; key: unknown; files: File[] } | null>(null);
   useEffect(() => {
-    if (!wanted || !posts.data || wanted === state.postId) return;
+    if (!isNewRoute || !clientId) return;
+    const postId = load(null, routeLink);
+    const key = (location.state as { files?: unknown } | null)?.files;
+    const files = peekFiles(key);
+    pendingFiles.current = files.length ? { postId, key, files } : null;
+  }, [isNewRoute, routeLink, location.key, clientId, load, location.state]);
+  // A post id: open it (on arrival, the back button, or from All posts); unknown → back to the link.
+  useEffect(() => {
+    if (isNewRoute || !posts.data || wanted === state.postId) return;
     const post = posts.data.find((p) => p.id === wanted);
     if (post) load(post);
-    else setParams({}, { replace: true });
-  }, [wanted, posts.data, state.postId, load, setParams]);
+    else navigate(path(routeLink ? `/review/${routeLink}` : "/review/drafts"), { replace: true });
+  }, [isNewRoute, wanted, posts.data, state.postId, load, navigate, path, routeLink]);
 
   const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
   const savedPost = allPosts.find((p) => p.id === state.postId && !state.isNew) ?? null;
@@ -117,6 +142,27 @@ export function ReviewPage() {
 
   const showError = (title: string) => toast.show({ title, pose: "error" });
 
+  const { addFiles } = composer;
+  const addToMedia = (files: File[]) => {
+    const errors = addFiles(files);
+    if (errors.length) showError(errors.join(" "));
+  };
+  // The new post is on screen: add the files that came from the link's page.
+  useEffect(() => {
+    const pending = pendingFiles.current;
+    if (!pending || pending.postId !== state.postId) return;
+    pendingFiles.current = null;
+    dropFiles(pending.key);
+    addToMedia(pending.files);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the post the files came for
+  }, [state.postId]);
+  // ⌘V anywhere on the editor adds pasted images to the post's media.
+  usePasteFiles(addToMedia, !!clientId);
+
+  const linkName = (id: string | null) =>
+    id ? (links.data?.find((l) => l.id === id)?.name ?? "Review link") : "Drafts";
+  const home = state.linkId ? `/review/${state.linkId}` : "/review/drafts";
+
   /** Run `go` now, or after "Discard changes?" when the open post has unsaved work. */
   const leave = (go: () => void) => {
     if (composer.dirty || composer.uploading) setPending(() => go);
@@ -125,14 +171,13 @@ export function ReviewPage() {
   const startNew = () =>
     leave(() => {
       setDrawerOpen(false);
-      load(null);
-      setParams({}, { replace: false });
+      navigate(path(`${home}/new`));
     });
   const open = (post: ReviewPost) =>
     leave(() => {
       setDrawerOpen(false);
       load(post);
-      setParams({ post: post.id });
+      navigate(path(postPath(post.review_link_id, post.id)));
     });
 
   async function save(status: "draft" | "in_review") {
@@ -143,36 +188,47 @@ export function ReviewPage() {
         title: status === "in_review" ? `Added to ${link ?? "the review link"}` : "Draft saved",
         pose: "success",
       });
-      if (wanted !== post.id) setParams({ post: post.id }, { replace: true });
+      // The address follows the post: its id once saved, its link if it moved.
+      const to = path(postPath(post.review_link_id, post.id));
+      if (location.pathname !== to) navigate(to, { replace: true });
     } catch (e) {
       showError(e instanceof Error ? e.message : "Couldn’t save the post. Try again.");
     }
   }
 
   const header = (
-    <PageHeader
-      title="Review"
-      description={DESCRIPTION}
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          {clientId && links.data && (
-            <ReviewLinkMenu clientId={clientId} links={links.data} focusId={state.linkId} />
-          )}
-          <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
-            All posts
-            <span className="font-mono text-small text-muted">{allPosts.length}</span>
-            {unread.size > 0 && (
-              <span className="sr-only">
-                , {[...unread.values()].reduce((a, b) => a + b, 0)} unread comments
-              </span>
-            )}
-            {unread.size > 0 && (
-              <span aria-hidden="true" className="size-2 rounded-full bg-spark" />
-            )}
-          </Button>
-        </div>
-      }
-    />
+    <>
+      <BackLink
+        fallback={{ label: linkName(state.linkId), to: path(home) }}
+        onClick={(e) => {
+          if (!composer.dirty && !composer.uploading) return;
+          e.preventDefault();
+          setPending(() => () => navigate(path(home)));
+        }}
+        className="mb-2"
+      />
+      <PageHeader
+        title={linkName(state.linkId)}
+        crumbs={["Review", linkName(state.linkId), state.isNew ? "New post" : "Edit post"]}
+        description={DESCRIPTION}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
+              All posts
+              <span className="font-mono text-small text-muted">{allPosts.length}</span>
+              {unread.size > 0 && (
+                <span className="sr-only">
+                  , {[...unread.values()].reduce((a, b) => a + b, 0)} unread comments
+                </span>
+              )}
+              {unread.size > 0 && (
+                <span aria-hidden="true" className="size-2 rounded-full bg-spark" />
+              )}
+            </Button>
+          </div>
+        }
+      />
+    </>
   );
 
   if (client.isError || links.isError || posts.isError)
@@ -272,10 +328,7 @@ export function ReviewPage() {
         onNew={startNew}
         onDeleted={(post) => {
           toast.show({ title: "Post deleted", pose: "success" });
-          if (post.id === state.postId) {
-            load(null);
-            setParams({}, { replace: true });
-          }
+          if (post.id === state.postId) navigate(path(home), { replace: true });
         }}
         onError={showError}
       />

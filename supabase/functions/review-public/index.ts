@@ -1,10 +1,13 @@
 // `review-public` Edge Function (Review Part 2, 11 Dec 2026): everything a client does on the review link
 // /r/{token}, with no login. Clients never touch the tables; this function (service role) checks the token first.
 //
-// POST { action: "load", token } →
+// POST { action: "load", token, opened?, name?, preview? } →
 //   200 { link: { name, expires_at }, client: { name, handles, logo, website }, posts: [...] }
 //       Only this link's posts that are in review, with their comments; files as signed URLs (1 hour), never
 //       their storage paths.
+//       Round A (14 Dec 2026): `opened: true` (the page's first load, not its hourly reload) records
+//       review_links.client_opened_at / client_opened_name, unless `preview: true` comes from a signed-in team
+//       member ("Preview as client"). A failed record never fails the load.
 // POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, website? } → 200 { comment }
 // POST { action: "decide", token, post_id, name, decision: "approved" | "changes", note?, slide?, pin_x?, pin_y?,
 //        website? }
@@ -19,6 +22,7 @@
 // Who can call it: anyone with the link (verify_jwt = false, auth "none"); the token is the key: 32 random bytes.
 // Abuse: the token is checked on every call, a hidden field ("website") a person never fills in (filled → 200
 // with nothing saved), length caps on names and comments, and the per-link minute limit.
+import { createContextClient, verifyAuth } from "npm:@supabase/server@1.9.2/core";
 import { json, readJson, type SupabaseClient, withSupabase } from "../_shared/server.ts";
 import {
   byGoLive,
@@ -29,6 +33,7 @@ import {
   overLimit,
   parseRequest,
   publicMedia,
+  shouldStampOpened,
   type StoredMedia,
 } from "./logic.ts";
 
@@ -96,6 +101,28 @@ async function recentClientComments(admin: SupabaseClient, link: LinkRow): Promi
     .eq("author_kind", "client")
     .gte("created_at", new Date(Date.now() - 60_000).toISOString());
   return count ?? 0;
+}
+
+/** Is the caller a signed-in team member? Same rule as RLS: is_team() run as the caller. */
+async function callerIsTeam(req: Request): Promise<boolean> {
+  try {
+    const { data: auth, error } = await verifyAuth(req, { auth: "user" });
+    if (error || !auth?.token) return false;
+    const supabase = createContextClient({ auth: { token: auth.token } });
+    const { data } = await supabase.rpc("is_team");
+    return data === true;
+  } catch {
+    return false;
+  }
+}
+
+/** "The client opened it" (now, and the name they gave on that device, if any). */
+async function stampOpened(admin: SupabaseClient, link: LinkRow, name: string | null) {
+  const { error } = await admin
+    .from("review_links")
+    .update({ client_opened_at: new Date().toISOString(), client_opened_name: name })
+    .eq("id", link.id);
+  if (error) console.error("review-public opened stamp failed");
 }
 
 async function signed(admin: SupabaseClient, bucket: string, paths: string[]) {
@@ -243,7 +270,15 @@ export default {
     try {
       const link = await openLink(admin, parsed.token);
       if (!link) return ended();
-      if (parsed.action === "load") return json(await load(admin, link));
+      if (parsed.action === "load") {
+        const [body] = await Promise.all([
+          load(admin, link),
+          shouldStampOpened(parsed, () => callerIsTeam(req))
+            .then((stamp) => (stamp ? stampOpened(admin, link, parsed.name) : undefined))
+            .catch(() => console.error("review-public opened stamp failed")),
+        ]);
+        return json(body);
+      }
 
       const post = await postOnLink(admin, link, parsed.postId);
       if (!post) return json({ error: "post_not_found" }, 404);

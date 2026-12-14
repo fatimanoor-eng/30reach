@@ -1,0 +1,428 @@
+import { expect, test, type Page } from "@playwright/test";
+import { solidPng } from "./overview-fixtures";
+import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
+
+/*
+ * Review v2, Round A (Figma 24a / 24b, 14 Dec 2026): Review opens on the links. The links list (needs-you banner,
+ * tabs, search, rows with Copy link, the drafts row), a link's page (summary, post cards, settings, Add post) and
+ * ⌘V paste (on the link's page: a new post with the image; in the editor: added to the media).
+ * Every call is stubbed. Times are relative to now, so "2 h ago" stays true.
+ */
+const json = (body: unknown, status = 200) => ({
+  status,
+  contentType: "application/json",
+  body: JSON.stringify(body),
+});
+const CLIENT = "client-1";
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+type Row = Record<string, unknown>;
+
+const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+const link = (id: string, name: string, over: Row = {}): Row => ({
+  id,
+  client_id: CLIENT,
+  name,
+  created_at: "2026-12-01T10:00:00Z",
+  share_token: `${id.replace(/[^a-z0-9]/g, "")}${"t".repeat(43)}`.slice(0, 43),
+  expires_at: "2030-01-10T04:59:00.000Z",
+  revoked_at: null,
+  reviewer_name: "Doug",
+  client_opened_at: null,
+  client_opened_name: null,
+  ...over,
+});
+const post = (id: string, linkId: string | null, title: string, over: Row = {}): Row => ({
+  id,
+  client_id: CLIENT,
+  review_link_id: linkId,
+  caption: `${title}. Small steps count.`,
+  platforms: ["instagram", "facebook"],
+  media: [{ path: `${CLIENT}/${id}/1.jpg`, type: "image", width: 1080, height: 1350 }],
+  goes_live_at: null,
+  status: linkId ? "in_review" : "draft",
+  formats: { instagram: "post", facebook: "photo" },
+  captions: {},
+  poll: null,
+  thread: [],
+  link: null,
+  title,
+  client_status: "waiting",
+  decided_by_name: null,
+  decided_at: null,
+  changed_after_approval: false,
+  created_at: "2026-12-02T12:00:00Z",
+  updated_at: "2026-12-02T12:00:00Z",
+  ...over,
+});
+const note = (id: string, postId: string, body: string, hours: number): Row => ({
+  id,
+  post_id: postId,
+  author_name: "Doug",
+  author_kind: "client",
+  body,
+  slide: 0,
+  pin_x: null,
+  pin_y: null,
+  resolved_at: null,
+  created_at: ago(hours),
+});
+
+function world() {
+  const day = (d: number) => `2026-12-${String(d).padStart(2, "0")}T17:00:00.000Z`;
+  return {
+    links: [
+      link("week-4", "Week 4", {
+        created_at: "2026-12-10T10:00:00Z",
+        client_opened_at: ago(2),
+        client_opened_name: "Doug",
+      }),
+      link("week-3", "Week 3", { created_at: "2026-12-05T10:00:00Z", client_opened_at: ago(30) }),
+      link("holiday", "Holiday Stories", { created_at: "2026-12-08T10:00:00Z" }),
+      link("week-1", "Week 1", { expires_at: "2026-12-01T04:59:00.000Z" }),
+    ],
+    posts: [
+      post("p-1", "week-4", "What if hunger was never really the problem?", {
+        goes_live_at: day(28),
+        client_status: "approved",
+        decided_by_name: "Doug",
+        decided_at: ago(5),
+      }),
+      post("p-2", "week-4", "Skip the resolution. Make a plan.", {
+        goes_live_at: day(30),
+        client_status: "approved",
+        decided_by_name: "Doug",
+        decided_at: ago(5),
+      }),
+      post("p-3", "week-4", "Our Best Us, not a new us", {
+        goes_live_at: "2027-01-01T17:00:00.000Z",
+        client_status: "changes",
+        decided_by_name: "Doug",
+        decided_at: ago(2),
+      }),
+      post("p-4", "week-4", "Your first weeks, explained", {
+        goes_live_at: "2027-01-03T17:00:00.000Z",
+        platforms: ["instagram", "x", "linkedin"],
+      }),
+      post("p-5", "week-3", "Walk it off", {
+        goes_live_at: day(21),
+        client_status: "approved",
+        decided_by_name: "Doug",
+        decided_at: ago(30),
+      }),
+      post("p-6", "holiday", "Happy holidays", { goes_live_at: day(24) }),
+      post("p-7", "holiday", "New year, same you", { goes_live_at: day(26) }),
+      post("d-1", null, "A draft idea"),
+      post("d-2", null, "Another draft"),
+    ],
+    comments: [
+      note("c-1", "p-3", "Could the gold word say appetite instead of hunger?", 2),
+      note("c-2", "p-4", "Love this one.", 2.5),
+    ],
+    reads: [] as Row[],
+    inserts: [] as Row[],
+    linkInserts: [] as Row[],
+    uploads: [] as string[],
+  };
+}
+type World = ReturnType<typeof world>;
+
+async function setup(page: Page, w: World = world()) {
+  await stubSupabase(page);
+  await signInAs(page);
+  const idOf = (url: string) => new URL(url).searchParams.get("id")?.replace("eq.", "");
+  await page.route("**/rest/v1/review_links**", (r) => {
+    const req = r.request();
+    if (req.method() === "POST") {
+      const body = req.postDataJSON() as Row;
+      w.linkInserts.push(body);
+      const row = link(String(body.id), String(body.name), {
+        reviewer_name: body.reviewer_name ?? null,
+        created_at: new Date().toISOString(),
+      });
+      w.links.unshift(row);
+      return r.fulfill(json(row, 201));
+    }
+    if (req.method() === "PATCH") {
+      const l = w.links.find((x) => x.id === idOf(req.url()))!;
+      Object.assign(l, req.postDataJSON());
+      return r.fulfill(json(l));
+    }
+    return r.fulfill(json(w.links));
+  });
+  await page.route("**/rest/v1/review_posts**", (r) => {
+    const req = r.request();
+    if (req.method() === "GET") return r.fulfill(json(w.posts));
+    if (req.method() === "POST") {
+      const body = req.postDataJSON() as Row;
+      w.inserts.push(body);
+      const now = new Date().toISOString();
+      const row = { ...body, created_at: now, updated_at: now };
+      w.posts.unshift(row);
+      return r.fulfill(json(row, 201));
+    }
+    return r.fallback();
+  });
+  await page.route("**/rest/v1/review_comments**", (r) => r.fulfill(json(w.comments)));
+  await page.route("**/rest/v1/review_reads**", (r) => {
+    const req = r.request();
+    if (req.method() === "GET") return r.fulfill(json(w.reads));
+    const body = req.postDataJSON() as Row;
+    w.reads = w.reads.filter((x) => x.post_id !== body.post_id).concat(body);
+    return r.fulfill({ status: 201, body: "" });
+  });
+  await page.route("**/storage/v1/object/upload/sign/review-media/**", (r) => {
+    const path = decodeURIComponent(
+      new URL(r.request().url()).pathname.split("/object/upload/sign/review-media/")[1],
+    );
+    if (r.request().method() === "POST")
+      return r.fulfill(json({ url: `/object/upload/sign/review-media/${path}?token=t` }));
+    w.uploads.push(path);
+    return r.fulfill(json({ Key: `review-media/${path}` }));
+  });
+  await page.route("**/storage/v1/object/sign/review-media**", (r) => {
+    const req = r.request();
+    if (req.method() === "POST") {
+      const { paths } = req.postDataJSON() as { paths: string[] };
+      return r.fulfill(
+        json(
+          paths.map((p) => ({
+            path: p,
+            signedURL: `/object/sign/review-media/${p}?token=t`,
+            error: null,
+          })),
+        ),
+      );
+    }
+    const id = new URL(req.url()).pathname.split("/").at(-2) ?? "";
+    const shade = (id.charCodeAt(id.length - 1) * 37) % 160;
+    return r.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: solidPng(40, 50, [60 + shade / 2, 50 + shade / 3, 40 + shade]),
+    });
+  });
+  return w;
+}
+
+/** A paste with one PNG, the way the browser sends a screenshot from the clipboard. */
+async function pasteImage(page: Page, rgb: [number, number, number]) {
+  const bytes = [...solidPng(80, 100, rgb)];
+  await page.evaluate((data) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(data)], "image.png", { type: "image/png" }));
+    const event = new ClipboardEvent("paste", {
+      clipboardData: transfer,
+      bubbles: true,
+      cancelable: true,
+    });
+    // Sent to whatever has focus, like a real ⌘V.
+    (document.activeElement ?? document.body).dispatchEvent(event);
+  }, bytes);
+}
+
+test.describe("Review links (round A)", () => {
+  test("the links list: banner, tabs, rows, search, drafts", async ({ page }) => {
+    await setup(page);
+    await ready(page, "/review");
+    await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible();
+
+    // The banner names the newest unseen client activity and opens that link.
+    const banner = page.getByRole("status").filter({ hasText: "Doug asked for changes" });
+    await expect(banner).toContainText(
+      "Doug asked for changes on 1 post and left 2 notes in Week 4",
+    );
+    await expect(banner).toContainText("2 h ago");
+
+    const tabs = page.getByRole("radiogroup", { name: "Show links" });
+    await expect(tabs.getByRole("radio", { name: /All/ })).toContainText("3");
+    await expect(tabs.getByRole("radio", { name: /Needs you/ })).toContainText("1");
+    await expect(tabs.getByRole("radio", { name: /Ended/ })).toContainText("1");
+
+    // Rows: the link with something new first; progress, chips, last from client, status.
+    const rows = page.getByRole("list", { name: "Review links" }).getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText("Week 4");
+    await expect(rows.nth(0)).toContainText("needs you");
+    await expect(rows.nth(0)).toContainText("28 Dec to 3 Jan · 4 posts");
+    await expect(rows.nth(0)).toContainText("2 of 4 approved");
+    await expect(rows.nth(0)).toContainText("1 change asked");
+    await expect(rows.nth(0)).toContainText("2 new notes");
+    await expect(rows.nth(0)).toContainText("Doug · 2 h ago");
+    await expect(rows.filter({ hasText: "Week 3" })).toContainText("All approved");
+    await expect(rows.filter({ hasText: "Holiday Stories" })).toContainText("0 of 2 approved");
+    await expect(rows.filter({ hasText: "Holiday Stories" })).toContainText("Not opened yet");
+    await expect(rows.filter({ hasText: "Holiday Stories" })).toContainText(/Open until/);
+    await expect(page.getByRole("link", { name: /2 drafts not in a link yet/ })).toBeVisible();
+
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page).toHaveScreenshot("review-home.png", { fullPage: true });
+
+    // Tabs and search.
+    await tabs.getByRole("radio", { name: /Needs you/ }).click();
+    await expect(rows).toHaveCount(1);
+    await tabs.getByRole("radio", { name: /Ended/ }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Week 1");
+    await expect(rows.first()).toContainText("Ended");
+    await expect(rows.first().getByRole("button", { name: /Copy link/ })).toHaveCount(0);
+    await tabs.getByRole("radio", { name: /All/ }).click();
+    const search = page.getByLabel("Search links or posts");
+    await search.fill("first weeks");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Week 4");
+    await search.fill("nothing like this");
+    await expect(page.getByText("No links or posts match “nothing like this”.")).toBeVisible();
+    await search.fill("");
+
+    // The banner's button opens the link.
+    await banner.getByRole("button", { name: "Open Week 4" }).click();
+    await expect(page).toHaveURL(/\/review\/week-4$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Week 4" })).toBeVisible();
+  });
+
+  test("Copy link on a row, and the drafts row", async ({ page }) => {
+    await setup(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await ready(page, "/review");
+    await page.getByRole("button", { name: "Copy link for Holiday Stories" }).click();
+    await expect(page.getByText("Copied the review link for Holiday Stories")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/r\/holiday/);
+
+    await page.getByRole("link", { name: /2 drafts not in a link yet/ }).click();
+    await expect(page).toHaveURL(/\/review\/drafts$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Drafts" })).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(2);
+    await expect(page.getByTestId("card-status").first()).toHaveText("Draft");
+  });
+
+  test("inside a link: summary, cards, settings; a card opens the post", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/week-4");
+    await expect(page.getByText("Open until", { exact: false }).first()).toBeVisible();
+    await expect(
+      page.getByText("28 Dec to 3 Jan · 4 posts · Doug opened it 2 h ago"),
+    ).toBeVisible();
+    await expect(page.getByText("2 of 4 approved")).toBeVisible();
+    for (const chip of ["2 approved", "1 change asked", "1 to review", "2 new notes"])
+      await expect(page.getByText(chip, { exact: true }).first()).toBeVisible();
+
+    const card = (title: string) => page.getByRole("article").filter({ hasText: title });
+    await expect(page.getByRole("article")).toHaveCount(4);
+    await expect(card("Our Best Us").getByTestId("card-status")).toHaveText("Changes asked");
+    await expect(card("Our Best Us")).toContainText(
+      "Doug: “Could the gold word say appetite instead of hunger?”",
+    );
+    await expect(card("Our Best Us")).toContainText("1 new note");
+    await expect(card("Your first weeks").getByTestId("card-status")).toHaveText("To review");
+    await expect(card("What if hunger").getByTestId("card-status")).toHaveText("Approved");
+    await expect(page.getByText(/Editing an approved post sends it back/)).toBeVisible();
+
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page).toHaveScreenshot("review-link-page.png", { fullPage: true });
+
+    // Settings: rename and set the reviewer (saved when the field is left).
+    await page.getByRole("button", { name: "Link settings" }).click();
+    const menu = page.getByRole("dialog", { name: "Link settings" });
+    await menu.getByLabel("Name", { exact: true }).fill("Week 4 · New year");
+    await menu.getByLabel("Reviewer name").click();
+    await expect.poll(() => w.links[0].name).toBe("Week 4 · New year");
+    await menu.getByLabel("Reviewer name").fill("Dana");
+    await menu.getByLabel("Name", { exact: true }).click();
+    await expect.poll(() => w.links[0].reviewer_name).toBe("Dana");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { level: 1, name: "Week 4 · New year" })).toBeVisible();
+
+    // A card opens the post in the editor; "‹ Week 4 · New year" goes back.
+    await page.getByRole("link", { name: "Our Best Us, not a new us" }).click();
+    await expect(page).toHaveURL(/\/review\/week-4\/p-3$/);
+    await expect(page.getByRole("heading", { name: "Edit post" })).toBeVisible();
+    await expect(page.getByLabel("Caption")).toHaveValue(
+      "Our Best Us, not a new us. Small steps count.",
+    );
+    await expect.poll(() => w.reads.map((r) => r.post_id)).toContain("p-3");
+    await page.getByRole("link", { name: "Week 4 · New year" }).first().click();
+    await expect(page).toHaveURL(/\/review\/week-4$/);
+  });
+
+  test("paste an image on the link's page: a new post with it; paste again in the editor", async ({
+    page,
+  }) => {
+    const w = await setup(page);
+    await ready(page, "/review/week-4");
+    await pasteImage(page, [220, 60, 60]);
+    await expect(page).toHaveURL(/\/review\/week-4\/new$/);
+    await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
+    const thumbs = page.getByTestId("review-thumb");
+    await expect(thumbs).toHaveCount(1);
+    await expect(page.getByLabel("Review link", { exact: true })).toHaveValue("week-4");
+
+    // ⌘V in the editor adds to the media (here with the caption focused: the image isn't typed into it).
+    await page.getByLabel("Caption").click();
+    await pasteImage(page, [60, 90, 200]);
+    await expect(thumbs).toHaveCount(2);
+    await expect(page.getByLabel("Caption")).toHaveValue("");
+    await expect.poll(() => w.uploads.length).toBe(2);
+    await expect(page.getByRole("progressbar")).toHaveCount(0);
+
+    // Saved: the address follows the post into its link.
+    await page.getByRole("button", { name: "Add to review link" }).click();
+    await expect(page.getByText("Added to Week 4")).toBeVisible();
+    expect(w.inserts[0]).toMatchObject({ review_link_id: "week-4", status: "in_review" });
+    await expect(page).toHaveURL(new RegExp(`/review/week-4/${w.inserts[0].id}$`));
+  });
+
+  test("Add post: a click opens a new post; browsing opens it with the files", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/holiday");
+    await page.getByRole("button", { name: "Add post" }).click();
+    await expect(page).toHaveURL(/\/review\/holiday\/new$/);
+    await expect(page.getByTestId("review-thumb")).toHaveCount(0);
+    await page.getByRole("link", { name: "Holiday Stories" }).first().click();
+    await expect(page).toHaveURL(/\/review\/holiday$/);
+
+    await page
+      .getByTestId("add-post-input")
+      .setInputFiles([
+        { name: "a.png", mimeType: "image/png", buffer: solidPng(80, 100, [60, 160, 90]) },
+      ]);
+    await expect(page).toHaveURL(/\/review\/holiday\/new$/);
+    await expect(page.getByTestId("review-thumb")).toHaveCount(1);
+    await expect.poll(() => w.uploads.length).toBe(1);
+  });
+
+  test("New link opens it, with the last reviewer's name", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review");
+    await page.getByRole("button", { name: "New link" }).click();
+    const dialog = page.getByRole("dialog", { name: "New review link" });
+    await dialog.getByLabel("Name").fill("Week 5");
+    await dialog.getByRole("button", { name: "Make link" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Week 5" })).toBeVisible();
+    expect(w.linkInserts[0]).toMatchObject({ name: "Week 5", reviewer_name: "Doug" });
+    await expect(page.getByText("0 posts · Not opened yet")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add post" })).toBeVisible();
+  });
+
+  test("no links yet", async ({ page }) => {
+    const w = world();
+    w.links = [];
+    w.posts = [];
+    w.comments = [];
+    await setup(page, w);
+    await ready(page, "/review");
+    await expect(page.getByRole("heading", { name: "No review links yet" })).toBeVisible();
+    await noSidewaysScroll(page);
+    await expect(page).toHaveScreenshot("review-home-empty.png");
+  });
+
+  test("an unknown link says so", async ({ page }) => {
+    await setup(page);
+    await ready(page, "/review/no-such-link");
+    await expect(page.getByRole("heading", { name: "This link isn’t here" })).toBeVisible();
+  });
+});

@@ -168,8 +168,9 @@ export function useComposer(clientId: string | undefined) {
     setDirty(true);
   }, []);
 
-  const load = useCallback((post: ReviewPost | null) => {
-    const next = post ? fromPost(post) : blank();
+  /** Open a saved post, or start a new one (in `linkId`, or none = a draft). Returns the post's id. */
+  const load = useCallback((post: ReviewPost | null, linkId: string | null = null): string => {
+    const next = post ? fromPost(post) : { ...blank(), linkId };
     const paths = allItems(next).map((i) => i.path);
     used.current = new Set(paths);
     saved.current = new Set(paths);
@@ -177,6 +178,7 @@ export function useComposer(clientId: string | undefined) {
     setState(next);
     setDirty(false);
     setFreshUploads(false);
+    return next.postId;
   }, []);
 
   /** Change one file, wherever it is (the post or a thread part). */

@@ -18,6 +18,8 @@ import { PostMaker } from "../features/studio/PostMaker";
 import { PostsPage } from "../features/studio/PostsPage";
 import { StudioNewPage } from "../features/studio/StudioNewPage";
 import { StudioPage } from "../features/studio/StudioPage";
+import { ReviewHomePage } from "../features/review/home/ReviewHomePage";
+import { ReviewLinkPage } from "../features/review/home/ReviewLinkPage";
 import { ReviewPage } from "../features/review/ReviewPage";
 import { ClientReviewPage } from "../features/review/client/ClientReviewPage";
 import { CompetitorsPage } from "../features/competitors/CompetitorsPage";
@@ -103,8 +105,14 @@ const appRoutes: RouteObject[] = [
       { path: "studio/chats", element: <BlipChatsPage /> },
       { path: "studio/posts", element: <PostsPage /> },
       { path: "studio/:visualId", element: <PostMaker /> },
-      // Review, Part 1 (Figma 22d / 22e): team only, like every route here.
-      { path: "review", element: <ReviewPage /> },
+      // Review (team only, like every route here). v2 Round A (Figma 24a / 24b): the links list, a link's posts,
+      // the drafts, and the post editor inside a link ("new" = a new post). Both editor routes share a key, so a
+      // draft saved into a link keeps the same editor (and what it knows about its uploads).
+      { path: "review", element: <ReviewHomePage /> },
+      { path: "review/drafts", element: <ReviewLinkPage key="drafts" drafts /> },
+      { path: "review/drafts/:postId", element: <ReviewPage key="editor" drafts /> },
+      { path: "review/:linkId", element: <ReviewLinkPage key="link" /> },
+      { path: "review/:linkId/:postId", element: <ReviewPage key="editor" /> },
       { path: "community", element: <CommunityPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "client-settings", element: <ClientSettingsPage /> },

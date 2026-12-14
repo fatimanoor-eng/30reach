@@ -17,12 +17,11 @@ import {
 import { AlertCircle, CalendarDays, FileText, Link2, Plus, Upload, X } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/Button";
-import { ResponsiveDialog } from "../../components/ResponsiveDialog";
-import { TextField } from "../../components/TextField";
 import { Tooltip } from "../../components/Tooltip";
 import { FormatFields } from "./FormatFields";
 import { PlatformChips } from "./PlatformChips";
-import { type ReviewLink, useCreateLink } from "./review-api";
+import { NewLinkDialog } from "./NewLinkDialog";
+import type { ReviewLink } from "./review-api";
 import { mainCaptionPlatforms, normalizeUrl, saveBlockers } from "./review-formats";
 import {
   charCount,
@@ -336,74 +335,6 @@ function Field({
         {suffix && <span className="shrink-0 text-small text-muted">{suffix}</span>}
       </div>
     </div>
-  );
-}
-
-function NewLinkDialog({
-  open,
-  clientId,
-  onClose,
-  onCreated,
-}: {
-  open: boolean;
-  clientId: string;
-  onClose: () => void;
-  onCreated: (link: ReviewLink) => void;
-}) {
-  const create = useCreateLink(clientId);
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const trimmed = name.trim();
-  const close = () => {
-    if (create.isPending) return;
-    setName("");
-    setError(null);
-    onClose();
-  };
-  const submit = () => {
-    if (!trimmed || trimmed.length > 80 || create.isPending) return;
-    create.mutate(trimmed, {
-      onSuccess: (link) => {
-        setName("");
-        setError(null);
-        onCreated(link);
-      },
-      onError: (e) => setError(e.message),
-    });
-  };
-  return (
-    <ResponsiveDialog
-      open={open}
-      onClose={close}
-      title="New review link"
-      description="Name it so the team knows what’s in it, e.g. the client and the week."
-      primary={{
-        label: create.isPending ? "Making the link…" : "Make link",
-        onClick: submit,
-        disabled: !trimmed || trimmed.length > 80 || create.isPending,
-      }}
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <TextField
-          label="Name"
-          value={name}
-          autoFocus
-          maxLength={80}
-          placeholder="e.g. Week 1 or December posts"
-          onChange={(e) => {
-            setName(e.target.value);
-            setError(null);
-          }}
-          tone={error ? "error" : "default"}
-          message={error ?? undefined}
-        />
-      </form>
-    </ResponsiveDialog>
   );
 }
 

@@ -13,6 +13,7 @@ export function PageHeader({
   subline,
   actions,
   titleLeading,
+  titleTrailing,
   root,
 }: {
   title: string;
@@ -28,6 +29,8 @@ export function PageHeader({
   /** Before the title, e.g. the calendar's month arrows + Today (08): fixed-width controls go first
    *  so they don't move when the title's width changes. */
   titleLeading?: ReactNode;
+  /** After the title, on its line (Review 24b: the "Open until 8 Jan" pill). */
+  titleTrailing?: ReactNode;
   /** First breadcrumb instead of the client's name (team-wide pages: "Breakthirty / Usage", 17f). */
   root?: string;
 }) {
@@ -48,7 +51,7 @@ export function PageHeader({
             ))}
           </ol>
         </nav>
-        <div className="flex items-center gap-3">
+        <div className={`flex items-center gap-3 ${titleTrailing ? "flex-wrap" : ""}`}>
           {titleLeading}
           <h1 className="text-title md:text-display">
             {mobileTitle ? (
@@ -60,6 +63,7 @@ export function PageHeader({
               title
             )}
           </h1>
+          {titleTrailing}
         </div>
         {description && <p className="mt-2 text-body text-muted">{description}</p>}
         {subline && <div className="mt-2">{subline}</div>}
