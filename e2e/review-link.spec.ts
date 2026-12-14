@@ -297,8 +297,29 @@ test.describe("Review link (client)", () => {
     if (isPhone(client)) await tapTargetsOk(client);
     await expect(client).toHaveScreenshot("client-review.png");
 
-    // "Ask for changes" needs words first.
     const first = postArea(client, "Hunger was never the problem");
+    if (isWide(client)) {
+      // Desktop opens "On a phone": one phone (no profile beside it), whole on screen, no page scroll.
+      await expect(first.getByRole("radio", { name: "On a phone" })).toBeChecked();
+      const phones = first.getByRole("figure");
+      await expect(phones).toHaveCount(1);
+      const phone = (await phones.boundingBox())!;
+      const viewport = client.viewportSize()!;
+      expect(phone.y).toBeGreaterThan(0);
+      expect(phone.y + phone.height).toBeLessThanOrEqual(viewport.height);
+      expect(phone.width / phone.height).toBeCloseTo(30 / 73, 1);
+      expect(
+        await client.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+      ).toBeLessThanOrEqual(0);
+      // The profile is its own view, still one phone.
+      await first.getByRole("radio", { name: "Profile grid" }).click();
+      await expect(phones).toHaveCount(1);
+      await expect(first.getByRole("figure", { name: "Instagram profile grid" })).toBeVisible();
+      // Pins go on the post itself.
+      await first.getByRole("radio", { name: "Post" }).click();
+    }
+
+    // "Ask for changes" needs words first.
     await expect(first.getByRole("button", { name: "Ask for changes" })).toBeDisabled();
     await expect(
       first.getByText("To ask for changes, write what should change first."),

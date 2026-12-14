@@ -52,7 +52,7 @@ export function PostReview({
   const decide = useDecide(token);
   const [picked, setPicked] = useState<ReviewPlatform | null>(null);
   const platform = picked && post.platforms.includes(picked) ? picked : post.platforms[0];
-  const [chosenView, setView] = useState<View>("post");
+  const [chosenView, setView] = useState<View>("phone");
   const view: View =
     layout === "narrow"
       ? "post"
@@ -284,9 +284,14 @@ export function PostReview({
   }
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_21.25rem] items-start gap-7">
-      <section aria-label={postTitle(post)} className="flex min-w-0 flex-col items-center gap-4">
-        <div className="flex flex-wrap items-center justify-center gap-2">
+    // Fills the height it's given (the page doesn't scroll on desktop): the phone scales down to fit, the
+    // post card and Feedback scroll inside themselves.
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_21.25rem] gap-7">
+      <section
+        aria-label={postTitle(post)}
+        className="flex min-h-0 min-w-0 flex-col items-center gap-4"
+      >
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
           {post.platforms.length > 1 && (
             <PlatformTabs platforms={post.platforms} value={platform} onChange={setPicked} />
           )}
@@ -312,26 +317,26 @@ export function PostReview({
           />
         </div>
         {view === "post" ? (
-          <div className="w-full max-w-110">{card}</div>
+          <div className="min-h-0 w-full flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-110">{card}</div>
+          </div>
         ) : (
           <Phones post={post} platform={platform} others={others} view={view} />
         )}
-        <p className="text-center text-small text-muted">
+        <p className="shrink-0 text-center text-small text-muted">
           {view === "post"
             ? post.media.length
               ? "Click anywhere on the post to leave a note there."
               : "Leave a note in Feedback."
             : view === "phone"
-              ? GRID_PLATFORMS.includes(platform)
-                ? "The post in a real feed, and how this link’s posts look on the profile."
-                : "The post in a real feed."
+              ? "The post in a real feed."
               : "How this link’s posts look on the profile."}
         </p>
       </section>
 
       <aside
         aria-label="Feedback"
-        className="sticky top-6 flex flex-col gap-4 rounded-card border border-line bg-surface p-5"
+        className="flex max-h-full min-h-0 flex-col gap-4 self-start overflow-y-auto rounded-card border border-line bg-surface p-5"
       >
         <h2 className="text-card">Feedback</h2>
         {status}
@@ -384,7 +389,8 @@ function PlatformTabs({
   );
 }
 
-/** "On a phone": the post in the feed (Stories and Reels full screen), and the profile on Instagram / TikTok. */
+/** "On a phone" (the post in the feed; Stories and Reels full screen) or "Profile grid": one phone either
+ * way, as tall as the space allows (keeping its shape, at most 300 px wide). */
 function Phones({
   post,
   platform,
@@ -397,33 +403,20 @@ function Phones({
   view: "phone" | "grid";
 }) {
   const format = post.formats[platform] ?? null;
-  const props = {
-    platform,
-    format,
-    caption: captionFor(platform, post.caption, post.captions),
-    media: post.media,
-    others,
-    goesLiveAt: post.goes_live_at,
-    poll: post.poll,
-    thread: post.thread,
-    link: post.link,
-  };
-  const grid = GRID_PLATFORMS.includes(platform);
   return (
-    <div className="flex w-full flex-wrap items-start justify-center gap-5">
-      {view === "phone" && (
-        <div className="w-full max-w-76">
-          <PlatformView
-            {...props}
-            view={format === "story" || format === "reel" ? "full" : "feed"}
-          />
-        </div>
-      )}
-      {grid && (
-        <div className="w-full max-w-76">
-          <PlatformView {...props} view="grid" />
-        </div>
-      )}
+    <div className="[container-type:size] flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/73))]">
+      <PlatformView
+        platform={platform}
+        format={format}
+        caption={captionFor(platform, post.caption, post.captions)}
+        media={post.media}
+        others={others}
+        goesLiveAt={post.goes_live_at}
+        poll={post.poll}
+        thread={post.thread}
+        link={post.link}
+        view={view === "grid" ? "grid" : format === "story" || format === "reel" ? "full" : "feed"}
+      />
     </div>
   );
 }

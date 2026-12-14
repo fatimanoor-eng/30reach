@@ -169,7 +169,14 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
 
   return (
     <IdentityContext.Provider value={identity}>
-      <div className="min-h-dvh bg-bg text-ink">
+      {/* Desktop: one screen, no page scroll (the post list and Feedback scroll inside themselves). */}
+      <div
+        className={
+          wide && posts.length
+            ? "flex h-dvh flex-col overflow-hidden bg-bg text-ink"
+            : "min-h-dvh bg-bg text-ink"
+        }
+      >
         {header}
         {posts.length === 0 ? (
           // The link works, there's just nothing in review on it yet.
@@ -184,7 +191,7 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
             </Card>
           </main>
         ) : wide ? (
-          <main className="mx-auto grid max-w-360 grid-cols-[22.5rem_minmax(0,1fr)] items-start gap-7 px-8 py-7">
+          <main className="mx-auto grid min-h-0 w-full max-w-360 flex-1 grid-cols-[22.5rem_minmax(0,1fr)] gap-7 px-8 py-7">
             <PostList
               title={data.link.name}
               posts={posts}
@@ -302,7 +309,7 @@ function TopBar({
       </header>
     );
   return (
-    <header className="flex h-16 items-center gap-4 border-b border-line bg-surface px-8">
+    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-surface px-8">
       <span className="text-card font-semibold">Breakthirty</span>
       <span aria-hidden="true" className="h-5.5 w-px bg-line" />
       <span className="text-body-sm text-muted-strong">Posts for {clientName}</span>
@@ -338,7 +345,7 @@ function PostList({
   const cap = Math.max(5, at + 1);
   const shown = all ? posts : posts.slice(0, cap);
   return (
-    <nav aria-label="Posts" className="flex flex-col">
+    <nav aria-label="Posts" className="flex min-h-0 flex-col overflow-y-auto">
       <h1 className="text-heading-md">{title}</h1>
       <p className="mt-3 text-body-sm text-muted">{postsLine(posts)}</p>
       <div className="mt-4">

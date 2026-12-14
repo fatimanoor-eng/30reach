@@ -108,7 +108,10 @@ export function PhoneFrame({
           </span>
         </span>
       </div>
-      <div className="relative min-h-0 flex-1 overflow-y-auto">{children}</div>
+      {/* Scrolls like a real phone: no visible scrollbar. */}
+      <div className="relative min-h-0 flex-1 [scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden">
+        {children}
+      </div>
       {bottom}
     </figure>
   );
