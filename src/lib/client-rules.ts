@@ -318,3 +318,20 @@ export function checkCopy(client: {
 
 /** Round D (15 Dec 2026): the client's bio, typed once (Edit brand); Review cuts it per platform (BIO_LIMIT). */
 export const BIO_MAX = 150;
+
+/**
+ * Round E (15 Dec 2026): the client's wide logo (wordmark) for the top of their review page. Stored at most
+ * 640 × 96 px (twice the ~24 px it's shown at, for sharp screens), as a PNG so a see-through background stays
+ * see-through, at most 200 KB (the client-logos bucket's limit). An SVG is kept as it is.
+ */
+export const WORDMARK_MAX = { width: 640, height: 96 } as const;
+export const WORDMARK_BYTES = 200 * 1024;
+
+/** The size a wide logo is stored at: fits inside 640 × 96, keeps its shape, never enlarges. */
+export function fitWordmark(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, WORDMARK_MAX.width / width, WORDMARK_MAX.height / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}

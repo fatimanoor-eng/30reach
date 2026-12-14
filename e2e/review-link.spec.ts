@@ -13,6 +13,7 @@ import {
   type VersionStatus,
 } from "../supabase/functions/_shared/review-versions";
 import { clientNotes, postFromVersions } from "../supabase/functions/review-public/logic";
+import { NEW_LINK_CONTACTS } from "../src/lib/agency";
 import {
   noSidewaysScroll,
   ready,
@@ -134,7 +135,20 @@ async function stubPublic(target: BrowserContext, db: Db) {
     db.calls.push(body);
     const l = db.links.find((x) => x.share_token === body.token);
     const ended = !l || l.revoked_at != null || Date.parse(String(l.expires_at)) <= Date.now();
-    if (ended) return r.fulfill(json({ error: "link_ended" }, 404));
+    // Round E: an ended link still says its name and the client's logos (load only); an unknown token says nothing.
+    if (ended)
+      return r.fulfill(
+        json(
+          l && body.action === "load"
+            ? {
+                error: "link_ended",
+                link: { name: l.name },
+                client: { name: "OBU Health", logo: null, wordmark: null },
+              }
+            : { error: "link_ended" },
+          404,
+        ),
+      );
     // Round C: only posts sent to the client, and only the notes it may see (the function's own rule).
     const onLink = db.posts.filter(
       (p) => p.review_link_id === l.id && p.status === "in_review" && p.sent_at,
@@ -172,11 +186,16 @@ async function stubPublic(target: BrowserContext, db: Db) {
         });
       return r.fulfill(
         json({
-          link: { name: l.name, expires_at: l.expires_at },
+          link: {
+            name: l.name,
+            expires_at: l.expires_at,
+            reviewer_name: (l.reviewer_name as string | undefined) ?? null,
+          },
           client: {
             name: "OBU Health",
             handles: { instagram: "obuhealth", facebook: "OBU Health", linkedin: "OBU Health" },
             logo: null,
+            wordmark: null,
             website: "obuhealth.com",
           },
           posts: onLink.map((p) => {
@@ -404,24 +423,34 @@ async function clientPage(browser: Browser, info: TestInfo, db: Db): Promise<Pag
 
 const isWide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1200;
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
-/** Desktop shows one post (list on the left); below 1200 px every post is stacked, each its own region. */
-const postArea = (page: Page, title: string) =>
-  isWide(page) ? page.locator("main") : page.getByRole("region", { name: title });
+/** Round E: one post at a time at every size (the page's main area). */
+const postArea = (page: Page) => page.locator("main");
 
-async function openAsClient(page: Page, token = TOKEN) {
+/** Opens the link; the intro (23g) is started unless `intro` says to leave it open. */
+async function openAsClient(page: Page, token = TOKEN, { intro = false } = {}) {
   await page.goto(`/r/${token}`);
-  await page.locator("h1").first().waitFor();
+  const start = page.getByRole("button", { name: "Start with post 1" });
+  await expect(page.locator("h1, #intro-title").first()).toBeAttached();
   await page.evaluate(() => document.fonts.ready);
+  if (!intro && (await start.isVisible())) {
+    await start.click();
+    await expect(start).toBeHidden();
+  }
 }
 
+/** The client's notes panel (desktop) for a platform. */
+const notesOn = (page: Page, platform: string) =>
+  page.getByRole("complementary", { name: `Notes on ${platform}` });
+
 test.describe("Review link (client)", () => {
-  test("copy the link, the client pins a comment and approves, the team sees it", async ({
+  test("copy the link, the client pins a note and approves, the team sees it", async ({
     page,
     browser,
   }, info) => {
     // Two browsers and the whole flow: ~13 s alone, more when the suite runs in parallel.
     test.slow();
     const db = freshDb();
+    db.links = [link({ reviewer_name: "Dana Reyes" })];
     await stubTeam(page, db);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
@@ -432,114 +461,166 @@ test.describe("Review link (client)", () => {
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).toMatch(new RegExp(`/r/${TOKEN}$`));
 
-    // Client: opens it signed out.
+    // Client: opens it signed out. 23g first: who it's from, how many posts, the 3 steps.
     const client = await clientPage(browser, info, db);
-    await openAsClient(client, new URL(copied).pathname.slice(3));
-    await expect(client.getByText("Private link · valid until")).toBeVisible();
-    // The link's name is the heading (desktop: above the list; phone: "… for OBU Health" at the top).
+    const token = new URL(copied).pathname.slice(3);
+    await openAsClient(client, token, { intro: true });
+    const intro = client.getByRole("dialog", { name: "Hi Dana, OBU · Week 4 is ready for you" });
+    await expect(intro).toBeVisible();
+    await expect(intro).toContainText("Posts for 14 Dec to 18 Dec");
+    await expect(intro.getByRole("listitem")).toHaveText([
+      /Look\s+in the feed, on the profile and opened/,
+      /Point\s+click a spot or drag a box to leave a note/,
+      /Decide\s+approve each platform, or ask for changes/,
+    ]);
+    await expect(intro.getByText("3 posts · about 4 min").first()).toBeAttached();
+    await expect(client).toHaveScreenshot("client-intro.png");
+    await intro.getByRole("button", { name: "Start with post 1" }).click();
+    await expect(intro).toBeHidden();
+    // Once per link on this device.
+    await client.reload();
+    await client.locator("h1").first().waitFor();
+    await expect(client.getByRole("dialog", { name: /is ready for you/ })).toHaveCount(0);
+
+    // The top bar: both brands, the week and dates, "Post 1 of 3", the private link, the reviewer.
+    const bar = client.getByRole("banner");
+    await expect(bar.getByRole("img", { name: "Breakthirty" })).toBeVisible();
+    await expect(bar).toContainText("OBU Health");
+    const posts = bar.getByRole("navigation", { name: "Posts" });
+    await expect(posts).toContainText(isWide(client) ? "Post 1 of 3" : "Post 1 of 3 · 0 approved");
+    if (isWide(client)) {
+      await expect(posts).toContainText("OBU · Week 4 · 14 Dec to 18 Dec");
+      await expect(bar).toContainText(/Private link · until \d+ Jan/);
+      await expect(bar).toContainText("Dana Reyes");
+    }
+    await expect(posts.getByRole("button", { name: "Previous post" })).toBeDisabled();
+
+    const first = postArea(client);
     await expect(
-      client.getByRole("heading", { level: 1, name: /^OBU · Week 4( for OBU Health)?$/ }),
+      first.getByRole("heading", { level: 1, name: "Hunger was never the problem" }),
     ).toBeVisible();
+    await expect(first).toContainText("Mon 14 Dec · 12 pm ET · Instagram: Post");
     await noSidewaysScroll(client);
     if (isPhone(client)) await tapTargetsOk(client);
-    await expect(client).toHaveScreenshot("client-review.png");
 
-    const first = postArea(client, "Hunger was never the problem");
     if (isWide(client)) {
-      // Desktop opens "On a phone": one phone (no profile beside it), whole on screen, no page scroll.
-      await expect(first.getByRole("radio", { name: "On a phone" })).toBeChecked();
+      // 23c / 23d: three phones side by side with their labels, whole on screen, no page scroll.
+      for (const [title, sub] of [
+        ["In the feed", "Caption stops at “more”"],
+        ["On the profile", "With the posts already up"],
+        ["Opened", "Full caption and comments"],
+      ]) {
+        await expect(first.getByText(title, { exact: true })).toBeVisible();
+        await expect(first.getByText(sub, { exact: true })).toBeVisible();
+      }
       const phones = first.getByRole("figure");
-      await expect(phones).toHaveCount(1);
-      const phone = (await phones.boundingBox())!;
+      await expect(phones).toHaveCount(3);
       const viewport = client.viewportSize()!;
-      expect(phone.y).toBeGreaterThan(0);
-      expect(phone.y + phone.height).toBeLessThanOrEqual(viewport.height);
-      expect(phone.width / phone.height).toBeCloseTo(30 / 65, 1);
+      for (const phone of await phones.all()) {
+        const box = (await phone.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+        expect(box.width / box.height).toBeCloseTo(30 / 65, 1);
+      }
       expect(
         await client.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
       ).toBeLessThanOrEqual(0);
-      // The profile is its own view, still one phone, this post outlined.
-      await first.getByRole("radio", { name: "Profile" }).click();
-      await expect(phones).toHaveCount(1);
-      await expect(first.getByRole("figure", { name: "Instagram profile" })).toBeVisible();
       await expect(first.getByTestId("this-post")).toHaveCount(1);
-      // Pins go on the post itself.
-      await first.getByRole("radio", { name: "Post" }).click();
+      // The decision sits beside the title.
+      await expect(first.getByRole("button", { name: "Approve Instagram" })).toBeVisible();
+      await expect(first.getByText("or approve all 2 platforms at once")).toBeVisible();
+    }
+    await expect(client).toHaveScreenshot("client-review.png");
+
+    // Click a spot on the post: a pin, and (desktop) that phone opens big with the note beside it.
+    const area = isWide(client) ? first.getByTestId("stage-feed") : first;
+    const media = area.getByRole("button", { name: "Leave a note on the post" });
+    const box = (await media.boundingBox())!;
+    if (isPhone(client))
+      await media.tap({ position: { x: box.width * 0.25, y: box.height * 0.5 } });
+    else await media.click({ position: { x: box.width * 0.25, y: box.height * 0.5 } });
+    let noteText;
+    if (isWide(client)) {
+      const big = client.getByRole("dialog", { name: "Instagram, In the feed" });
+      await expect(big).toBeVisible();
+      await expect(big.getByRole("radio", { name: "In the feed" })).toBeChecked();
+      await expect(big.getByTestId("draft-pin")).toBeVisible();
+      const pop = big.getByRole("form", { name: "New note" });
+      await expect(pop).toContainText("1New note here");
+      noteText = pop.getByRole("textbox", { name: "New note" });
+      await expect(noteText).toBeFocused();
+      await noteText.fill("Can the headline be bigger here?");
+      await expect(client).toHaveScreenshot("client-gallery.png");
+      await pop.getByRole("button", { name: "Add note" }).click();
+    } else {
+      // 23k: the note sheet, right there.
+      const sheet = client.getByRole("dialog", { name: "Note 1 on Instagram" });
+      await expect(sheet).toBeVisible();
+      await sheet
+        .getByRole("textbox", { name: "Your note" })
+        .fill("Can the headline be bigger here?");
+      await sheet.getByRole("button", { name: "Add note" }).click();
     }
 
-    // "Ask for changes" needs words first.
-    await expect(first.getByRole("button", { name: "Ask for changes" })).toBeDisabled();
-    await expect(
-      first.getByText("To ask for changes on Instagram, write what should change first."),
-    ).toBeVisible();
-
-    // Click on the media to pin a note, write it, send: the name is asked once.
-    const media = first.getByRole("button", { name: "Leave a note on the post" });
-    const box = (await media.boundingBox())!;
-    await media.click({ position: { x: box.width * 0.25, y: box.height * 0.5 } });
-    await expect(first.getByTestId("draft-pin")).toBeVisible();
-    await expect(first.getByText("Pinned on the post")).toBeVisible();
-    await first.getByLabel("Leave a comment").fill("Can the headline be bigger here?");
-    await first.getByRole("button", { name: "Send comment" }).click();
-
+    // The name is asked once, filled in with the reviewer's name the team set.
     const dialog = client.getByRole("dialog", { name: "What’s your name?" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await expect(dialog.getByLabel("Your name")).toHaveValue("Dana Reyes");
     await dialog.getByLabel("Your name").fill("Dana");
     await dialog.getByRole("button", { name: "Continue" }).click();
     await expect(dialog).toBeHidden();
 
-    const sent = first.getByTestId("comment");
-    await expect(sent).toHaveCount(1);
-    await expect(sent).toContainText("Can the headline be bigger here?");
-    await expect(first.getByRole("button", { name: "Pin 1", exact: true })).toBeVisible();
+    await expect.poll(() => db.calls.filter((c) => c.action === "comment").length).toBe(1);
     const call = db.calls.find((c) => c.action === "comment")!;
     expect(call).toMatchObject({
       name: "Dana",
       body: "Can the headline be bigger here?",
       slide: 0,
+      view: "feed",
+      platform: "instagram",
     });
     expect(Number(call.pin_x)).toBeCloseTo(25, 0);
     expect(Number(call.pin_y)).toBeCloseTo(50, 0);
     expect(call.website).toBe("");
-
-    // Round B2: "Approve Instagram" is for the tab on screen; "or approve all 2 platforms at once" does both.
-    await expect(first.getByRole("button", { name: "Approve Instagram" })).toBeVisible();
-    await first.getByRole("button", { name: "approve all 2 platforms at once" }).click();
-    await expect(client.getByText("Every platform approved. On to the next one.")).toBeVisible();
     if (isWide(client)) {
-      await expect(
-        client
-          .getByRole("navigation", { name: "Posts" })
-          .getByRole("button", { name: /Hunger was never the problem/ }),
-      ).toContainText("Approved");
-      await expect(
-        client.getByRole("navigation", { name: "Posts" }).locator("[aria-current]"),
-      ).toContainText("Small steps");
-      await expect(client.getByRole("progressbar", { name: "Approved" })).toHaveAttribute(
-        "aria-valuenow",
-        "1",
-      );
-    } else {
-      await expect(
-        first.getByRole("button", { name: "Instagram approved", exact: true }),
-      ).toBeDisabled();
-      await expect(client.getByRole("region", { name: "Small steps" })).toBeInViewport();
+      const big = client.getByRole("dialog", { name: "Instagram, In the feed" });
+      await expect(big.getByTestId("comment")).toContainText("Can the headline be bigger here?");
+      await expect(big.getByRole("button", { name: "Pin 1", exact: true })).toBeVisible();
+      await client.keyboard.press("Escape");
+      await expect(big).toBeHidden();
+      await expect(notesOn(client, "Instagram").getByTestId("comment")).toHaveCount(1);
     }
+    await expect(first.getByRole("button", { name: "Pin 1", exact: true }).first()).toBeVisible();
+
+    // "or approve all 2 platforms at once" approves both, then the next post.
+    await first.getByRole("button", { name: /approve all 2 platforms at once/i }).click();
+    await expect(client.getByText("Every platform approved. On to the next one.")).toBeVisible();
+    await expect(posts).toContainText("Post 2 of 3");
+    await expect(first.getByRole("heading", { level: 1, name: "Small steps" })).toBeVisible();
+    if (isWide(client))
+      await expect(
+        client.getByRole("navigation", { name: "Posts" }).last().locator("[aria-current]"),
+      ).toHaveAttribute("aria-label", /Small steps/);
     expect(versionsOf(db.posts[0]).map((v) => [v.platform, v.status, v.decided_by_name])).toEqual([
       ["instagram", "approved", "Dana"],
       ["facebook", "approved", "Dana"],
     ]);
 
-    // Asking for changes on the next one is for its Instagram, with the note; then on to its Facebook. No second
-    // name prompt.
-    const second = postArea(client, "Small steps");
-    await second.getByLabel("Leave a comment").fill("Swap the photo for a warmer one");
-    await second.getByRole("button", { name: "Ask for changes" }).click();
+    // Ask for changes on the next one's Instagram: say what should change, then on to its Facebook.
+    await first.getByRole("button", { name: "Ask for changes" }).first().click();
+    const askBox = client.getByRole("textbox", { name: "What should change on Instagram?" });
+    await expect(askBox).toBeFocused();
+    await askBox.fill("Swap the photo for a warmer one");
+    await (
+      isWide(client)
+        ? notesOn(client, "Instagram")
+        : client.getByRole("dialog", { name: "Ask for changes" })
+    )
+      .getByRole("button", { name: "Ask for changes" })
+      .click();
     await expect(client.getByText("Changes asked on Instagram. On to Facebook.")).toBeVisible();
     await expect(dialog).toBeHidden();
-    await expect(second.getByRole("radio", { name: "Facebook, to review" })).toBeChecked();
-    await expect(second.getByRole("radio", { name: "Instagram, changes asked" })).toBeVisible();
+    await expect(first.getByRole("radio", { name: "Facebook, to review" })).toBeChecked();
+    await expect(first.getByRole("radio", { name: "Instagram, changes asked" })).toBeVisible();
     expect(versionsOf(db.posts[1]).map((v) => [v.platform, v.status])).toEqual([
       ["instagram", "changes"],
       ["facebook", "to_review"],
@@ -562,16 +643,14 @@ test.describe("Review link (client)", () => {
     await expect(card("Small steps")).toContainText("Dana: “Swap the photo for a warmer one”");
     await expect(card("Walk it off").getByTestId("card-status")).toHaveText("To review");
 
-    // Opening it shows the pinned comment, marks it seen; the team replies and resolves it.
+    // Opening it shows the pinned note, marks it seen; the team replies and resolves it.
     await page.getByRole("link", { name: "Hunger was never the problem" }).click();
     const feedback = page.getByRole("region", { name: "Notes" });
     await expect(feedback.getByTestId("client-status")).toHaveText("Approved");
-    // One decision per platform.
     const decisions = feedback.getByTestId("version-decision");
     await expect(decisions).toHaveCount(2);
     await expect(decisions.nth(0)).toContainText(/Instagram\s*Approved by Dana/);
     await expect(decisions.nth(1)).toContainText(/Facebook\s*Approved by Dana/);
-    // Round D: the client's pin is on the phone; the rail numbers its note.
     await expect(
       page
         .getByRole("region", { name: "Preview" })
@@ -579,9 +658,11 @@ test.describe("Review link (client)", () => {
     ).toBeVisible();
     await expect(feedback.getByRole("button", { name: "Show pin 1" })).toBeVisible();
     await expect(feedback.getByTestId("comment")).toContainText("Can the headline be bigger here?");
+    await expect(feedback.getByTestId("comment")).toContainText("Pin · slide 1 · Feed");
     await expect.poll(() => db.reads.map((r) => r.post_id)).toContain("p-1");
 
-    await feedback.getByLabel("Reply to the client").fill("Yes, we'll make it bigger.");
+    // The link has a reviewer now (Round E's prefilled name), so the box is addressed to them.
+    await feedback.getByLabel("Reply to Dana Reyes").fill("Yes, we'll make it bigger.");
     await feedback.getByRole("button", { name: "Send note" }).click();
     await expect(feedback.getByTestId("comment")).toHaveCount(2);
     expect(db.comments.at(-1)).toMatchObject({ author_kind: "team", post_id: "p-1" });
@@ -597,18 +678,18 @@ test.describe("Review link (client)", () => {
     // Client again: the reply is there, the resolved note is tucked away and its pin is gone.
     await client.reload();
     await client.locator("h1").first().waitFor();
-    const again = postArea(client, "Hunger was never the problem");
-    if (isWide(client))
-      await client
-        .getByRole("navigation", { name: "Posts" })
-        .getByRole("button", { name: /Hunger was never the problem/ })
-        .click();
-    await expect(again.getByTestId("comment")).toContainText("Yes, we'll make it bigger.");
-    await expect(again.getByRole("button", { name: "Resolved (1)" })).toBeVisible();
-    await expect(again.getByRole("list", { name: "Resolved comments" })).toBeHidden();
-    await expect(again.getByRole("button", { name: "Pin 1", exact: true })).toHaveCount(0);
-    await again.getByRole("button", { name: "Resolved (1)" }).click();
-    await expect(again.getByRole("list", { name: "Resolved comments" })).toContainText(
+    await posts.getByRole("button", { name: "Previous post" }).click();
+    await expect(
+      first.getByRole("heading", { level: 1, name: "Hunger was never the problem" }),
+    ).toBeVisible();
+    const notes = isWide(client) ? notesOn(client, "Instagram") : client;
+    if (!isWide(client)) await first.getByRole("button", { name: /notes? on Instagram/ }).click();
+    await expect(notes.getByTestId("comment")).toContainText("Yes, we'll make it bigger.");
+    await expect(notes.getByRole("button", { name: "Resolved (1)" })).toBeVisible();
+    await expect(notes.getByRole("list", { name: "Resolved comments" })).toBeHidden();
+    await expect(first.getByRole("button", { name: "Pin 1", exact: true })).toHaveCount(0);
+    await notes.getByRole("button", { name: "Resolved (1)" }).click();
+    await expect(notes.getByRole("list", { name: "Resolved comments" })).toContainText(
       "Can the headline be bigger here?",
     );
     await client.context().close();
@@ -621,11 +702,11 @@ test.describe("Review link (client)", () => {
     const db = freshDb();
     const client = await clientPage(browser, info, db);
     await openAsClient(client);
-    const first = postArea(client, "Hunger was never the problem");
+    const first = postArea(client);
     await first.getByRole("radio", { name: "Facebook, to review" }).click();
     await expect(first.getByRole("button", { name: "Approve Facebook" })).toBeVisible();
     if (isWide(client))
-      await expect(first.getByRole("heading", { name: /Feedback · Facebook/ })).toBeVisible();
+      await expect(first.getByRole("heading", { name: /Notes · Facebook/ })).toBeVisible();
 
     // The team saves a new Facebook caption (the database moves its updated_at).
     const facebook = versionsOf(db.posts[0]).find((v) => v.platform === "facebook")!;
@@ -692,12 +773,10 @@ test.describe("Review link (client)", () => {
     });
     const client = await clientPage(browser, info, db);
     await openAsClient(client);
-    if (isWide(client))
-      await client
-        .getByRole("navigation", { name: "Posts" })
-        .getByRole("button", { name: /LinkedIn banner/ })
-        .click();
-    const item = postArea(client, "LinkedIn banner");
+    const bar = client.getByRole("banner").getByRole("navigation", { name: "Posts" });
+    for (let i = 0; i < 3; i++) await bar.getByRole("button", { name: "Next post" }).click();
+    await expect(bar).toContainText("Post 4 of 4");
+    const item = postArea(client);
     await expect(item.getByText("Profile setup · LinkedIn").first()).toBeVisible();
     await expect(item.getByTestId("new-part")).toBeVisible();
     // One platform: no tabs, no "approve all".
@@ -710,6 +789,7 @@ test.describe("Review link (client)", () => {
       await item.getByRole("radio", { name: "Phone" }).click();
       await expect(item.getByRole("figure", { name: "LinkedIn page, on a phone" })).toBeVisible();
     } else {
+      await expect(item.getByRole("radio", { name: "Phone" })).toBeChecked();
       await item.scrollIntoViewIfNeeded();
       await noSidewaysScroll(client);
       if (isPhone(client)) await tapTargetsOk(client);
@@ -721,6 +801,7 @@ test.describe("Review link (client)", () => {
     await dialog.getByLabel("Your name").fill("Dana");
     await dialog.getByRole("button", { name: "Continue" }).click();
     await expect(client.getByText("Approved. On to the next one.")).toBeVisible();
+    await expect(bar).toContainText("Post 1 of 4");
     expect(versionsOf(db.posts[3])[0]).toMatchObject({
       status: "approved",
       decided_by_name: "Dana",
@@ -739,11 +820,27 @@ test.describe("Review link (client)", () => {
       link({ id: "link-e", share_token: "E".repeat(43), expires_at: "2026-12-01T04:59:00Z" }),
     );
     const client = await clientPage(browser, info, db);
-    for (const token of ["R".repeat(43), "E".repeat(43), "U".repeat(43)]) {
+    // The addresses themselves are pinned by the unit test (page-rules.test.ts).
+    const both = NEW_LINK_CONTACTS.join(",");
+    for (const [token, subject] of [
+      ["R".repeat(43), "New%20review%20link%20please%3A%20OBU%20%C2%B7%20Week%204"],
+      ["E".repeat(43), "New%20review%20link%20please%3A%20OBU%20%C2%B7%20Week%204"],
+      ["U".repeat(43), "New%20review%20link%20please"],
+    ]) {
       await openAsClient(client, token);
       await expect(client.getByRole("heading", { name: "This link has ended" })).toBeVisible();
       await expect(client.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+      // 23i: one email to both of us, the link's name in the subject when we know it.
+      await expect(
+        client.getByRole("link", { name: "Ask Breakthirty for a new link" }),
+      ).toHaveAttribute("href", `mailto:${both}?subject=${subject}`);
+      for (const email of NEW_LINK_CONTACTS) await expect(client.getByText(email)).toBeVisible();
+      // Both logos when the link was real; Breakthirty's alone for a made-up one.
+      if (token !== "U".repeat(43))
+        await expect(client.getByRole("banner")).toContainText("OBU Health");
     }
+    await expect(client.getByRole("banner").getByText("OBU Health")).toHaveCount(0);
+    await openAsClient(client, "R".repeat(43));
     await noSidewaysScroll(client);
     await expect(client).toHaveScreenshot("client-ended.png");
     await client.context().close();
@@ -762,17 +859,74 @@ test.describe("Review link (client)", () => {
     await expect(client.getByRole("heading", { name: "Nothing to review yet" })).toBeVisible();
     await expect(client.getByText("We’ll add posts here soon.")).toBeVisible();
     await expect(
-      client.getByRole("heading", { level: 1, name: /^OBU · Week 4( for OBU Health)?$/ }),
-    ).toBeAttached();
-    await expect(
       client.locator("main").getByText("OBU · Week 4", { exact: true }).last(),
     ).toBeVisible();
-    await expect(client.getByText("Private link · valid until")).toBeVisible();
+    await expect(client.getByRole("img", { name: "Breakthirty" })).toBeVisible();
+    // No intro for an empty link.
+    await expect(client.getByRole("dialog", { name: /is ready for you/ })).toHaveCount(0);
     await expect(client.getByText("Still a draft")).toHaveCount(0);
     await expect(client.getByRole("button", { name: /Approve/ })).toHaveCount(0);
     await expect(client.getByText(/approved/)).toHaveCount(0);
     await noSidewaysScroll(client);
     await expect(client).toHaveScreenshot("client-empty.png");
+    await client.context().close();
+  });
+
+  // Round E (23h): after the last decision, a thank-you with every post's answer; back to the posts from there.
+  test("the last decision shows all done, with each post's answer", async ({ browser }, info) => {
+    const db = freshDb();
+    db.links = [link({ reviewer_name: "Dana" })];
+    const decided = { decided_by_name: "Dana", decided_at: "2026-12-12T10:00:00Z" };
+    for (const v of versionsOf(db.posts[0])) Object.assign(v, { status: "approved", ...decided });
+    Object.assign(versionsOf(db.posts[1])[0], { status: "changes", ...decided });
+    Object.assign(versionsOf(db.posts[1])[1], { status: "approved", ...decided });
+    db.comments = [
+      note("n-1", "p-2", 2, "Warmer photo, please", { ...DOUG, platform: "instagram" }),
+    ];
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    const bar = client.getByRole("banner").getByRole("navigation", { name: "Posts" });
+    // It opens on the one still to review.
+    await expect(bar).toContainText("Post 3 of 3");
+    await expect(postArea(client).getByRole("heading", { level: 1 })).toHaveText("Walk it off");
+    await postArea(client)
+      .getByRole("button", { name: /approve all 2 platforms at once/i })
+      .click();
+    const name = client.getByRole("dialog", { name: "What’s your name?" });
+    await name.getByRole("button", { name: "Continue" }).click();
+    await expect(client.getByText("Every platform approved. That’s every post.")).toBeVisible();
+
+    await expect(
+      client.getByRole("heading", { name: "That’s everything, thank you!" }),
+    ).toBeVisible();
+    await expect(bar).toContainText("All 3 reviewed");
+    await expect(
+      client.getByText(
+        "We’ve got your answers. We’ll fix the one you asked about and send it back to you.",
+      ),
+    ).toBeVisible();
+    const lines = client.locator("main").getByRole("listitem");
+    await expect(lines).toHaveText([
+      /Hunger was never the problem\s*All 2 platforms approved/,
+      /Small steps\s*Changes asked on Instagram · 1 note/,
+      /Walk it off\s*All 2 platforms approved/,
+    ]);
+    await expect(
+      client.getByText(/You can come back to this link any time until \d+ Jan/),
+    ).toBeVisible();
+    await noSidewaysScroll(client);
+    await expect(client).toHaveScreenshot("client-done.png");
+
+    // Coming back to a finished link shows the thank-you first; "Look through them again" goes to post 1.
+    await client.reload();
+    await expect(
+      client.getByRole("heading", { name: "That’s everything, thank you!" }),
+    ).toBeVisible();
+    await client.getByRole("button", { name: "Look through them again" }).click();
+    await expect(bar).toContainText(isWide(client) ? "Post 1 of 3" : "Post 1 of 3 · 2 approved");
+    await expect(postArea(client).getByRole("heading", { level: 1 })).toHaveText(
+      "Hunger was never the problem",
+    );
     await client.context().close();
   });
 
@@ -950,7 +1104,16 @@ test.describe("Review rounds (round C)", () => {
     expect(after.posts.flatMap((p) => p.comments)).toEqual([]);
     expect(JSON.stringify(after)).not.toContain("headline too long");
     await client.locator("h1").first().waitFor();
-    await expect(client.getByText("Small steps").first()).toBeVisible();
+    // Round E: posts now, so the intro first; then one post at a time, the second a "Next post" away.
+    await client.getByRole("button", { name: "Start with post 1" }).click();
+    await client
+      .getByRole("banner")
+      .getByRole("navigation", { name: "Posts" })
+      .getByRole("button", { name: "Next post" })
+      .click();
+    await expect(client.locator("main").getByRole("heading", { level: 1 })).toHaveText(
+      "Small steps",
+    );
     await expect(client.getByText("Is the headline too long?")).toHaveCount(0);
     await expect(client.getByText("Walk it off")).toHaveCount(0);
     await client.context().close();
@@ -1010,16 +1173,24 @@ test.describe("Review rounds (round C)", () => {
     ]);
     expect(sent.some((c) => "hidden_from_client" in c || "round_id" in c)).toBe(false);
 
-    const area = postArea(client, "Hunger was never the problem");
-    if (isWide(client)) await area.getByRole("radio", { name: "Post" }).click();
-    await expect(area.getByTestId("comment")).toHaveCount(1);
-    await expect(area.getByTestId("comment")).toContainText("Remove this line");
-    await expect(area.getByRole("button", { name: "Box 1", exact: true })).toBeVisible();
-    await expect(area.getByTestId("note-box")).toHaveCount(1);
+    const area = postArea(client);
+    // Round E: the notes are on the right (desktop) or in a sheet ("1 note on Instagram", phones and tablets).
+    const notes = isWide(client)
+      ? notesOn(client, "Instagram")
+      : client.getByRole("dialog", { name: "Notes · Instagram" });
+    const showNotes = async () => {
+      if (!isWide(client)) await area.getByRole("button", { name: /notes? on Instagram/ }).click();
+    };
+    // The box shows on the phones it can be on (feed and opened; never the profile).
+    await expect(area.getByRole("button", { name: "Box 1", exact: true }).first()).toBeVisible();
+    await expect(area.getByTestId("note-box").first()).toBeVisible();
+    await showNotes();
+    await expect(notes.getByTestId("comment")).toHaveCount(1);
+    await expect(notes.getByTestId("comment")).toContainText("Remove this line");
     await expect(client.getByText("wait for legal")).toHaveCount(0);
     await expect(client.getByText("check the claim")).toHaveCount(0);
-    await area.getByRole("button", { name: "Earlier rounds (1)" }).click();
-    const earlier = area.getByRole("region", { name: "Round 2" });
+    await notes.getByRole("button", { name: "Earlier rounds (1)" }).click();
+    const earlier = notes.getByRole("region", { name: "Round 2" });
     await expect(earlier).toContainText("Could the logo be smaller?");
     await expect(earlier.getByTestId("reply")).toContainText("Done, it’s smaller now.");
     await expect(earlier.getByRole("button", { name: /Resolve|Reopen/ })).toHaveCount(0);
@@ -1063,7 +1234,8 @@ test.describe("Review rounds (round C)", () => {
     await expect(page).toHaveScreenshot("notes-rail.png");
     await client.reload();
     await client.locator("h1").first().waitFor();
-    await expect(area.getByTestId("reply")).toContainText("We’ll take it out.");
+    await showNotes();
+    await expect(notes.getByTestId("reply")).toContainText("We’ll take it out.");
 
     // Hide it from Doug: the note and its reply are gone for him.
     await n4.getByRole("button", { name: "Hide from Doug" }).click();
@@ -1077,7 +1249,8 @@ test.describe("Review rounds (round C)", () => {
     await client.locator("h1").first().waitFor();
     await expect(client.getByText("Remove this line")).toHaveCount(0);
     await expect(client.getByText("We’ll take it out.")).toHaveCount(0);
-    await expect(area.getByText("No comments in this round yet.")).toBeVisible();
+    await showNotes();
+    await expect(notes.getByText("No comments in this round yet.")).toBeVisible();
     await client.context().close();
   });
 
@@ -1229,43 +1402,75 @@ test.describe("Review rounds (round C)", () => {
       expect(db.comments[1]).toMatchObject({ pin_x: 54, pin_y: 48, box_w: null, view: "opened" });
     }
 
-    // The client draws one too (a pin on phones); it's saved with its platform, view and box.
+    // Round E: the client draws on the phones too (a pin on phones); saved with its platform, view and box.
     const client = await clientPage(browser, info, db);
     await openAsClient(client);
-    const first = postArea(client, "Hunger was never the problem");
-    if (isWide(client)) await first.getByRole("radio", { name: "Post" }).click();
+    const first = postArea(client);
     // The team's hidden note isn't there.
     await expect(client.getByText("Can the bowl be a bit brighter?")).toHaveCount(0);
-    const cm = first.getByRole("button", { name: "Leave a note on the post" });
-    await cm.scrollIntoViewIfNeeded();
-    const cb = (await cm.boundingBox())!;
-    if (phone) await cm.tap({ position: { x: cb.width * 0.6, y: cb.height * 0.6 } });
-    else {
+    const drag = async (target: ReturnType<Page["getByRole"]>) => {
+      const cb = (await target.boundingBox())!;
       await client.mouse.move(cb.x + cb.width * 0.6, cb.y + cb.height * 0.6);
       await client.mouse.down();
       await client.mouse.move(cb.x + cb.width * 0.9, cb.y + cb.height * 0.8, { steps: 6 });
       await client.mouse.up();
-    }
-    await expect(first.getByText(phone ? "Pinned on the post" : "Box on the post")).toBeVisible();
-    await first.getByLabel("Leave a comment").fill("Brighter, please");
-    await first.getByRole("button", { name: "Send comment" }).click();
+    };
     const ask = client.getByRole("dialog", { name: "What’s your name?" });
-    await ask.getByLabel("Your name").fill("Doug");
-    await ask.getByRole("button", { name: "Continue" }).click();
+    let view = "feed";
+    if (isWide(client)) {
+      // 23f: open "Opened" big (its button, for keyboards); the arrow keys switch views.
+      await first.getByRole("button", { name: "Open “Opened” big" }).focus();
+      await client.keyboard.press("Enter");
+      const big = client.getByRole("dialog", { name: /^Instagram, / });
+      await expect(big.getByRole("radio", { name: "Opened" })).toBeChecked();
+      await expect(big).toContainText("Esc to close · arrow keys switch views");
+      await client.keyboard.press("ArrowLeft");
+      await expect(big.getByRole("radio", { name: "On the profile" })).toBeChecked();
+      await expect(big.getByRole("button", { name: "Leave a note on the post" })).toHaveCount(0);
+      await client.keyboard.press("ArrowRight");
+      await expect(big.getByRole("radio", { name: "Opened" })).toBeChecked();
+      // The team's keyboard pin (shown to the client) is there.
+      await expect(big.getByRole("button", { name: "Pin 1", exact: true })).toBeVisible();
+      // Drag a box: the note opens beside it. Esc drops the box first, then closes.
+      const target = big.getByRole("button", { name: "Leave a note on the post" });
+      await drag(target);
+      const pop = big.getByRole("form", { name: "New note" });
+      await expect(pop).toContainText("2New note on this area");
+      await client.keyboard.press("Escape");
+      await expect(pop).toHaveCount(0);
+      await expect(big).toBeVisible();
+      await drag(target);
+      await pop.getByRole("textbox", { name: "New note" }).fill("Brighter, please");
+      await pop.getByRole("button", { name: "Add note" }).click();
+      await ask.getByLabel("Your name").fill("Doug");
+      await ask.getByRole("button", { name: "Continue" }).click();
+      await expect(big.getByRole("button", { name: "Box 2", exact: true })).toBeVisible();
+      await client.keyboard.press("Escape");
+      await expect(big).toBeHidden();
+      view = "opened";
+    } else {
+      // 23j / 23k: on the post itself; the note sheet opens right there.
+      const cm = first.getByRole("button", { name: "Leave a note on the post" });
+      await cm.scrollIntoViewIfNeeded();
+      const cb = (await cm.boundingBox())!;
+      if (phone) await cm.tap({ position: { x: cb.width * 0.6, y: cb.height * 0.6 } });
+      else await drag(cm);
+      const sheet = client.getByRole("dialog", { name: /^Note \d on Instagram/ });
+      await sheet.getByRole("textbox", { name: "Your note" }).fill("Brighter, please");
+      await sheet.getByRole("button", { name: "Add note" }).click();
+      await ask.getByLabel("Your name").fill("Doug");
+      await ask.getByRole("button", { name: "Continue" }).click();
+    }
     await expect.poll(() => db.comments.length).toBe(phone ? 2 : 3);
     const fromClient = db.comments.at(-1)!;
     expect(fromClient).toMatchObject({
       body: "Brighter, please",
       platform: "instagram",
-      view: "post",
+      view,
       round_id: "link-4:r2",
     });
     if (phone) expect(fromClient.box_w).toBeNull();
     else expect(Number(fromClient.box_w)).toBeCloseTo(30, 0);
-    // Numbered after the team's keyboard pin (shown: not hidden) on desktop and tablet.
-    await expect(
-      first.getByRole("button", { name: phone ? "Pin 1" : "Box 2", exact: true }),
-    ).toBeVisible();
     await client.context().close();
   });
 });

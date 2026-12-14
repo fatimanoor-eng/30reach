@@ -232,3 +232,13 @@ describe("checkCopy (card check note, Slice 17e)", () => {
     expect(checkCopy(base)).toBeNull();
   });
 });
+
+describe("fitWordmark (Round E)", () => {
+  it("fits inside 640 × 96, keeps the shape, never enlarges", async () => {
+    const { fitWordmark } = await import("./client-rules");
+    expect(fitWordmark(1280, 192)).toEqual({ width: 640, height: 96 });
+    expect(fitWordmark(2000, 200)).toEqual({ width: 640, height: 64 });
+    expect(fitWordmark(300, 300)).toEqual({ width: 96, height: 96 });
+    expect(fitWordmark(200, 40)).toEqual({ width: 200, height: 40 });
+  });
+});

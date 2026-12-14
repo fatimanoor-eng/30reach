@@ -162,9 +162,35 @@ test("Edit brand: name, website taken by another client, colour, bio", async ({ 
   await bio.fill("x".repeat(160));
   await expect(bio).toHaveValue("x".repeat(150));
   await bio.fill("  GLP-1 care that fits your life.  ");
+  // Round E: the wide logo for the client's review page. An SVG is kept as it is, stored in client-logos.
+  const uploads: string[] = [];
+  await page.route("**/storage/v1/object/client-logos/**", (r) => {
+    uploads.push(new URL(r.request().url()).pathname);
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ Key: "client-logos/x" }),
+    });
+  });
+  await expect(
+    drawer.getByText("Optional. Shown at the top of the client’s review page."),
+  ).toBeVisible();
+  await drawer.getByLabel("Add wide logo").setInputFiles({
+    name: "obu-wordmark.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="24"><rect width="120" height="24"/></svg>',
+    ),
+  });
+  await expect(drawer.getByRole("img", { name: "Wide logo" })).toBeVisible();
+  await expect(drawer.getByText("Change wide logo")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Remove the wide logo" })).toBeVisible();
   await drawer.getByRole("button", { name: "Save" }).click();
   await expect(drawer).toBeHidden();
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0]).toMatch(/\/client-logos\/client-1\/wordmark-\d+\.svg$/);
   expect(calls.find((c) => c.method === "PATCH")?.body).toMatchObject({
+    wordmark_path: expect.stringMatching(/^client-1\/wordmark-\d+\.svg$/),
     name: "OBU Health Co",
     bio: "GLP-1 care that fits your life.",
     website: "https://obuhealth.com",

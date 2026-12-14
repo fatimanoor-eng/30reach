@@ -191,9 +191,15 @@ export function InstagramProfile({ media, others, format }: ViewProps) {
             <Menu size={22} />
           </span>
         </div>
-        <div className="flex items-center gap-4 px-3 pt-1">
-          <BrandAvatar who={who} className="size-18" ring />
-          <div aria-hidden="true" className="flex flex-1 justify-around">
+        {/* Round E: the stage's phones can be ~230 px wide; the avatar shrinks with the row so the counts fit. */}
+        <div className="flex items-center gap-2.5 px-3 pt-1">
+          <BrandAvatar
+            who={who}
+            className="aspect-square w-full"
+            ring
+            ringClassName="w-[26%] max-w-19"
+          />
+          <div aria-hidden="true" className="flex min-w-0 flex-1 justify-between gap-1 pl-1">
             <Stat label="posts" />
             <Stat label="followers" />
             <Stat label="following" />

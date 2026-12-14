@@ -12,7 +12,14 @@ import { BIO_MAX, normaliseWebsite, siteHost } from "../../lib/client-rules";
 import { COUNTRIES, countryName, LANGUAGES, languageName } from "../../lib/countries";
 import { useClients } from "../../lib/useClient";
 import { isSiteTaken, siteOwner } from "../../lib/site-match";
-import { clientForSite, type ClientDetails, uploadLogo, useUpdateClient } from "./clients-api";
+import {
+  clientForSite,
+  type ClientDetails,
+  uploadLogo,
+  uploadWordmark,
+  useLogoUrl,
+  useUpdateClient,
+} from "./clients-api";
 import { SiteTakenNote, type ClientOwner } from "./DuplicateNotes";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -46,13 +53,20 @@ export function EditBrandDrawer({
   const [color, setColor] = useState(client.brand_color ?? "");
   const [logo, setLogo] = useState<{ file: File; url: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
+  // Round E: the wide logo for the client's review page (optional).
+  const [wordmark, setWordmark] = useState<{ file: File; url: string } | null>(null);
+  const [removeWordmark, setRemoveWordmark] = useState(false);
+  const savedWordmark = useLogoUrl(removeWordmark ? null : client.wordmark_path);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const descId = useId();
   const bioId = useId();
   const fileId = useId();
+  const wordmarkId = useId();
+  const wordmarkHint = useId();
 
   useEffect(() => () => (logo ? URL.revokeObjectURL(logo.url) : undefined), [logo]);
+  useEffect(() => () => (wordmark ? URL.revokeObjectURL(wordmark.url) : undefined), [wordmark]);
 
   const host = siteHost(website);
   const websiteError = website.trim() && !host ? "That doesn’t look like a website address." : null;
@@ -71,6 +85,8 @@ export function EditBrandDrawer({
     try {
       let logo_path = removeLogo ? null : client.logo_path;
       if (logo) logo_path = await uploadLogo(client.id, logo.file);
+      let wordmark_path = removeWordmark ? null : client.wordmark_path;
+      if (wordmark) wordmark_path = await uploadWordmark(client.id, wordmark.file);
       await update.mutateAsync({
         name: name.trim().slice(0, 80),
         short_name: shortNameValue(shortName, name),
@@ -83,6 +99,7 @@ export function EditBrandDrawer({
         industry: industry.trim() || null,
         brand_color: color.trim() ? color.trim().toUpperCase() : null,
         logo_path,
+        wordmark_path,
       });
       onClose();
     } catch (e) {
@@ -92,7 +109,7 @@ export function EditBrandDrawer({
       if (owner && host) return setFresh({ host, owner });
       setError(
         e instanceof Error && e.message === "too_big"
-          ? "That SVG is over 200 KB. Try a smaller file or a PNG."
+          ? "That logo is over 200 KB. Try a smaller file or a PNG."
           : "Couldn’t save. Please try again.",
       );
     }
@@ -166,6 +183,63 @@ export function EditBrandDrawer({
             </button>
           )}
           {client.website && !logo && <FetchLogoButton clientId={client.id} />}
+        </div>
+
+        <div>
+          <p className="mb-2 ui-label text-muted">Wide logo</p>
+          <div className="flex flex-wrap items-center gap-3">
+            {wordmark || savedWordmark.data ? (
+              <span className="inline-flex h-11 max-w-50 items-center rounded-control border border-line bg-white px-2.5">
+                <img
+                  src={wordmark?.url ?? savedWordmark.data}
+                  alt="Wide logo"
+                  className="h-6 w-auto max-w-full object-contain"
+                />
+              </span>
+            ) : null}
+            <label
+              htmlFor={wordmarkId}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-control border border-line px-3 text-body-sm font-medium hover:bg-soft md:min-h-10"
+            >
+              <ImagePlus size={16} aria-hidden="true" />
+              {(client.wordmark_path && !removeWordmark) || wordmark
+                ? "Change wide logo"
+                : "Add wide logo"}
+            </label>
+            <input
+              id={wordmarkId}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              aria-describedby={wordmarkHint}
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  setWordmark({ file, url: URL.createObjectURL(file) });
+                  setRemoveWordmark(false);
+                }
+                e.target.value = "";
+              }}
+            />
+            {((client.wordmark_path && !removeWordmark) || wordmark) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWordmark(null);
+                  setRemoveWordmark(true);
+                }}
+                className="inline-flex min-h-11 items-center gap-1.5 text-small text-muted hover:text-ink md:min-h-8"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                Remove
+                <span className="sr-only"> the wide logo</span>
+              </button>
+            )}
+          </div>
+          <p id={wordmarkHint} className="mt-1.5 text-small text-muted">
+            Optional. Shown at the top of the client’s review page. Without one, it shows the logo
+            and name.
+          </p>
         </div>
 
         <TextField

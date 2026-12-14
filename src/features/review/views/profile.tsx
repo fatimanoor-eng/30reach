@@ -52,7 +52,7 @@ export function Stat({
   return (
     <span className={`flex flex-col gap-1 ${center ? "items-center" : ""}`}>
       <Placeholder className="h-3 w-8" />
-      <span className="text-phone text-muted">{label}</span>
+      <span className="text-phone whitespace-nowrap text-muted">{label}</span>
     </span>
   );
 }

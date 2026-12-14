@@ -5,7 +5,8 @@
 // indicator, and a screen that scrolls with no visible scrollbar. Full-screen views (`bleed`) run under the status
 // bar, as on a real phone.
 import { Image as ImageIcon, Wifi } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
+import { BarePhone } from "./phone-context";
 import { initialsFor } from "../../lib/auth/domain";
 import type { Identity, PreviewMedia } from "./identity";
 
@@ -13,19 +14,22 @@ const SIZE = { xs: "size-6", sm: "size-8", lg: "size-20" } as const;
 
 /**
  * The client's logo (or initials) as the account picture. `className` sets the size (e.g. "size-8.5");
- * `ring`: Instagram's story ring; `square`: LinkedIn's company logo.
+ * `ring`: Instagram's story ring; `square`: LinkedIn's company logo. `ringClassName` sizes the ring instead (the
+ * picture then fills it), e.g. a share of the row on the narrower stage phones (Round E).
  */
 export function BrandAvatar({
   who,
   size = "sm",
   className,
   ring = false,
+  ringClassName,
   square = false,
 }: {
   who: Identity;
   size?: keyof typeof SIZE;
   className?: string;
   ring?: boolean;
+  ringClassName?: string;
   square?: boolean;
 }) {
   const box = className ?? SIZE[size];
@@ -46,8 +50,14 @@ export function BrandAvatar({
     </span>
   );
   return ring ? (
-    <span className="inline-flex shrink-0 rounded-full bg-gradient-to-tr from-flash via-pop to-blue p-0.5">
-      <span className="inline-flex rounded-full bg-surface p-0.5">{img}</span>
+    <span
+      className={`inline-flex shrink-0 rounded-full bg-gradient-to-tr from-flash via-pop to-blue p-0.5 ${ringClassName ?? ""}`}
+    >
+      <span
+        className={`inline-flex rounded-full bg-surface p-0.5 ${ringClassName ? "w-full" : ""}`}
+      >
+        {img}
+      </span>
     </span>
   ) : (
     img
@@ -138,6 +148,24 @@ export function PhoneFrame({
   bottom?: ReactNode;
   children: ReactNode;
 }) {
+  const bare = useContext(BarePhone);
+  // Round E (23j): on the client's phone layout the screen is shown on its own: no bezel, status bar or tab bar.
+  if (bare)
+    return (
+      <figure
+        aria-label={label}
+        className={`relative mx-auto aspect-[30/65] w-full overflow-hidden rounded-card border border-line ${
+          dark ? "bg-ink text-white" : "bg-surface text-ink"
+        }`}
+      >
+        <div
+          data-testid="phone-screen"
+          className="relative size-full [scrollbar-width:none] overflow-y-auto overscroll-contain [&::-webkit-scrollbar]:hidden"
+        >
+          {children}
+        </div>
+      </figure>
+    );
   return (
     <figure
       aria-label={label}

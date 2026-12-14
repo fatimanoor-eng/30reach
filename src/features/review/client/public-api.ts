@@ -75,11 +75,14 @@ export type PublicPost = {
 };
 
 export type PublicReview = {
-  link: { name: string; expires_at: string };
+  /** Round E: the reviewer's name the team set ("Hi Doug"), or null. */
+  link: { name: string; expires_at: string; reviewer_name?: string | null };
   client: {
     name: string;
     handles: Partial<Record<ReviewPlatform, string>>;
     logo: string | null;
+    /** Round E: the wide logo for the top bar (null: square logo + name). */
+    wordmark?: string | null;
     website: string | null;
     /** Round D: the client's bio (null: none). */
     bio?: string | null;
@@ -87,9 +90,15 @@ export type PublicReview = {
   posts: PublicPost[];
 };
 
+/** Round E (23i): what an ended link still says about itself (nothing for a token that never existed). */
+export type EndedLink = {
+  linkName: string | null;
+  client: { name: string; logo: string | null; wordmark: string | null } | null;
+};
+
 /** The link was revoked, has expired or never existed. */
 export class LinkEnded extends Error {
-  constructor() {
+  constructor(readonly link: EndedLink = { linkName: null, client: null }) {
     super("This link has ended.");
   }
 }
@@ -122,8 +131,23 @@ const tidy = (c: PublicComment): PublicComment => ({
 async function call<T>(body: Record<string, unknown>): Promise<T> {
   const res = await callFunction<T>("review-public", body);
   if (res.ok) return res.data;
-  const code = (res.data as { error?: string } | null)?.error;
-  if (code === "link_ended") throw new LinkEnded();
+  const answer = res.data as {
+    error?: string;
+    link?: { name?: string };
+    client?: { name?: string; logo?: string | null; wordmark?: string | null };
+  } | null;
+  const code = answer?.error;
+  if (code === "link_ended")
+    throw new LinkEnded({
+      linkName: answer?.link?.name ?? null,
+      client: answer?.client
+        ? {
+            name: answer.client.name ?? "",
+            logo: answer.client.logo ?? null,
+            wordmark: answer.client.wordmark ?? null,
+          }
+        : null,
+    });
   if (code === "slow_down")
     throw new PublicError("That’s a lot of comments at once. Wait a minute, then send it again.");
   if (code === "stale") throw new Stale();

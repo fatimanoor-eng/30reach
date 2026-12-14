@@ -2,7 +2,8 @@
 // /r/{token}, with no login. Clients never touch the tables; this function (service role) checks the token first.
 //
 // POST { action: "load", token, opened?, name?, preview? } →
-//   200 { link: { name, expires_at }, client: { name, handles, logo, website, bio }, posts: [...] }
+//   200 { link: { name, expires_at, reviewer_name }, client: { name, handles, logo, wordmark, website, bio },
+//         posts: [...] }
 //       Only this link's posts that are in review, with their comments; files as signed URLs (1 hour), never
 //       their storage paths.
 //       Round A (14 Dec 2026): `opened: true` (the page's first load, not its hourly reload) records
@@ -30,6 +31,8 @@
 //   400 { error: "bad_request", field }   a field is missing, too long or not the right kind; a platform the post
 //                                         doesn't have (field "platform")
 //   404 { error: "link_ended" }           no such token, revoked or expired (the same answer for all three)
+//       Round E (15 Dec 2026): `load` on a revoked or expired link also sends { link: { name }, client: { name,
+//       logo, wordmark } } for the 23i page (both logos, "New review link please: Week 4"). Never posts or notes.
 //   404 { error: "post_not_found" }       the post isn't on this link (or isn't in review)
 //   409 { error: "stale" }                the team changed the version (or it was decided) since the page loaded
 //   429 { error: "slow_down" }            more than 10 client comments on this link in the last minute
@@ -81,14 +84,33 @@ type PostRow = {
 
 const ended = () => json({ error: "link_ended" }, 404);
 
-async function openLink(admin: SupabaseClient, token: string): Promise<LinkRow | null> {
+/** The link with this token (open or not), or null when there is none. */
+async function findLink(admin: SupabaseClient, token: string) {
   const { data } = await admin
     .from("review_links")
-    .select("id, client_id, name, expires_at, revoked_at, current_round_id")
+    .select("id, client_id, name, expires_at, revoked_at, current_round_id, reviewer_name")
     .eq("share_token", token)
     .maybeSingle();
-  const link = (data ?? null) as LinkRow | null;
-  return linkOpen(link) ? link : null;
+  return (data ?? null) as (LinkRow & { reviewer_name?: string | null }) | null;
+}
+
+/**
+ * Round E (23i): an ended link's page shows both logos and asks for a new link by name, so `load` on a revoked or
+ * expired link also sends the link's name and the client's name and logos. Nothing else (no posts, no notes, no
+ * dates). A token that never existed gets the bare answer.
+ */
+async function endedLoad(admin: SupabaseClient, link: LinkRow) {
+  const brand = await clientBrand(admin, link.client_id).catch(() => null);
+  return json(
+    {
+      error: "link_ended",
+      link: { name: link.name },
+      ...(brand
+        ? { client: { name: brand.name, logo: brand.logo, wordmark: brand.wordmark } }
+        : {}),
+    },
+    404,
+  );
 }
 
 /** A post on this link that the client may see (in review and sent), with its versions, or null. */
@@ -151,25 +173,68 @@ async function signed(admin: SupabaseClient, bucket: string, paths: string[]) {
   return out;
 }
 
-async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
-  const [client, platforms, logos, posts] = await Promise.all([
+/**
+ * The client's name, website, bio and logos as the page shows them: the square logo (the brand's first logo, else
+ * the client's own) and, Round E, the wide logo (wordmark), both as signed URLs.
+ */
+async function clientBrand(admin: SupabaseClient, clientId: string) {
+  const [client, logos] = await Promise.all([
     admin
       .from("clients")
-      .select("name, short_name, website, logo_path, bio")
-      .eq("id", link.client_id)
+      .select("name, short_name, website, logo_path, wordmark_path, bio")
+      .eq("id", clientId)
       .maybeSingle(),
-    admin
-      .from("client_platforms")
-      .select("platform, account_handle")
-      .eq("client_id", link.client_id),
     admin
       .from("brand_assets")
       .select("bucket, path")
-      .eq("client_id", link.client_id)
+      .eq("client_id", clientId)
       .eq("kind", "logo")
       .order("position")
       .order("created_at")
       .limit(1),
+  ]);
+  const c = (client.data ?? {}) as {
+    name?: string;
+    short_name?: string | null;
+    website?: string | null;
+    logo_path?: string | null;
+    wordmark_path?: string | null;
+    bio?: string | null;
+  };
+  const brandLogo = ((logos.data ?? []) as { bucket: string; path: string }[])[0];
+  const logoBucket = brandLogo?.bucket ?? (c.logo_path ? "client-logos" : null);
+  const logoPath = brandLogo?.path ?? c.logo_path ?? null;
+  const [logo, wordmark] = await Promise.all([
+    logoBucket && logoPath
+      ? signed(admin, logoBucket, [logoPath]).then((m) => m.get(logoPath) ?? null)
+      : null,
+    c.wordmark_path
+      ? signed(admin, "client-logos", [c.wordmark_path]).then(
+          (m) => m.get(c.wordmark_path!) ?? null,
+        )
+      : null,
+  ]);
+  return {
+    name: c.short_name?.trim() || c.name || "",
+    logo,
+    wordmark,
+    website: c.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") || null,
+    // Round D: the bio for the profile previews (cut per platform in the page).
+    bio: c.bio?.trim() || null,
+  };
+}
+
+async function load(
+  admin: SupabaseClient,
+  link: LinkRow & { reviewer_name?: string | null },
+  rounds: RoundRow[],
+) {
+  const [brand, platforms, posts] = await Promise.all([
+    clientBrand(admin, link.client_id),
+    admin
+      .from("client_platforms")
+      .select("platform, account_handle")
+      .eq("client_id", link.client_id),
     admin
       .from("review_posts")
       .select(POST_COLUMNS)
@@ -210,21 +275,6 @@ async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
     ]),
   );
 
-  const c = (client.data ?? {}) as {
-    name?: string;
-    short_name?: string | null;
-    website?: string | null;
-    logo_path?: string | null;
-    bio?: string | null;
-  };
-  const brandLogo = ((logos.data ?? []) as { bucket: string; path: string }[])[0];
-  const logoBucket = brandLogo?.bucket ?? (c.logo_path ? "client-logos" : null);
-  const logoPath = brandLogo?.path ?? c.logo_path ?? null;
-  const logo =
-    logoBucket && logoPath
-      ? ((await signed(admin, logoBucket, [logoPath])).get(logoPath) ?? null)
-      : null;
-
   const handles: Record<string, string> = {};
   for (const row of (platforms.data ?? []) as {
     platform: string;
@@ -235,15 +285,13 @@ async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
   }
 
   return {
-    link: { name: link.name, expires_at: link.expires_at },
-    client: {
-      name: c.short_name?.trim() || c.name || "",
-      handles,
-      logo,
-      website: c.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") || null,
-      // Round D: the bio for the profile previews (cut per platform in the page).
-      bio: c.bio?.trim() || null,
+    // Round E: the reviewer's name ("Hi Doug", the initials in the top bar), set by the team.
+    link: {
+      name: link.name,
+      expires_at: link.expires_at,
+      reviewer_name: link.reviewer_name?.trim() || null,
     },
+    client: { ...brand, handles },
     posts: rows.map((p) => {
       const { own, thread, ...fromVersions } = postFromVersions(p.versions ?? []);
       return {
@@ -331,8 +379,10 @@ export default {
     const admin = ctx.supabaseAdmin;
 
     try {
-      const link = await openLink(admin, parsed.token);
-      if (!link) return ended();
+      const found = await findLink(admin, parsed.token);
+      if (!found) return ended();
+      if (!linkOpen(found)) return parsed.action === "load" ? endedLoad(admin, found) : ended();
+      const link = found;
       const rounds = await linkRounds(admin, link);
       if (parsed.action === "load") {
         const [body] = await Promise.all([

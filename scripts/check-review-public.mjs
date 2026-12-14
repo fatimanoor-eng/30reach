@@ -31,6 +31,10 @@
  * unknown view are refused (400).
  * 15 Dec fix: the decide checks run in a client round; in Round 1 a "changes" with a note must answer 404 with
  * nothing saved, and refused calls are compared with what the database held before.
+ *
+ * Round E (15 Dec 2026): load also sends link.reviewer_name and client.wordmark; the throwaway Round C link is then
+ * revoked, and load must answer 404 link_ended with only the link's name and the client's brand (no posts), while a
+ * comment on it is refused with no name.
  */
 const URL_ = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -463,6 +467,15 @@ async function checkRounds() {
         ? `bio: ${sent.bio === null ? "null (none set)" : `${sent.bio.length} characters`}`
         : "NO bio key — redeploy review-public",
     );
+    // Round E: the page's top bar and name prompt need the reviewer's name and the client's wide logo (null if none).
+    const linkSent = load.body?.link ?? {};
+    report(
+      "reviewer_name" in linkSent && "wordmark" in sent,
+      "reviewer name and wide logo are sent",
+      "reviewer_name" in linkSent && "wordmark" in sent
+        ? `reviewer_name: ${linkSent.reviewer_name === null ? "null" : "set"}, wordmark: ${sent.wordmark === null ? "null (none set)" : "a signed URL"}`
+        : "MISSING reviewer_name or wordmark — redeploy review-public",
+    );
     const notes = load.body?.posts?.find((p) => p.id === sentId)?.comments ?? [];
     report(
       notes.map((n) => n.body).join() === "shown",
@@ -511,6 +524,32 @@ async function checkRounds() {
       view.status === 400 && view.body?.field === "view",
       "an unknown view is refused",
       `HTTP ${view.status} ${short(view.body)}`,
+    );
+
+    // Round E (23i): once revoked, load says which link ended and whose it was, and nothing else; any other action
+    // on it is refused as before, with no name.
+    await admin("PATCH", `review_links?id=eq.${linkId}`, { revoked_at: new Date().toISOString() });
+    const ended = await publicFn({ action: "load", token });
+    const keys = Object.keys(ended.body ?? {})
+      .sort()
+      .join(",");
+    report(
+      ended.status === 404 &&
+        ended.body?.error === "link_ended" &&
+        ended.body?.link?.name === link.name &&
+        typeof ended.body?.client?.name === "string" &&
+        keys === "client,error,link" &&
+        Object.keys(ended.body.link).join() === "name",
+      "an ended link: its name, no posts",
+      `HTTP ${ended.status}; keys ${keys}; link ${ended.body?.link ? Object.keys(ended.body.link).join() : "none"}`,
+    );
+    const endedComment = await comment({});
+    report(
+      endedComment.status === 404 &&
+        endedComment.body?.error === "link_ended" &&
+        !("link" in (endedComment.body ?? {})),
+      "an ended link: comment refused",
+      `HTTP ${endedComment.status} ${short(endedComment.body)}`,
     );
   } catch (err) {
     report(false, "rounds", err.message);

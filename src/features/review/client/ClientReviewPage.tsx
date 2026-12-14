@@ -1,17 +1,21 @@
-// The client's review link, /r/{token} (Review Part 2, Figma 22a / 22b / 22c, 11 Dec 2026). No login: the token
-// in the address is the key, checked by the review-public Edge Function on every call.
-//   Desktop (≥ 1200 px, 22a / 22c): the link's posts on the left ("3 of 12 approved"), the post in the middle
-//   (platform tabs, Post / On a phone / Profile grid), Feedback on the right.
-//   Phone and tablet (22b): one post after another, each with its comments and Approve / Ask for changes,
-//   centred at ~560 px on a tablet.
-// The client's name is asked once (the first comment or decision) and kept in this browser. Media are signed
-// URLs that last an hour: the page loads again every 50 minutes, and at once when a file fails to load.
-// Round B2 (14 Dec 2026): decisions are per platform; after one, the page goes to the post's next platform still to
-// review, else the next post. Profile setup items ("Profile setup · LinkedIn") sit in the list with the posts.
-import { Lock } from "lucide-react";
+// The client's review link, /r/{token}. No login: the token in the address is the key, checked by the review-public
+// Edge Function on every call.
+// Review v2, Round E (15 Dec 2026, Figma 23c–23k), the client page redesign:
+//   Top bar   "breakthirty × obu.health", "Week 4 · 28 Dec to 3 Jan" / "Post 1 of 4" with prev / next and a segment
+//             per post, "Private link · until 8 Jan" and the reviewer (TopBar.tsx).
+//   Intro     23g, once per link on this device (Screens.tsx).
+//   Computer  (≥ 1200 px, 23c / 23d) the posts as a thumbnail rail, the post with its phones side by side and the
+//             decision beside its title, the notes on the right; any phone opens big (23f, PhoneGallery.tsx).
+//   Phone and tablet (23j / 23k) one post at a time, Approve pinned at the bottom, a tap opens a note sheet
+//             (MobileReview.tsx). Tablets get the same layout, centred.
+//   All done  23h after the last decision (and when the client comes back to a link they've finished).
+//   Ended     23i: both logos, Blip, and one email to ask for a new link.
+// After a decision the page goes to the post's next platform still to review, else the next post still to review,
+// else All done. The client's name is asked once (their first note or decision) and kept in this browser; the
+// reviewer's name the team set fills it in. Media are signed URLs that last an hour: the page loads again every 50
+// minutes, and at once when a file fails to load.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { Avatar } from "../../../components/Avatar";
 import { Card } from "../../../components/Card";
 import { EmptyState } from "../../../components/EmptyState";
 import { LoadError } from "../../../components/LoadError";
@@ -20,25 +24,30 @@ import { SkeletonCard } from "../../../components/Skeleton";
 import { TextField } from "../../../components/TextField";
 import { ToastProvider } from "../../../components/ToastProvider";
 import { useToast } from "../../../components/toast-context";
-import { initialsFor } from "../../../lib/auth/domain";
 import { MQ_DESKTOP_UP, useMediaQuery } from "../../../lib/useMediaQuery";
 import { type IdentityFor, IdentityContext, identityFrom, type PreviewMedia } from "../identity";
-import { PLATFORM_LOGO } from "../PlatformChips";
-import { profileLine } from "../profile-rules";
-import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "../review-rules";
-import {
-  approvedProgress,
-  cleanName,
-  NAME_KEY,
-  postsLine,
-  postTitle,
-  validUntil,
-  weekdayDay,
-} from "../review-share";
+import type { PreviewView } from "../review-formats";
+import type { ReviewPlatform } from "../review-rules";
+import { cleanName, NAME_KEY } from "../review-share";
 import { decidedToast, type NextStep, nextStep, withDecision } from "./decide-rules";
-import { MediaView } from "../PhoneFrame";
-import { PostReview, StatusPill } from "./PostReview";
+import { MobileReview } from "./MobileReview";
+import {
+  allReviewed,
+  introSeen,
+  markIntroSeen,
+  nextToReview,
+  startPost,
+  toneOf,
+  weekLine,
+} from "./page-rules";
+import { NotesPanel } from "./parts";
+import { PhoneGallery } from "./PhoneGallery";
+import { PostRail, PostStage } from "./PostStage";
 import { LinkEnded, type PublicPost, type PublicReview, usePublicReview } from "./public-api";
+import { AllDone, EndedPage, IntroDialog } from "./Screens";
+import { ClientTopBar } from "./TopBar";
+import { usePostReview } from "./use-post-review";
+import { previewViews } from "../review-formats";
 
 export function ClientReviewPage() {
   return (
@@ -59,6 +68,7 @@ const readName = () => {
 function ClientReview() {
   const { token = "" } = useParams();
   const [search] = useSearchParams();
+  const wide = useMediaQuery(MQ_DESKTOP_UP);
   // Read once: the name the client gave on this device; "?preview=1" from the team's Preview as client.
   const [opening] = useState(() => ({ name: readName(), preview: search.get("preview") === "1" }));
   const review = usePublicReview(token, opening);
@@ -80,46 +90,52 @@ function ClientReview() {
     }
   };
 
-  if (review.error instanceof LinkEnded) return <Ended />;
+  if (review.error instanceof LinkEnded)
+    return <EndedPage link={review.error.link} phone={!wide} />;
   if (review.isError && !review.data)
     return (
-      <Shell>
+      <div className="min-h-dvh bg-bg text-ink">
+        <ClientTopBar client={null} progress={null} expiresAt={null} you={null} phone={!wide} />
         <div className="mx-auto max-w-140 px-4 py-16">
           <LoadError title="Couldn’t load the posts" onRetry={() => void review.refetch()} />
         </div>
-      </Shell>
+      </div>
     );
   if (!review.data)
     return (
-      <Shell>
+      <div className="min-h-dvh bg-bg text-ink">
+        <ClientTopBar client={null} progress={null} expiresAt={null} you={null} phone={!wide} />
         <div
           aria-busy="true"
           aria-label="Loading the posts"
-          className="mx-auto grid max-w-360 gap-6 px-4 py-8 xl:grid-cols-[22.5rem_1fr_21.25rem] xl:px-8"
+          className="mx-auto grid max-w-360 gap-6 px-4 py-6 xl:grid-cols-[4.5rem_1fr_21.25rem] xl:px-6"
         >
-          <SkeletonCard className="h-120" />
-          <SkeletonCard className="h-160" />
           <SkeletonCard className="hidden h-80 xl:block" />
+          <SkeletonCard className="h-160" />
+          <SkeletonCard className="hidden h-120 xl:block" />
         </div>
-      </Shell>
+      </div>
     );
   return (
     <div onErrorCapture={onMediaError}>
-      <Loaded token={token} data={review.data} />
+      <Loaded token={token} data={review.data} wide={wide} />
     </div>
   );
 }
 
-function Loaded({ token, data }: { token: string; data: PublicReview }) {
-  const wide = useMediaQuery(MQ_DESKTOP_UP);
+function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide: boolean }) {
   const toast = useToast();
   const identity: IdentityFor = useMemo(() => identityFrom(data.client), [data.client]);
+  const posts = data.posts;
+  const reviewer = data.link.reviewer_name?.trim() || null;
   const [name, setName] = useState(readName);
   const [asking, setAsking] = useState<((name: string) => void) | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const posts = data.posts;
-  const current = posts.find((p) => p.id === selected) ?? posts[0] ?? null;
-  const progress = approvedProgress(posts);
+  const [currentId, setCurrentId] = useState<string | null>(() => startPost(posts));
+  const current = posts.find((p) => p.id === currentId) ?? posts[0] ?? null;
+  const at = current ? posts.indexOf(current) : -1;
+  // A client coming back to a link they've finished sees the thank-you first.
+  const [done, setDone] = useState(() => allReviewed(posts));
+  const [intro, setIntro] = useState(() => posts.length > 0 && !done && !introSeen(token));
 
   const requireName = useCallback(
     (then: (name: string) => void) => {
@@ -129,19 +145,22 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
     [name],
   );
 
-  // The profile grid shows the link's other posts (not its profile setup items).
-  const others = (post: PublicPost): PreviewMedia[] =>
-    posts
-      .filter((p) => p.id !== post.id && p.kind !== "profile" && p.media[0])
-      .map((p) => ({ ...p.media[0], key: p.id }));
+  const goTo = (id: string) => {
+    setCurrentId(id);
+    setDone(false);
+    window.scrollTo({ top: 0 });
+  };
 
   const onDecided = (
     post: PublicPost,
     decided: ReviewPlatform | "all",
     decision: "approved" | "changes",
-  ): NextStep => {
+  ): ReviewPlatform | null => {
     const fresh = posts.map((p) => (p.id === post.id ? withDecision(p, decided, decision) : p));
-    const next = nextStep(fresh, post.id, decided);
+    const inPost = nextStep(fresh, post.id, decided);
+    const nextId = inPost?.to === "platform" ? null : nextToReview(fresh, post.id);
+    const next: NextStep =
+      inPost?.to === "platform" ? inPost : nextId ? { to: "post", id: nextId } : null;
     toast.show({
       title: decidedToast(
         decision,
@@ -151,47 +170,57 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
       ),
       pose: "success",
     });
-    if (next?.to !== "post") return next;
-    if (wide) setSelected(next.id);
-    else
-      requestAnimationFrame(() =>
-        document.getElementById(`post-${next.id}`)?.scrollIntoView({
-          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? "auto"
-            : "smooth",
-          block: "start",
-        }),
-      );
-    return next;
+    if (next?.to === "platform") return next.platform;
+    if (next?.to === "post") goTo(next.id);
+    else if (allReviewed(fresh)) {
+      setDone(true);
+      window.scrollTo({ top: 0 });
+    }
+    return null;
   };
 
-  const header = (
-    <TopBar
-      clientName={data.client.name}
-      linkName={data.link.name}
-      expiresAt={data.link.expires_at}
-      name={name}
-      // No posts, no "0 of 0 approved".
-      progress={posts.length ? progress.label : ""}
-      wide={wide}
-    />
-  );
+  const progress = current
+    ? {
+        week: weekLine(data.link.name, posts),
+        label: done
+          ? `All ${posts.length} reviewed`
+          : wide
+            ? `Post ${at + 1} of ${posts.length}`
+            : `Post ${at + 1} of ${posts.length} · ${posts.filter((p) => p.client_status === "approved").length} approved`,
+        tones: posts.map((p) => toneOf(p, !done && p.id === current.id)),
+        onPrev: at > 0 ? () => goTo(posts[at - 1].id) : undefined,
+        onNext: at < posts.length - 1 ? () => goTo(posts[at + 1].id) : undefined,
+      }
+    : null;
+
+  // The profile grid shows the link's other posts (not its profile setup items).
+  const others = (post: PublicPost): PreviewMedia[] =>
+    posts
+      .filter((p) => p.id !== post.id && p.kind !== "profile" && p.media[0])
+      .map((p) => ({ ...p.media[0], key: p.id }));
+
+  const you = name || reviewer;
 
   return (
     <IdentityContext.Provider value={identity}>
-      {/* Desktop: one screen, no page scroll (the post list and Feedback scroll inside themselves). */}
       <div
         className={
-          wide && posts.length
+          wide && current && !done
             ? "flex h-dvh flex-col overflow-hidden bg-bg text-ink"
-            : "min-h-dvh bg-bg text-ink"
+            : "flex min-h-dvh flex-col bg-bg text-ink"
         }
       >
-        {header}
-        {posts.length === 0 ? (
+        <ClientTopBar
+          client={data.client}
+          progress={progress}
+          expiresAt={data.link.expires_at}
+          you={you}
+          phone={!wide}
+        />
+        {!current ? (
           // The link works, there's just nothing in review on it yet.
-          <main className="mx-auto max-w-140 px-4 py-10 md:py-16">
-            {wide && <h1 className="sr-only">{data.link.name}</h1>}
+          <main className="mx-auto w-full max-w-140 px-4 py-10 md:py-16">
+            <h1 className="sr-only">{data.link.name}</h1>
             <Card>
               <EmptyState
                 label={data.link.name}
@@ -200,43 +229,42 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
               />
             </Card>
           </main>
-        ) : wide ? (
-          <main className="mx-auto grid min-h-0 w-full max-w-360 flex-1 grid-cols-[22.5rem_minmax(0,1fr)] gap-7 px-8 py-7">
-            <PostList
-              title={data.link.name}
-              posts={posts}
-              currentId={current!.id}
-              onPick={setSelected}
-            />
-            <PostReview
-              key={current!.id}
-              post={current!}
-              others={others(current!)}
-              token={token}
-              layout="wide"
-              requireName={requireName}
-              onDecided={onDecided}
-            />
-          </main>
+        ) : done ? (
+          <AllDone
+            posts={posts}
+            expiresAt={data.link.expires_at}
+            onAgain={() => goTo(posts[0].id)}
+          />
         ) : (
-          <main className="mx-auto flex max-w-140 flex-col gap-10 px-4 pt-5 pb-12">
-            {posts.map((post) => (
-              <PostReview
-                key={post.id}
-                post={post}
-                others={others(post)}
-                token={token}
-                layout="narrow"
-                requireName={requireName}
-                onDecided={onDecided}
-              />
-            ))}
-          </main>
+          <PostView
+            key={current.id}
+            post={current}
+            posts={posts}
+            others={others(current)}
+            token={token}
+            wide={wide}
+            requireName={requireName}
+            onDecided={onDecided}
+            onPick={goTo}
+          />
         )}
       </div>
 
+      <IntroDialog
+        open={intro}
+        onStart={() => {
+          markIntroSeen(token);
+          setIntro(false);
+        }}
+        client={data.client}
+        linkName={data.link.name}
+        reviewer={reviewer}
+        posts={posts}
+      />
+
       <NameDialog
         open={!!asking}
+        initial={reviewer ?? ""}
         onClose={() => setAsking(null)}
         onSave={(typed) => {
           try {
@@ -254,204 +282,86 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-dvh bg-bg text-ink">
-      <header className="border-b border-line bg-surface px-4 py-4 xl:px-8">
-        <span className="text-card font-semibold">Breakthirty</span>
-      </header>
-      {children}
-    </div>
-  );
-}
-
-/** Revoked, expired or never a link: the same page for all three. */
-function Ended() {
-  useEffect(() => {
-    document.title = "Link ended · Breakthirty";
-  }, []);
-  return (
-    <Shell>
-      <main className="mx-auto max-w-140 px-4 py-20 text-center">
-        <Lock size={28} aria-hidden="true" className="mx-auto text-muted" />
-        <h1 className="mt-4 text-heading">This link has ended</h1>
-        <p className="mt-3 text-body-sm text-muted">
-          Ask Breakthirty for a new one. Your earlier comments and approvals are kept.
-        </p>
-      </main>
-    </Shell>
-  );
-}
-
-function TopBar({
-  clientName,
-  linkName,
-  expiresAt,
-  name,
-  progress,
-  wide,
-}: {
-  clientName: string;
-  linkName: string;
-  expiresAt: string;
-  name: string;
-  progress: string;
-  wide: boolean;
-}) {
-  if (!wide)
-    return (
-      <header className="border-b border-line bg-surface px-4 py-4">
-        <div className="mx-auto flex max-w-140 items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-card font-semibold">Breakthirty</p>
-            <h1 className="mt-1 text-body-sm text-muted">
-              {linkName} for {clientName}
-            </h1>
-          </div>
-          {progress && (
-            <p className="shrink-0 pt-0.5 text-small font-medium text-fresh">{progress}</p>
-          )}
-        </div>
-        <p className="mx-auto mt-2 flex max-w-140 items-center gap-1.5 text-small text-muted">
-          <Lock size={12} aria-hidden="true" />
-          Private link · valid until {validUntil(expiresAt)}
-        </p>
-      </header>
-    );
-  return (
-    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-surface px-8">
-      <span className="text-card font-semibold">Breakthirty</span>
-      <span aria-hidden="true" className="h-5.5 w-px bg-line" />
-      <span className="text-body-sm text-muted-strong">Posts for {clientName}</span>
-      <span className="ml-auto flex items-center gap-1.5 text-small text-muted">
-        <Lock size={14} aria-hidden="true" />
-        Private link · valid until {validUntil(expiresAt)}
-      </span>
-      {name && (
-        <span className="flex items-center gap-2 text-body-sm font-medium">
-          <Avatar initials={initialsFor(name, "")} tone="brand" size="md" />
-          {name}
-        </span>
-      )}
-    </header>
-  );
-}
-
-/** 22a's left column: the link's posts, "3 of 12 approved", the first five and "+ N more". */
-function PostList({
-  title,
-  posts,
-  currentId,
-  onPick,
-}: {
-  title: string;
-  posts: PublicPost[];
-  currentId: string;
-  onPick: (id: string) => void;
-}) {
-  const [all, setAll] = useState(false);
-  const progress = approvedProgress(posts);
-  const at = posts.findIndex((p) => p.id === currentId);
-  const cap = Math.max(5, at + 1);
-  const shown = all ? posts : posts.slice(0, cap);
-  return (
-    <nav aria-label="Posts" className="flex min-h-0 flex-col overflow-y-auto">
-      <h1 className="text-heading-md">{title}</h1>
-      <p className="mt-3 text-body-sm text-muted">{postsLine(posts)}</p>
-      <div className="mt-4">
-        <p className="text-small font-medium">{progress.label}</p>
-        <div
-          role="progressbar"
-          aria-label="Approved"
-          aria-valuemin={0}
-          aria-valuemax={progress.total}
-          aria-valuenow={progress.done}
-          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-soft"
-        >
-          <div
-            className="h-full rounded-full bg-fresh"
-            style={{ width: `${progress.share * 100}%` }}
-          />
-        </div>
-      </div>
-      <ul className="mt-4 flex flex-col gap-3.5">
-        {shown.map((post) => (
-          <li key={post.id}>
-            <PostRow post={post} current={post.id === currentId} onPick={() => onPick(post.id)} />
-          </li>
-        ))}
-      </ul>
-      {!all && posts.length > shown.length && (
-        <button
-          type="button"
-          onClick={() => setAll(true)}
-          className="mt-3 inline-flex min-h-10 items-center self-start text-small text-muted hover:text-ink"
-        >
-          + {posts.length - shown.length} more
-        </button>
-      )}
-    </nav>
-  );
-}
-
-function PostRow({
+/** One post: the computer layout (rail, the post, notes, the big phone) or the phone / tablet one. */
+function PostView({
   post,
-  current,
+  posts,
+  others,
+  token,
+  wide,
+  requireName,
+  onDecided,
   onPick,
 }: {
   post: PublicPost;
-  current: boolean;
-  onPick: () => void;
+  posts: PublicPost[];
+  others: PreviewMedia[];
+  token: string;
+  wide: boolean;
+  requireName: (then: (name: string) => void) => void;
+  onDecided: (
+    post: PublicPost,
+    decided: ReviewPlatform | "all",
+    decision: "approved" | "changes",
+  ) => ReviewPlatform | null;
+  onPick: (id: string) => void;
 }) {
-  const cover = post.media[0];
+  const s = usePostReview({ post, token, requireName, onDecided });
+  const [asking, setAsking] = useState(false);
+  const [big, setBig] = useState<PreviewView | null>(null);
+
+  if (!wide)
+    return (
+      <main className="mx-auto w-full max-w-140 px-4 pt-4">
+        <MobileReview s={s} post={post} others={others} />
+      </main>
+    );
+
+  const format = s.shown.formats[s.platform] ?? null;
+  const views = previewViews(s.platform, format).map((v) => v.view);
+  const nextId = nextToReview(posts, post.id);
   return (
-    <button
-      type="button"
-      onClick={onPick}
-      aria-current={current || undefined}
-      className={`flex w-full items-center gap-3 rounded-card bg-surface p-3 text-left ${
-        current ? "border-2 border-ink" : "border border-line hover:border-line-strong"
-      }`}
-    >
-      <span className="h-17 w-14 shrink-0 overflow-hidden rounded-control bg-soft">
-        {cover && cover.type !== "pdf" && <MediaView media={cover} className="size-full" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        {post.kind === "profile" ? (
-          <span className="block text-small text-muted">{profileLine(post.platforms[0])}</span>
-        ) : (
-          post.goes_live_at && (
-            <span className="block text-small text-muted">{weekdayDay(post.goes_live_at)}</span>
-          )
-        )}
-        <span className="mt-0.5 line-clamp-2 block text-body-sm font-medium">
-          {postTitle(post)}
-        </span>
-        <span
-          className="mt-1.5 flex items-center gap-1.5 text-muted"
-          aria-label={post.platforms.map((p) => REVIEW_PLATFORM_NAME[p]).join(", ")}
-        >
-          {post.platforms.map((p) => {
-            const Logo = PLATFORM_LOGO[p];
-            return <Logo key={p} size={14} />;
-          })}
-        </span>
-      </span>
-      <StatusPill status={post.client_status} />
-    </button>
+    <main className="mx-auto grid min-h-0 w-full max-w-400 flex-1 grid-cols-[4.5rem_minmax(0,1fr)_21.25rem] gap-6 px-6 py-6">
+      <PostRail posts={posts} currentId={post.id} onPick={onPick} />
+      <PostStage s={s} post={post} others={others} onAsk={() => setAsking(true)} onOpen={setBig} />
+      <NotesPanel
+        s={s}
+        post={post}
+        asking={asking}
+        onAsked={() => setAsking(false)}
+        page={post.kind === "profile" ? "desktop" : "phone"}
+      />
+      {post.kind !== "profile" && (
+        <PhoneGallery
+          s={s}
+          post={post}
+          others={others}
+          views={views}
+          view={big}
+          onView={setBig}
+          onClose={() => {
+            s.cancelDraft();
+            setBig(null);
+          }}
+          onNextPost={nextId ? () => onPick(nextId) : null}
+        />
+      )}
+    </main>
   );
 }
 
 function NameDialog({
   open,
+  initial,
   onClose,
   onSave,
 }: {
   open: boolean;
+  initial: string;
   onClose: () => void;
   onSave: (name: string) => void;
 }) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initial);
   const typed = cleanName(value);
   const save = () => {
     if (typed) onSave(typed);

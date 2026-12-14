@@ -5,10 +5,12 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { useAuth } from "../../lib/auth/auth-context";
 import {
   type ContentRule,
+  fitWordmark,
   initialsFor,
   manualPlatformRows,
   slugify,
   uniqueSlug,
+  WORDMARK_BYTES,
 } from "../../lib/client-rules";
 import type { Platform } from "../../lib/platforms";
 import type { ClientSummary } from "../../lib/client-path";
@@ -34,6 +36,8 @@ export type ClientDetails = {
   initials: string | null;
   brand_color: string | null;
   logo_path: string | null;
+  /** Round E: the wide logo on the client's review page (null: square logo + name). */
+  wordmark_path: string | null;
   regulated: string[];
   audience_is_kids: boolean;
   health_months: boolean;
@@ -52,7 +56,7 @@ export type ClientPlatformRow = {
 };
 
 const DETAILS =
-  "id, slug, name, short_name, aliases, website, description, bio, industry, audience, country, language, initials, brand_color, logo_path, regulated, audience_is_kids, health_months, content_rules, is_demo, archived_at, archived_by";
+  "id, slug, name, short_name, aliases, website, description, bio, industry, audience, country, language, initials, brand_color, logo_path, wordmark_path, regulated, audience_is_kids, health_months, content_rules, is_demo, archived_at, archived_by";
 
 export const detailsKey = (id: string | undefined) => ["client-details", id] as const;
 export const platformRowsKey = (id: string | undefined) => ["client_platform_rows", id] as const;
@@ -129,6 +133,7 @@ export type ClientPatch = Partial<
     | "initials"
     | "brand_color"
     | "logo_path"
+    | "wordmark_path"
     | "regulated"
     | "audience_is_kids"
     | "health_months"
@@ -292,6 +297,38 @@ export async function uploadLogo(clientId: string, file: File): Promise<string> 
     ext = imageExtension(compressed.blob.type);
   }
   const path = `${clientId}/logo-${Date.now()}.${ext}`;
+  const { error } = await supabase.storage
+    .from("client-logos")
+    .upload(path, blob, { contentType: blob.type || file.type, upsert: false });
+  if (error) throw error;
+  return path;
+}
+
+/**
+ * Round E: the client's wide logo. An SVG (≤ 200 KB) is kept as it is; anything else is drawn at most 640 × 96 px
+ * and saved as a PNG (see-through stays see-through). Over 200 KB either way: "too_big".
+ */
+export async function uploadWordmark(clientId: string, file: File): Promise<string> {
+  let blob: Blob = file;
+  let ext = "svg";
+  if (file.type !== "image/svg+xml") {
+    const bitmap = await createImageBitmap(file);
+    const size = fitWordmark(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("unreadable");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, size.width, size.height);
+    bitmap.close();
+    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!png) throw new Error("unreadable");
+    blob = png;
+    ext = "png";
+  }
+  if (blob.size > WORDMARK_BYTES) throw new Error("too_big");
+  const path = `${clientId}/wordmark-${Date.now()}.${ext}`;
   const { error } = await supabase.storage
     .from("client-logos")
     .upload(path, blob, { contentType: blob.type || file.type, upsert: false });
