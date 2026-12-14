@@ -132,7 +132,7 @@ export function MediaPicker({
           >
             <ol
               aria-labelledby="media-label"
-              className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-5 md:grid-cols-7"
+              className="mt-3 grid grid-cols-4 gap-2 @sm:grid-cols-5 @xl:grid-cols-7"
             >
               {items.map((item, i) => (
                 <Thumb

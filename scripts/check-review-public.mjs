@@ -23,6 +23,14 @@
  * deployed function: load returns each version; approving Instagram approves only Instagram; a stale `seen` is
  * refused (409); "all" with changes and a platform the post doesn't have are refused (400); "Ask for changes" on X
  * saves its note on X; "approve all" approves what's left. Everything it made is deleted, also when a check fails.
+ *
+ * Round C (15 Dec 2026): anonymous callers can't read review_rounds. With the service role it also makes a link that
+ * went to the client (Round 2) with a sent post, a post not sent yet, an internal note, a hidden note and a shown one,
+ * then checks through the deployed function: the load has only the sent post and the shown note (no round ids, no
+ * hidden flag); a box note from the client is saved in Round 2 with its box and view; a sliver of a box and an
+ * unknown view are refused (400).
+ * 15 Dec fix: the decide checks run in a client round; in Round 1 a "changes" with a note must answer 404 with
+ * nothing saved, and refused calls are compared with what the database held before.
  */
 const URL_ = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -83,6 +91,7 @@ for (const table of [
   "review_versions",
   "review_comments",
   "review_reads",
+  "review_rounds",
 ]) {
   const read = await call("GET", `/rest/v1/${table}?select=*&limit=1`);
   if (read.status === 401 || read.status === 403)
@@ -235,11 +244,49 @@ async function checkDecide() {
       media: [img(1), img(2)],
       goes_live_at: "2026-12-28T17:00:00Z",
       status: "in_review",
+      // Round C: the client sees a post only once it's sent.
+      sent_at: new Date().toISOString(),
     });
     await admin("POST", "review_versions", [
       { post_id: postId, platform: "instagram", format: "carousel", position: 0 },
       { post_id: postId, platform: "x", format: "images", position: 2 },
     ]);
+
+    // Round C: what the database holds for the post, to prove a refused call saved nothing.
+    const saved = async () => {
+      const [v, n] = await Promise.all([
+        admin("GET", `review_versions?post_id=eq.${postId}&select=platform,status&order=platform`),
+        admin("GET", `review_comments?post_id=eq.${postId}&select=id`),
+      ]);
+      return `${v.map((r) => `${r.platform} ${r.status}`).join(", ")}; ${n.length} notes`;
+    };
+    const before = await saved();
+    // Still in Round 1 (internal): the client can't decide or comment, and nothing is half-saved (15 Dec: a
+    // "changes" with a note saved both, then answered 500).
+    const early = await publicFn({
+      action: "decide",
+      token,
+      post_id: postId,
+      name: "Check",
+      decision: "changes",
+      platform: "x",
+      note: "Too early",
+      seen: {},
+    });
+    const afterEarly = await saved();
+    report(
+      early.status === 404 && afterEarly === before,
+      "Round 1: refused, nothing saved",
+      `HTTP ${early.status}; ${afterEarly === before ? "unchanged" : `CHANGED: ${afterEarly}`}`,
+    );
+    // Then the team sends it (what send_review_round does; it refuses the service role).
+    const [r2] = await admin("POST", "review_rounds", {
+      link_id: linkId,
+      client_id: client.id,
+      number: 2,
+      kind: "client",
+    });
+    await admin("PATCH", `review_links?id=eq.${linkId}`, { current_round_id: r2.id });
 
     const load = async () => {
       const res = await publicFn({ action: "load", token });
@@ -270,10 +317,11 @@ async function checkDecide() {
       platform: "instagram",
       seen: { ...seenOf(post), instagram: "2000-01-01T00:00:00Z" },
     });
+    const afterStale = await saved();
     report(
-      stale.status === 409 && stale.body?.error === "stale",
+      stale.status === 409 && stale.body?.error === "stale" && afterStale === before,
       "an out-of-date page is refused",
-      `HTTP ${stale.status} ${short(stale.body)}`,
+      `HTTP ${stale.status} ${short(stale.body)}; ${afterStale === before ? "nothing saved" : `SAVED: ${afterStale}`}`,
     );
     const allChanges = await decide({
       platform: "all",
@@ -314,6 +362,7 @@ async function checkDecide() {
     post = await load();
     report(
       changes.status === 200 &&
+        changes.body?.comment?.body === "Shorter, please" &&
         statuses(post) === "instagram approved, x changes" &&
         notes.length === 1 &&
         notes[0].platform === "x",
@@ -351,9 +400,136 @@ async function checkDecide() {
   }
 }
 
+async function checkRounds() {
+  const linkId = crypto.randomUUID();
+  const sentId = crypto.randomUUID();
+  const waitingId = crypto.randomUUID();
+  let linkMade = false;
+  try {
+    const [client] = await admin("GET", "clients?select=id&order=created_at&limit=1");
+    if (!client) return report("warn", "rounds", "skipped — no client");
+    const [link] = await admin("POST", "review_links", {
+      id: linkId,
+      client_id: client.id,
+      name: `check-review-public C ${new Date().toISOString()}`,
+    });
+    linkMade = true;
+    const token = link.share_token;
+    TOKENS.push(token);
+    const post = (id, sent) =>
+      admin("POST", "review_posts", {
+        id,
+        client_id: client.id,
+        review_link_id: linkId,
+        caption: "check-review-public C",
+        media: [{ path: "check/1.jpg", type: "image", width: 1080, height: 1350 }],
+        status: "in_review",
+        sent_at: sent ? new Date().toISOString() : null,
+      });
+    await post(sentId, true);
+    await post(waitingId, false);
+    const note = (body, over = {}) =>
+      admin("POST", "review_comments", {
+        post_id: sentId,
+        author_name: "Check",
+        author_kind: "team",
+        body,
+        ...over,
+      });
+    await note("internal"); // Round 1: the team's
+    const [r2] = await admin("POST", "review_rounds", {
+      link_id: linkId,
+      client_id: client.id,
+      number: 2,
+      kind: "client",
+    });
+    await admin("PATCH", `review_links?id=eq.${linkId}`, { current_round_id: r2.id });
+    await note("hidden", { hidden_from_client: true });
+    await note("shown");
+
+    const load = await publicFn({ action: "load", token });
+    const ids = (load.body?.posts ?? []).map((p) => p.id);
+    report(
+      load.status === 200 && ids.length === 1 && ids[0] === sentId,
+      "only sent posts reach the client",
+      `HTTP ${load.status}; ${ids.includes(sentId) ? "sent post in" : "sent post MISSING"}, ${ids.includes(waitingId) ? "unsent post IN" : "unsent post out"}`,
+    );
+    const notes = load.body?.posts?.find((p) => p.id === sentId)?.comments ?? [];
+    report(
+      notes.map((n) => n.body).join() === "shown",
+      "no internal or hidden notes",
+      `notes: ${notes.map((n) => n.body).join(", ") || "none"}`,
+    );
+    report(
+      !notes.some((n) => "round_id" in n || "hidden_from_client" in n),
+      "no round ids or hidden flags",
+      notes.length ? Object.keys(notes[0]).join(", ") : "no notes",
+    );
+
+    const comment = (over) =>
+      publicFn({
+        action: "comment",
+        token,
+        post_id: sentId,
+        name: "Check",
+        body: "check-review-public C box",
+        pin_x: 20,
+        pin_y: 30,
+        ...over,
+      });
+    const boxed = await comment({ box_w: 40, box_h: 25, view: "post" });
+    const [saved] = await admin(
+      "GET",
+      `review_comments?post_id=eq.${sentId}&author_kind=eq.client&select=round_id,box_w,box_h,view`,
+    );
+    report(
+      boxed.status === 200 &&
+        saved?.round_id === r2.id &&
+        Number(saved.box_w) === 40 &&
+        Number(saved.box_h) === 25 &&
+        saved.view === "post",
+      "a client box note, in Round 2",
+      `HTTP ${boxed.status}; ${saved ? `${saved.round_id === r2.id ? "Round 2" : saved.round_id}, ${saved.box_w} × ${saved.box_h}, ${saved.view}` : "not saved"}`,
+    );
+    const sliver = await comment({ box_w: 0.5, box_h: 25 });
+    report(
+      sliver.status === 400 && sliver.body?.field === "box",
+      "a sliver of a box is refused",
+      `HTTP ${sliver.status} ${short(sliver.body)}`,
+    );
+    const view = await comment({ view: "sideways" });
+    report(
+      view.status === 400 && view.body?.field === "view",
+      "an unknown view is refused",
+      `HTTP ${view.status} ${short(view.body)}`,
+    );
+  } catch (err) {
+    report(false, "rounds", err.message);
+  } finally {
+    for (const id of [sentId, waitingId])
+      await admin("DELETE", `review_posts?id=eq.${id}`, undefined, "return=minimal").catch(
+        () => undefined,
+      );
+    if (linkMade)
+      await admin("DELETE", `review_links?id=eq.${linkId}`, undefined, "return=minimal").catch(
+        (e) => report(false, "clean up", `${e.message} — delete review_links ${linkId} by hand`),
+      );
+    const left = await admin("GET", `review_links?id=eq.${linkId}&select=id`).catch(() => null);
+    report(
+      Array.isArray(left) && left.length === 0,
+      "clean up",
+      Array.isArray(left) && left.length === 0
+        ? "throwaway link, rounds, posts and notes deleted"
+        : `delete review_links ${linkId} and its posts by hand`,
+    );
+  }
+}
+
 if (SERVICE) {
   console.log("\nDeciding per platform (service role, throwaway link):\n");
   await checkDecide();
+  console.log("\nRounds: what the client sees (service role, throwaway link):\n");
+  await checkRounds();
 } else console.log("! SUPABASE_SERVICE_ROLE_KEY not set: skipped the per-platform decide checks");
 
 console.log(

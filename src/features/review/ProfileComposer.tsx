@@ -71,7 +71,7 @@ export function ProfileComposer({
   return (
     <section
       aria-labelledby="composer-title"
-      className="flex flex-col gap-6 rounded-card border border-line bg-surface p-4 md:p-6"
+      className="@container flex flex-col gap-6 rounded-card border border-line bg-surface p-4 md:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="composer-title" className="text-card">
@@ -204,7 +204,7 @@ export function ProfileComposer({
         </ul>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 @lg:grid-cols-2">
         <div>
           <span className="mb-2.5 block text-body-sm font-medium">Goes live</span>
           <p className="flex min-h-11 items-center text-body-sm text-muted">

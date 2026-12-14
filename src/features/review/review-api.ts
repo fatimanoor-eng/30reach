@@ -9,6 +9,9 @@
 // are worked out from its versions (withVersions), so the screens that only show them didn't change.
 // Round B2 (14 Dec, 20261227180000_review_profile.sql): profile setup items (kind "profile": one platform, one part,
 // format "profile", no date) and the platform a comment was left on.
+// Round C (15 Dec, 20261227190000_review_rounds.sql): review rounds (Round 1 internal, then a client round per
+// send), the link's current round, a post's sent_at, and notes with a box, view, replies and "Hide from client".
+// Sending is two SQL functions (send_review_round / send_review_update).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import {
@@ -37,6 +40,19 @@ export type ReviewLink = {
   /** When the client last opened the link (written by review-public, never by a team preview). */
   client_opened_at: string | null;
   client_opened_name: string | null;
+  /** Round C: the round the link is in now (null only before its migration ran). */
+  current_round_id: string | null;
+};
+
+/** Round C: Round 1 is internal; each Send to client starts the next round, with the client. */
+export type ReviewRound = {
+  id: string;
+  link_id: string;
+  number: number;
+  kind: "internal" | "client";
+  message: string | null;
+  started_by: string | null;
+  started_at: string;
 };
 export type ReviewStatus = "draft" | "in_review";
 /** The client's answer on the review link (Part 2). */
@@ -72,6 +88,8 @@ type PostRow = {
   media: ReviewMedia[];
   goes_live_at: string | null;
   status: ReviewStatus;
+  /** Round C: when it first went to the client (null: not sent yet). */
+  sent_at: string | null;
   /** Part 2: shown to the client in the list (empty = the caption's first line). */
   title: string | null;
   kind: PostKind;
@@ -99,9 +117,9 @@ export type ReviewPost = PostRow & {
 
 const VERSION_COLUMNS =
   "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
-const POST_COLUMNS = `id, client_id, review_link_id, caption, media, goes_live_at, status, title, kind, profile_part, created_at, updated_at, versions:review_versions(${VERSION_COLUMNS})`;
+const POST_COLUMNS = `id, client_id, review_link_id, caption, media, goes_live_at, status, sent_at, title, kind, profile_part, created_at, updated_at, versions:review_versions(${VERSION_COLUMNS})`;
 const LINK_COLUMNS =
-  "id, client_id, name, created_at, share_token, expires_at, revoked_at, reviewer_name, client_opened_at, client_opened_name";
+  "id, client_id, name, created_at, share_token, expires_at, revoked_at, reviewer_name, client_opened_at, client_opened_name, current_round_id";
 
 /** A new link's reviewer: the name on this client's newest link that has one (Q1, 14 Dec). */
 export function lastReviewerName(links: readonly ReviewLink[] | undefined): string | null {
@@ -128,6 +146,7 @@ export function withVersions(row: PostRow): ReviewPost {
   return {
     ...row,
     title: row.title ?? null,
+    sent_at: row.sent_at ?? null,
     kind: row.kind ?? "post",
     profile_part: row.profile_part ?? null,
     versions,
@@ -444,6 +463,10 @@ export function useNewToken(clientId: string | undefined) {
   });
 }
 
+/** Round C: the screen a note was left on. */
+export type NoteView =
+  "feed" | "profile" | "opened" | "full" | "post" | "page_desktop" | "page_phone";
+
 export type ReviewComment = {
   id: string;
   post_id: string;
@@ -453,13 +476,40 @@ export type ReviewComment = {
   slide: number;
   pin_x: number | null;
   pin_y: number | null;
+  /** Round C: a box from the pin (its top-left corner), in %; null = a pin. */
+  box_w: number | null;
+  box_h: number | null;
+  /** Round C: the screen it was left on. */
+  view: NoteView | null;
   /** Round B2: the platform it was left on (null: the whole post). */
   platform: ReviewPlatform | null;
+  /** Round C: the round it belongs to (null: a draft in no link). */
+  round_id: string | null;
+  /** Round C: a reply's note. */
+  parent_id: string | null;
+  /** Round C: the team hid it from the client. */
+  hidden_from_client: boolean;
   resolved_at: string | null;
+  created_by: string | null;
   created_at: string;
 };
 const COMMENT_COLUMNS =
-  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, platform, resolved_at, created_at";
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, round_id, parent_id, hidden_from_client, resolved_at, created_by, created_at";
+
+const num = (v: unknown) => (v == null ? null : Number(v));
+/** numeric columns arrive as strings. */
+const fromRow = (c: ReviewComment): ReviewComment => ({
+  ...c,
+  pin_x: num(c.pin_x),
+  pin_y: num(c.pin_y),
+  box_w: num(c.box_w),
+  box_h: num(c.box_h),
+  view: c.view ?? null,
+  round_id: c.round_id ?? null,
+  parent_id: c.parent_id ?? null,
+  hidden_from_client: c.hidden_from_client ?? false,
+  created_by: c.created_by ?? null,
+});
 
 export const reviewCommentsKey = (clientId: string | undefined) =>
   ["review_comments", clientId] as const;
@@ -477,16 +527,12 @@ export function useReviewComments(clientId: string | undefined) {
         .eq("client_id", clientId!)
         .order("created_at");
       if (error) throw error;
-      return ((data ?? []) as ReviewComment[]).map((c) => ({
-        ...c,
-        pin_x: c.pin_x == null ? null : Number(c.pin_x),
-        pin_y: c.pin_y == null ? null : Number(c.pin_y),
-      }));
+      return ((data ?? []) as ReviewComment[]).map(fromRow);
     },
   });
 }
 
-/** The team's reply (signed in; author_kind team). */
+/** A team note or reply (signed in; author_kind team). The database puts it in the link's current round. */
 export function useAddTeamComment(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -494,16 +540,27 @@ export function useAddTeamComment(clientId: string | undefined) {
       post_id: string;
       author_name: string;
       body: string;
-      /** The platform the team is looking at (Round B2). */
+      /** The platform the team is looking at (Round B2). A reply takes its note's. */
       platform: ReviewPlatform | null;
+      /** Round C: a reply's note. */
+      parent_id?: string | null;
+      /** Round C: where on the media (a pin, or a box from it), and the screen. */
+      slide?: number;
+      pin_x?: number | null;
+      pin_y?: number | null;
+      box_w?: number | null;
+      box_h?: number | null;
+      view?: NoteView | null;
+      /** Round C: a team note in a client round can start hidden from the client. */
+      hidden_from_client?: boolean;
     }) => {
       const { data, error } = await supabase
         .from("review_comments")
         .insert({ ...c, author_kind: "team" })
         .select(COMMENT_COLUMNS)
         .single();
-      if (error) throw new Error("Couldn’t send the reply. Try again.");
-      return data as ReviewComment;
+      if (error) throw new Error("Couldn’t save the note. Try again.");
+      return fromRow(data as ReviewComment);
     },
     onSuccess: (comment) =>
       queryClient.setQueryData<ReviewComment[]>(reviewCommentsKey(clientId), (old) => [
@@ -519,7 +576,13 @@ export function useResolveComment(clientId: string | undefined) {
   return useMutation({
     mutationFn: async ({ id, resolved }: { id: string; resolved: boolean }) => {
       const resolved_at = resolved ? new Date().toISOString() : null;
-      const { error } = await supabase.from("review_comments").update({ resolved_at }).eq("id", id);
+      const me = resolved
+        ? ((await supabase.auth.getSession()).data.session?.user.id ?? null)
+        : null;
+      const { error } = await supabase
+        .from("review_comments")
+        .update({ resolved_at, resolved_by: me })
+        .eq("id", id);
       if (error) throw new Error("Couldn’t change the comment. Try again.");
       return { id, resolved_at };
     },
@@ -527,6 +590,96 @@ export function useResolveComment(clientId: string | undefined) {
       queryClient.setQueryData<ReviewComment[]>(reviewCommentsKey(clientId), (old) =>
         (old ?? []).map((c) => (c.id === id ? { ...c, resolved_at } : c)),
       ),
+  });
+}
+
+/** Round C: "Hide from client" (or show again) on a single note. */
+export function useHideComment(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, hidden }: { id: string; hidden: boolean }) => {
+      const { error } = await supabase
+        .from("review_comments")
+        .update({ hidden_from_client: hidden })
+        .eq("id", id);
+      if (error) throw new Error("Couldn’t change the note. Try again.");
+      return { id, hidden };
+    },
+    onSuccess: ({ id, hidden }) =>
+      queryClient.setQueryData<ReviewComment[]>(reviewCommentsKey(clientId), (old) =>
+        (old ?? []).map((c) => (c.id === id ? { ...c, hidden_from_client: hidden } : c)),
+      ),
+  });
+}
+
+// ───────────────────────────────────────────── Round C: rounds and sending
+
+export const reviewRoundsKey = (clientId: string | undefined) =>
+  ["review_rounds", clientId] as const;
+
+/** Every round of this client's links, oldest first. */
+export function useReviewRounds(clientId: string | undefined) {
+  return useQuery({
+    queryKey: reviewRoundsKey(clientId),
+    enabled: !!clientId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("review_rounds")
+        .select("id, link_id, number, kind, message, started_by, started_at")
+        .eq("client_id", clientId!)
+        .order("number");
+      if (error) throw error;
+      return (data ?? []) as ReviewRound[];
+    },
+  });
+}
+
+const sendError = (code: string | undefined, message: string | undefined) =>
+  new Error(
+    message?.includes("link_ended")
+      ? "This link has ended. Make a new link in its settings first."
+      : code === "42501"
+        ? "Only the team can send a link."
+        : "Couldn’t send it. Try again.",
+  );
+
+/** After a send: the link's round, its posts' sent_at and the rounds list are new. */
+function refreshAfterSend(queryClient: ReturnType<typeof useQueryClient>, clientId?: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: reviewLinksKey(clientId) }),
+    queryClient.invalidateQueries({ queryKey: reviewPostsKey(clientId) }),
+    queryClient.invalidateQueries({ queryKey: reviewRoundsKey(clientId) }),
+  ]);
+}
+
+/** "Send to client" / "Send again" (24d): starts the next client round. */
+export function useSendRound(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ linkId, message }: { linkId: string; message: string }) => {
+      const { data, error } = await supabase.rpc("send_review_round", {
+        p_link: linkId,
+        p_message: message,
+      });
+      if (error) throw sendError(error.code, error.message);
+      const row = (Array.isArray(data) ? data[0] : data) as
+        { round_number: number; posts_sent: number } | undefined;
+      return { round: row?.round_number ?? 0, sent: row?.posts_sent ?? 0 };
+    },
+    onSuccess: () => refreshAfterSend(queryClient, clientId),
+  });
+}
+
+/** "Send update": the posts added since the round started go to the client, in the same round. */
+export function useSendUpdate(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (linkId: string) => {
+      const { data, error } = await supabase.rpc("send_review_update", { p_link: linkId });
+      if (error) throw sendError(error.code, error.message);
+      return Number(data ?? 0);
+    },
+    onSuccess: () => refreshAfterSend(queryClient, clientId),
   });
 }
 

@@ -1,8 +1,8 @@
 // Review v2, Round A (Figma 24a / 24b, 14 Dec 2026): what the links list and a link's page say about each link.
 // Pure functions, no I/O, so they can be tested.
 //
-// Counted posts: the ones the client can see (status "in_review"). A post saved as a draft inside a link shows on
-// the link's page with a "Draft" pill but isn't in the progress.
+// Counted posts: the ones the client can see (status "in_review" and sent, Round C). A post saved as a draft inside a
+// link shows on the link's page with a "Draft" pill but isn't in the progress, nor is one not sent yet.
 // "Needs you": a client note I haven't seen, or the client asking for changes since I last opened that post
 // (my review_reads.seen_at). Approvals don't need me.
 import type { ReviewComment, ReviewLink, ReviewPost } from "../review-api";
@@ -14,6 +14,7 @@ export type SummaryPost = Pick<
   | "id"
   | "review_link_id"
   | "status"
+  | "sent_at"
   | "client_status"
   | "decided_by_name"
   | "decided_at"
@@ -84,9 +85,9 @@ export type Progress = {
 };
 
 export function progress(
-  posts: readonly Pick<SummaryPost, "status" | "client_status">[],
+  posts: readonly Pick<SummaryPost, "status" | "sent_at" | "client_status">[],
 ): Progress {
-  const shown = posts.filter((p) => p.status === "in_review");
+  const shown = posts.filter((p) => p.status === "in_review" && p.sent_at);
   const count = (s: ClientStatus) => shown.filter((p) => p.client_status === s).length;
   const approved = count("approved");
   const changes = count("changes");

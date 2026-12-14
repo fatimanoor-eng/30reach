@@ -3,7 +3,8 @@
 // links table and the drafts row.
 // Sizes (only 1440 is designed; agreed 14 Dec): from 1280 px the full table with column headings; 768–1279 "Last
 // from client" moves under the link's name and the status pill under the progress; below 768 each link is a card.
-import { ChevronRight, Copy, MessageSquare, Plus, Search } from "lucide-react";
+// Round C (15 Dec 2026): a link not sent yet says so, and its button is "Send to client" (24d) instead of Copy link.
+import { ChevronRight, Copy, MessageSquare, Plus, Search, Send } from "lucide-react";
 import { type ReactNode, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { PageHeader } from "../../../app/PageHeader";
@@ -36,6 +37,8 @@ import {
 } from "./link-summary";
 import { Chip, Cover, LinkStatusPill, ProgressBar } from "./parts";
 import { useCopyLink } from "./copy-link";
+import { SendDialog } from "./SendDialog";
+import { currentRound } from "../round-rules";
 import { useReviewHome } from "./use-review-home";
 
 const DESCRIPTION =
@@ -55,7 +58,11 @@ export function ReviewHomePage() {
     : "all";
   const [query, setQuery] = useState("");
   const [newOpen, setNewOpen] = useState(false);
+  /** Round C: the link whose "Send to client" was pressed. */
+  const [sendFor, setSendFor] = useState<Row | null>(null);
   const searchId = useId();
+  /** Round C: a link before its first send (Round 1, internal). */
+  const internal = (row: Row) => currentRound(row.link, data.rounds)?.kind !== "client";
 
   const counts = tabCounts(data.rows);
   const banner = bannerFor(data.rows);
@@ -213,6 +220,8 @@ export function ReviewHomePage() {
                     row={row}
                     urls={data.urls}
                     to={path(`/review/${row.link.id}`)}
+                    internal={internal(row)}
+                    onSend={() => setSendFor(row)}
                   />
                 ))}
               </ul>
@@ -234,6 +243,19 @@ export function ReviewHomePage() {
         </div>
       )}
 
+      {data.clientId && sendFor && (
+        <SendDialog
+          open
+          onClose={() => setSendFor(null)}
+          clientId={data.clientId}
+          link={sendFor.link}
+          posts={sendFor.posts}
+          notes={data.comments.filter((c) => sendFor.posts.some((x) => x.id === c.post_id))}
+          rounds={data.rounds.filter((r) => r.link_id === sendFor.link.id)}
+          again={false}
+        />
+      )}
+
       {data.clientId && (
         <NewLinkDialog
           open={newOpen}
@@ -253,10 +275,15 @@ function LinkRowItem({
   row,
   urls,
   to,
+  internal,
+  onSend,
 }: {
   row: Row;
   urls: Map<string, string> | undefined;
   to: string;
+  /** Round C: not sent yet, so the row's button is "Send to client". */
+  internal: boolean;
+  onSend: () => void;
 }) {
   const copy = useCopyLink();
   const { link, posts, progress: p, unseen } = row;
@@ -292,7 +319,7 @@ function LinkRowItem({
       <ProgressBar progress={p} className="w-full max-w-50" />
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className={`text-small ${p.total && p.approved === p.total ? "text-fresh" : ""}`}>
-          {p.label || "Nothing in review yet"}
+          {p.label || (internal && posts.length ? "Not sent yet" : "Nothing in review yet")}
         </span>
         {chips}
       </div>
@@ -302,7 +329,18 @@ function LinkRowItem({
       </span>
     </div>
   );
-  const copyButton = (
+  const copyButton = internal ? (
+    <Button
+      variant="secondary"
+      className="relative z-10 shrink-0"
+      icon={<Send size={14} aria-hidden="true" />}
+      disabled={row.ended || !posts.length}
+      onClick={onSend}
+      aria-label={`Send ${link.name} to client`}
+    >
+      Send to client
+    </Button>
+  ) : (
     <Button
       variant="secondary"
       className="relative z-10 shrink-0"

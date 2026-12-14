@@ -20,6 +20,13 @@
  * (20261227180000_review_profile.sql): no date and at most one image on a profile item, no media on a bio, no banner
  * on Instagram or TikTok, one platform and the 'profile' format only on profile items, a change of part sends the
  * version back to "To review", and a comment's platform is one of the five. Same clean-up as above.
+ *
+ * Round C (15 Dec 2026, 20261227190000_review_rounds.sql): anonymous callers can't read review_rounds or call
+ * send_review_round / send_review_update. With the service role: a new link starts in Round 1 (internal); a note
+ * joins the link's current round; a reply takes its parent's round, platform and view, and a reply to a reply (or
+ * across posts) is refused; a box needs a pin, is at least 1 % each way and stays inside the media; a view is one of
+ * the known ones; the send functions refuse anyone not on the team; moving a post clears sent_at and moves its notes
+ * to the new link's Round 1; deleting a link keeps its posts' notes. Same clean-up as above.
  */
 
 const URL_ = process.env.VITE_SUPABASE_URL;
@@ -70,7 +77,7 @@ const refused = (status) => status === 401 || status === 403;
 console.log("Anonymous requests to Review (should all be refused):\n");
 
 // Tables: read and write.
-for (const table of ["review_links", "review_posts"]) {
+for (const table of ["review_links", "review_posts", "review_rounds"]) {
   const read = await call("GET", `/rest/v1/${table}?select=*&limit=1`);
   if (refused(read.status)) report(true, `read ${table}`, `HTTP ${read.status} (refused)`);
   else if (read.status === 200 && Array.isArray(read.body) && read.body.length === 0)
@@ -131,6 +138,22 @@ report(
     ? `HTTP ${stampLinks.status} (nothing changed)`
     : `HTTP ${stampLinks.status} — ROWS CHANGED: ${short(stampLinks.body)}`,
 );
+
+// Round C: the send functions are the team's only.
+for (const [fn, args] of [
+  ["send_review_round", { p_link: NO_SUCH_ID, p_message: "anon check" }],
+  ["send_review_update", { p_link: NO_SUCH_ID }],
+]) {
+  const res = await call("POST", `/rest/v1/rpc/${fn}`, {
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  report(
+    res.status >= 400,
+    `call ${fn}()`,
+    `HTTP ${res.status}${res.status >= 400 ? " (refused)" : ` — ${short(res.body)}`}`,
+  );
+}
 
 // Bucket: list, public URL, signed URL, signed upload URL, direct upload.
 const list = await call("POST", `/storage/v1/object/list/${BUCKET}`, {
@@ -203,6 +226,8 @@ if (!SERVICE) {
   await checkTriggers();
   console.log("\nProfile setup items and comment platforms (service role, throwaway rows):\n");
   await checkProfile();
+  console.log("\nReview rounds and notes (service role, throwaway rows):\n");
+  await checkRounds();
 }
 
 async function admin(method, path, body, prefer = "return=representation") {
@@ -540,10 +565,194 @@ async function checkProfile() {
   }
 }
 
+async function checkRounds() {
+  const links = [crypto.randomUUID(), crypto.randomUUID()];
+  const posts = [];
+  const made = [];
+  const refusedWith = async (label, write, want) => {
+    try {
+      await write();
+      report(false, label, "ACCEPTED — the database should have refused it");
+    } catch (e) {
+      const ok = e.message.includes(want);
+      report(ok, label, ok ? `refused (${want})` : e.message);
+    }
+  };
+  try {
+    const [client] = await admin("GET", "clients?select=id&order=created_at&limit=1");
+    if (!client) return report("warn", "review rounds", "skipped — no client to attach to");
+    for (const id of links) {
+      await admin("POST", "review_links", {
+        id,
+        client_id: client.id,
+        name: `check-review C ${new Date().toISOString()}`,
+      });
+      made.push(id);
+    }
+    const roundsOf = (linkId) =>
+      admin("GET", `review_rounds?link_id=eq.${linkId}&select=id,number,kind&order=number`);
+    const [link] = await admin("GET", `review_links?id=eq.${links[0]}&select=current_round_id`);
+    const r1 = await roundsOf(links[0]);
+    report(
+      r1.length === 1 &&
+        r1[0].number === 1 &&
+        r1[0].kind === "internal" &&
+        link.current_round_id === r1[0].id,
+      "a new link starts in Round 1",
+      `${r1.map((r) => `${r.number} ${r.kind}`).join(", ") || "no rounds"}; current ${link.current_round_id === r1[0]?.id ? "Round 1" : link.current_round_id}`,
+    );
+
+    const newPost = async (linkId, over = {}) => {
+      const id = crypto.randomUUID();
+      await admin("POST", "review_posts", {
+        id,
+        client_id: client.id,
+        review_link_id: linkId,
+        caption: "check-review C",
+        media: [],
+        status: "in_review",
+        ...over,
+      });
+      posts.push(id);
+      return id;
+    };
+    const postA = await newPost(links[0], { sent_at: new Date().toISOString() });
+    const postB = await newPost(links[0]);
+    const note = (postId, over = {}) =>
+      admin("POST", "review_comments", {
+        post_id: postId,
+        author_name: "Check",
+        author_kind: "team",
+        body: "check-review C",
+        ...over,
+      }).then(([row]) => row);
+
+    const top = await note(postA, { platform: "instagram", view: "feed", pin_x: 10, pin_y: 10 });
+    report(
+      top.round_id === r1[0].id,
+      "a note joins the current round",
+      top.round_id === r1[0].id ? "Round 1" : String(top.round_id),
+    );
+
+    // The link goes to the client (what send_review_round does; it refuses the service role, below).
+    const [r2] = await admin("POST", "review_rounds", {
+      link_id: links[0],
+      client_id: client.id,
+      number: 2,
+      kind: "client",
+    });
+    await admin("PATCH", `review_links?id=eq.${links[0]}`, { current_round_id: r2.id });
+    const reply = await note(postA, { parent_id: top.id, platform: "x", view: "post" });
+    report(
+      reply.round_id === r1[0].id && reply.platform === "instagram" && reply.view === "feed",
+      "a reply takes its parent's place",
+      `round ${reply.round_id === r1[0].id ? "1" : reply.round_id}, ${reply.platform}, ${reply.view}`,
+    );
+    const later = await note(postA, {});
+    report(
+      later.round_id === r2.id,
+      "after the send: Round 2",
+      later.round_id === r2.id ? "Round 2" : String(later.round_id),
+    );
+    await refusedWith(
+      "a reply to a reply",
+      () => note(postA, { parent_id: reply.id }),
+      "bad_parent",
+    );
+    await refusedWith(
+      "a reply on another post",
+      () => note(postB, { parent_id: top.id }),
+      "bad_parent",
+    );
+
+    await refusedWith(
+      "a box with no pin",
+      () => note(postA, { box_w: 20, box_h: 20 }),
+      "review_comments_box_check",
+    );
+    await refusedWith(
+      "a box under 1 %",
+      () => note(postA, { pin_x: 10, pin_y: 10, box_w: 0.5, box_h: 20 }),
+      "review_comments_box_check",
+    );
+    await refusedWith(
+      "a box outside the media",
+      () => note(postA, { pin_x: 80, pin_y: 10, box_w: 30, box_h: 20 }),
+      "review_comments_box_check",
+    );
+    await refusedWith(
+      "one side only",
+      () => note(postA, { pin_x: 10, pin_y: 10, box_w: 20 }),
+      "review_comments_box_check",
+    );
+    const box = await note(postA, { pin_x: 20, pin_y: 30, box_w: 40.5, box_h: 25, view: "post" });
+    report(
+      Number(box.box_w) === 40.5 && Number(box.box_h) === 25,
+      "a box inside the media",
+      `${box.box_w} × ${box.box_h} at 20, 30`,
+    );
+    await refusedWith(
+      "an unknown view",
+      () => note(postA, { view: "sideways" }),
+      "review_comments_note_view_check",
+    );
+
+    for (const [fn, args] of [
+      ["send_review_round", { p_link: links[0], p_message: "check" }],
+      ["send_review_update", { p_link: links[0] }],
+    ])
+      await refusedWith(`${fn}() off the team`, () => admin("POST", `rpc/${fn}`, args), "not_team");
+
+    // Moving a post: not sent to the new link's client, and its notes go to that link's Round 1.
+    await admin("PATCH", `review_posts?id=eq.${postA}`, { review_link_id: links[1] });
+    const [moved] = await admin("GET", `review_posts?id=eq.${postA}&select=sent_at`);
+    report(moved.sent_at === null, "a moved post isn't sent yet", `sent_at ${moved.sent_at}`);
+    const [other] = await roundsOf(links[1]);
+    const movedNotes = await admin("GET", `review_comments?post_id=eq.${postA}&select=round_id`);
+    report(
+      movedNotes.length > 0 && movedNotes.every((n) => n.round_id === other.id),
+      "its notes move to the new Round 1",
+      `${movedNotes.filter((n) => n.round_id === other.id).length} of ${movedNotes.length}`,
+    );
+
+    // Deleting a link keeps its posts and their notes (no round).
+    await admin("DELETE", `review_links?id=eq.${links[1]}`, undefined, "return=minimal");
+    made.splice(made.indexOf(links[1]), 1);
+    const kept = await admin("GET", `review_comments?post_id=eq.${postA}&select=round_id`);
+    report(
+      kept.length === movedNotes.length && kept.every((n) => n.round_id === null),
+      "deleting a link keeps the notes",
+      `${kept.length} of ${movedNotes.length} kept, ${kept.filter((n) => n.round_id === null).length} with no round`,
+    );
+  } catch (err) {
+    report(false, "review rounds", err.message);
+  } finally {
+    await Promise.allSettled(
+      posts.map((id) => admin("DELETE", `review_posts?id=eq.${id}`, undefined, "return=minimal")),
+    );
+    for (const id of made)
+      await admin("DELETE", `review_links?id=eq.${id}`, undefined, "return=minimal").catch((e) =>
+        report(false, "clean up", `${e.message} — delete review_links ${id} by hand`),
+      );
+    const left = await admin("GET", `review_links?id=in.(${links.join(",")})&select=id`).catch(
+      () => null,
+    );
+    report(
+      Array.isArray(left) && left.length === 0,
+      "clean up",
+      Array.isArray(left) && left.length === 0
+        ? "throwaway links, rounds, posts and notes deleted"
+        : `delete review_links ${links.join(", ")} and their posts by hand`,
+    );
+  }
+}
+
 console.log(
   failures
     ? `\n✗ ${failures} check(s) failed.`
     : "\n✓ Review is closed to anonymous requests" +
-        (SERVICE ? ", the triggers match versionsReset, and profile items follow the rules." : "."),
+        (SERVICE
+          ? ", the triggers match versionsReset, profile items follow the rules, and rounds and notes do too."
+          : "."),
 );
 process.exit(failures ? 1 : 0);

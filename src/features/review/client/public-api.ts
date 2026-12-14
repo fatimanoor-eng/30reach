@@ -10,6 +10,8 @@ import type { PostKind, ProfilePart } from "../profile-rules";
 import type { Captions, Formats, LinkCard, Poll } from "../review-formats";
 import type { ReviewPlatform } from "../review-rules";
 import type { ClientStatus } from "../review-share";
+import type { NoteView } from "../review-api";
+import type { PinSpot } from "../pin-rules";
 
 export type PublicComment = {
   id: string;
@@ -22,6 +24,16 @@ export type PublicComment = {
   pin_y: number | null;
   /** Round B2: the platform tab it was left on (null: older notes, on the whole post). */
   platform?: ReviewPlatform | null;
+  /** Round C: a box from the pin, in % (null: a pin). */
+  box_w?: number | null;
+  box_h?: number | null;
+  /** Round C: the screen it was left on. */
+  view?: NoteView | null;
+  /** Round C: a reply's note. */
+  parent_id?: string | null;
+  /** Round C: its round's number, and whether that's the round on now (earlier ones are read-only). */
+  round?: number;
+  current?: boolean;
   resolved_at: string | null;
   created_at: string;
 };
@@ -94,10 +106,15 @@ const REFRESH_MS = 50 * 60_000;
 export const publicKey = (token: string) => ["review_public", token] as const;
 
 /** numeric() comes back as a string from PostgREST; pins are numbers here. */
+const num = (v: unknown) => (v == null ? null : Number(v));
 const tidy = (c: PublicComment): PublicComment => ({
   ...c,
-  pin_x: c.pin_x == null ? null : Number(c.pin_x),
-  pin_y: c.pin_y == null ? null : Number(c.pin_y),
+  pin_x: num(c.pin_x),
+  pin_y: num(c.pin_y),
+  box_w: num(c.box_w),
+  box_h: num(c.box_h),
+  // Notes from before rounds are the current round's.
+  current: c.current ?? true,
 });
 
 async function call<T>(body: Record<string, unknown>): Promise<T> {
@@ -151,7 +168,8 @@ export function usePublicReview(
   });
 }
 
-export type Spot = { slide: number; x: number; y: number } | null;
+/** Where a note is: a pin, or a box from it (Round C). */
+export type Spot = PinSpot | null;
 
 /** Put a change into the cached page (a new comment, a decision) without loading it again. */
 function usePatchPost(token: string) {
@@ -162,8 +180,17 @@ function usePatchPost(token: string) {
     );
 }
 
-const pinFields = (spot: Spot) =>
-  spot ? { slide: spot.slide, pin_x: spot.x, pin_y: spot.y } : { slide: 0 };
+const pinFields = (spot: Spot, view: NoteView | null) => ({
+  ...(spot
+    ? {
+        slide: spot.slide,
+        pin_x: spot.x,
+        pin_y: spot.y,
+        ...(spot.w != null && spot.h != null ? { box_w: spot.w, box_h: spot.h } : {}),
+      }
+    : { slide: 0 }),
+  ...(view ? { view } : {}),
+});
 
 export function useComment(token: string) {
   const patch = usePatchPost(token);
@@ -175,6 +202,8 @@ export function useComment(token: string) {
       spot: Spot;
       /** The platform tab it's left on. */
       platform: ReviewPlatform | null;
+      /** Round C: the screen it's left on. */
+      view: NoteView | null;
       website: string;
     }) => {
       const res = await call<{ comment: PublicComment | null }>({
@@ -185,7 +214,7 @@ export function useComment(token: string) {
         body: v.body,
         website: v.website,
         ...(v.platform ? { platform: v.platform } : {}),
-        ...pinFields(v.spot),
+        ...pinFields(v.spot, v.view),
       });
       return { postId: v.postId, comment: res.comment ? tidy(res.comment) : null };
     },
@@ -210,6 +239,7 @@ export function useDecide(token: string) {
       platform: ReviewPlatform | "all";
       note: string;
       spot: Spot;
+      view: NoteView | null;
       website: string;
     }) => {
       const seen = Object.fromEntries(v.post.versions.map((x) => [x.platform, x.updated_at]));
@@ -229,7 +259,7 @@ export function useDecide(token: string) {
         seen,
         note: v.note,
         website: v.website,
-        ...pinFields(v.spot),
+        ...pinFields(v.spot, v.view),
       });
       return { postId: v.post.id, ...res };
     },

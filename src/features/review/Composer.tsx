@@ -91,7 +91,7 @@ export function Composer({
   return (
     <section
       aria-labelledby="composer-title"
-      className="flex flex-col gap-6 rounded-card border border-line bg-surface p-4 md:p-6"
+      className="@container flex flex-col gap-6 rounded-card border border-line bg-surface p-4 md:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="composer-title" className="text-card">
@@ -184,7 +184,7 @@ export function Composer({
         <p className="text-small text-muted">Turn on a platform to add its media.</p>
       )}
 
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 @lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <Field label="Goes live" icon={<CalendarDays size={16} />} suffix="ET">
           {(id) => (
             <input

@@ -8,6 +8,9 @@
 //     post's next platform still to review, else the next post.
 //   - notes and pins belong to the tab they were left on (older notes show on every tab).
 //   - a profile setup item shows the platform's page (on a computer / on a phone) and "Approve the banner".
+// Round C (15 Dec 2026): a drag on the media draws a box (mouse, pen, and fingers from tablet width up; a tap on a
+// phone is a pin); each note says its platform, view, slide and pin or box. The notes of this round are the thread;
+// earlier rounds' notes sit under it, collapsed and read-only. Replies from the team show under their note.
 import {
   Check,
   Grid3x3,
@@ -44,6 +47,7 @@ import { slidesOf } from "../views/shape";
 import { approveAllLine, approveLabel, type NextStep, tabLabel } from "./decide-rules";
 import { PostCard } from "./PostCard";
 import { type PublicPost, type PublicVersion, useComment, useDecide } from "./public-api";
+import type { NoteView } from "../review-api";
 
 type View = "post" | "phone" | "grid";
 const GRID_PLATFORMS: ReviewPlatform[] = ["instagram", "tiktok"];
@@ -100,12 +104,28 @@ export function PostReview({
   const boxId = useId();
   const hintId = useId();
 
-  // Notes left on another tab stay there (older ones, with no platform, show on every tab).
-  const onThisTab = post.comments.filter((c) => !c.platform || c.platform === platform);
-  const numbers = pinNumbers(onThisTab);
+  // Notes left on another tab stay there (older ones, with no platform, show on every tab). This round's notes are
+  // the thread and the pins; earlier rounds' are read-only.
+  const tabNotes = post.comments.filter((c) => !c.platform || c.platform === platform);
+  const onThisTab = tabNotes.filter((c) => c.current !== false);
+  const earlier = tabNotes.filter((c) => c.current === false);
+  const numbers = pinNumbers(onThisTab.filter((c) => !c.parent_id));
   const pins: MediaPin[] = onThisTab
-    .filter((c) => !c.resolved_at && c.pin_x != null && c.pin_y != null)
-    .map((c) => ({ id: c.id, n: numbers.get(c.id)!, slide: c.slide, x: c.pin_x!, y: c.pin_y! }));
+    .filter((c) => !c.parent_id && !c.resolved_at && c.pin_x != null && c.pin_y != null)
+    .map((c) => ({
+      id: c.id,
+      n: numbers.get(c.id)!,
+      slide: c.slide,
+      x: c.pin_x!,
+      y: c.pin_y!,
+      w: c.box_w,
+      h: c.box_h,
+    }));
+  const noteView: NoteView = profile
+    ? pageView === "desktop"
+      ? "page_desktop"
+      : "page_phone"
+    : "post";
   const many = slidesOf(shown.media).length > 1;
   const busy = comment.isPending || decide.isPending;
   const note = text.trim();
@@ -131,7 +151,7 @@ export function PostReview({
     if (!note || busy) return;
     requireName((name) =>
       comment.mutate(
-        { postId: post.id, name, body: note, spot: draft, platform, website },
+        { postId: post.id, name, body: note, spot: draft, platform, view: noteView, website },
         { onSuccess: reset, onError: showError },
       ),
     );
@@ -147,6 +167,7 @@ export function PostReview({
           platform: target,
           note: decision === "changes" ? note : "",
           spot: decision === "changes" && note ? draft : null,
+          view: noteView,
           website,
         },
         {
@@ -183,6 +204,7 @@ export function PostReview({
   const thread = (
     <FeedbackThread
       comments={onThisTab}
+      earlier={earlier}
       pins={numbers}
       active={active}
       many={many}
@@ -207,14 +229,14 @@ export function PostReview({
           <span className="inline-flex size-5 items-center justify-center rounded-full border-2 border-dashed border-ink bg-flash text-small">
             +
           </span>
-          Pinned
+          {draft.w != null ? "Box" : "Pinned"}
           {many
             ? ` on ${shown.media[0]?.type === "pdf" ? "page" : "slide"} ${draft.slide + 1}`
             : " on the post"}
           <button
             type="button"
             onClick={() => setDraft(null)}
-            aria-label="Remove the pin"
+            aria-label={draft.w != null ? "Remove the box" : "Remove the pin"}
             className="-my-3 ml-auto inline-flex size-11 items-center justify-center text-muted hover:text-ink md:size-8"
           >
             <X size={14} aria-hidden="true" />
@@ -363,7 +385,7 @@ export function PostReview({
               : "Leave a note below"}
         </p>
         {status}
-        {onThisTab.length > 0 && thread}
+        {(onThisTab.length > 0 || earlier.length > 0) && thread}
         {box}
         {buttons}
       </section>

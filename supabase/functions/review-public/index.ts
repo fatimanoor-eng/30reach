@@ -12,8 +12,14 @@
 //       versions (review_versions); `own_media` lists the versions with their own media. B2 sends the versions.
 //       Round B2 (14 Dec 2026): each post also has `kind` / `profile_part` (profile setup items) and `versions`
 //       (each platform's status, who decided and when, and its updated_at, which `decide` sends back).
-// POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, platform?, website? }
+// POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, box_w?, box_h?, view?, platform?,
+//        website? }
 //   → 200 { comment }   (platform: the tab it was left on)
+//       Round C (15 Dec 2026): a note can be a box (pin = its top-left corner, box_w / box_h in %), and says the view
+//       it was left on. It belongs to the link's current round (the database sets it).
+// Round C: the client sees only the posts the team has sent (sent_at), and only the notes clientNotes() allows:
+//   client rounds up to the current one (earlier ones read-only on the page), never internal ones, never hidden
+//   ones, replies only under a shown note. Each note has `round` (its number) and `current`.
 // POST { action: "decide", token, post_id, name, decision: "approved" | "changes", platform, seen, note?, slide?,
 //        pin_x?, pin_y?, website? }
 //   → 200 { post: { client_status, decided_by_name, decided_at, changed_after_approval, versions }, comment | null }
@@ -36,6 +42,8 @@ import { json, readJson, type SupabaseClient, withSupabase } from "../_shared/se
 import { decideTargets, staleVersions } from "../_shared/review-versions.ts";
 import {
   byGoLive,
+  clientNotes,
+  withClient,
   type LinkRow,
   linkOpen,
   MEDIA_URL_SECONDS,
@@ -45,6 +53,8 @@ import {
   postFromVersions,
   publicMedia,
   shouldStampOpened,
+  type NoteRow,
+  type RoundRow,
   type StoredMedia,
   type VersionRow,
   versionPaths,
@@ -52,7 +62,7 @@ import {
 
 const BUCKET = "review-media";
 const COMMENT_COLUMNS =
-  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, platform, resolved_at, created_at";
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, parent_id, round_id, hidden_from_client, resolved_at, created_at";
 const VERSION_COLUMNS =
   "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
 const POST_COLUMNS = `id, title, caption, media, goes_live_at, kind, profile_part, created_at, versions:review_versions(${VERSION_COLUMNS})`;
@@ -74,14 +84,14 @@ const ended = () => json({ error: "link_ended" }, 404);
 async function openLink(admin: SupabaseClient, token: string): Promise<LinkRow | null> {
   const { data } = await admin
     .from("review_links")
-    .select("id, client_id, name, expires_at, revoked_at")
+    .select("id, client_id, name, expires_at, revoked_at, current_round_id")
     .eq("share_token", token)
     .maybeSingle();
   const link = (data ?? null) as LinkRow | null;
   return linkOpen(link) ? link : null;
 }
 
-/** A post on this link that the client may see (in review), with its versions, or null. */
+/** A post on this link that the client may see (in review and sent), with its versions, or null. */
 async function postOnLink(admin: SupabaseClient, link: LinkRow, postId: string) {
   const { data } = await admin
     .from("review_posts")
@@ -89,6 +99,7 @@ async function postOnLink(admin: SupabaseClient, link: LinkRow, postId: string) 
     .eq("id", postId)
     .eq("review_link_id", link.id)
     .eq("status", "in_review")
+    .not("sent_at", "is", null)
     .maybeSingle();
   return (data ?? null) as { id: string; versions: VersionRow[] } | null;
 }
@@ -140,7 +151,7 @@ async function signed(admin: SupabaseClient, bucket: string, paths: string[]) {
   return out;
 }
 
-async function load(admin: SupabaseClient, link: LinkRow) {
+async function load(admin: SupabaseClient, link: LinkRow, rounds: RoundRow[]) {
   const [client, platforms, logos, posts] = await Promise.all([
     admin
       .from("clients")
@@ -163,10 +174,14 @@ async function load(admin: SupabaseClient, link: LinkRow) {
       .from("review_posts")
       .select(POST_COLUMNS)
       .eq("review_link_id", link.id)
-      .eq("status", "in_review"),
+      .eq("status", "in_review")
+      .not("sent_at", "is", null),
   ]);
   if (posts.error) throw new Error("posts");
-  const rows = ((posts.data ?? []) as PostRow[]).sort(byGoLive);
+  // Round C: nothing while the link is internal (sent posts always have a client round; this is the backstop).
+  const rows = withClient(rounds, link.current_round_id ?? null)
+    ? ((posts.data ?? []) as PostRow[]).sort(byGoLive)
+    : [];
 
   const ids = rows.map((p) => p.id);
   const comments = ids.length
@@ -175,10 +190,16 @@ async function load(admin: SupabaseClient, link: LinkRow) {
         .select(COMMENT_COLUMNS)
         .in("post_id", ids)
         .order("created_at")
-    : { data: [] };
+    : { data: [], error: null };
+  if (comments.error) throw new Error("comments");
+  // Round C: only what the client may see (never internal or hidden notes), decided here, not in the browser.
+  const visible = clientNotes(
+    (comments.data ?? []) as (NoteRow & { post_id: string })[],
+    rounds,
+    link.current_round_id ?? null,
+  );
   const byPost = new Map<string, unknown[]>();
-  for (const c of (comments.data ?? []) as { post_id: string }[])
-    byPost.set(c.post_id, [...(byPost.get(c.post_id) ?? []), c]);
+  for (const c of visible) byPost.set(c.post_id, [...(byPost.get(c.post_id) ?? []), c]);
 
   const urls = await signed(
     admin,
@@ -247,13 +268,32 @@ async function load(admin: SupabaseClient, link: LinkRow) {
   };
 }
 
+/** The link's rounds (Round C). */
+async function linkRounds(admin: SupabaseClient, link: LinkRow): Promise<RoundRow[]> {
+  const { data, error } = await admin
+    .from("review_rounds")
+    .select("id, number, kind")
+    .eq("link_id", link.id);
+  if (error) throw new Error("rounds");
+  return (data ?? []) as RoundRow[];
+}
+
+type Mark = {
+  slide: number;
+  pin: { x: number; y: number } | null;
+  box: { w: number; h: number } | null;
+  view: string | null;
+};
+
+/** The client's note, in the link's current round (set by the database), shaped as load shows it. */
 async function addComment(
   admin: SupabaseClient,
+  link: LinkRow,
   postId: string,
   name: string,
   body: string,
-  slide = 0,
-  pin: { x: number; y: number } | null = null,
+  mark: Mark,
+  rounds: RoundRow[],
   platform: string | null = null,
 ) {
   const { data, error } = await admin
@@ -263,16 +303,21 @@ async function addComment(
       author_name: name,
       author_kind: "client",
       body,
-      slide,
-      pin_x: pin?.x ?? null,
-      pin_y: pin?.y ?? null,
+      slide: mark.slide,
+      pin_x: mark.pin?.x ?? null,
+      pin_y: mark.pin?.y ?? null,
+      box_w: mark.box?.w ?? null,
+      box_h: mark.box?.h ?? null,
+      view: mark.view,
       platform,
       created_by: null,
     })
     .select(COMMENT_COLUMNS)
     .single();
   if (error) throw new Error("comment");
-  return data;
+  // The link is with the client (checked before any write), so the new note is shown; shaped as load shows it.
+  const [shown] = clientNotes([data as NoteRow], rounds, link.current_round_id ?? null);
+  return shown ?? null;
 }
 
 export default {
@@ -285,9 +330,10 @@ export default {
     try {
       const link = await openLink(admin, parsed.token);
       if (!link) return ended();
+      const rounds = await linkRounds(admin, link);
       if (parsed.action === "load") {
         const [body] = await Promise.all([
-          load(admin, link),
+          load(admin, link, rounds),
           shouldStampOpened(parsed, () => callerIsTeam(req))
             .then((stamp) => (stamp ? stampOpened(admin, link, parsed.name) : undefined))
             .catch(() => console.error("review-public opened stamp failed")),
@@ -295,6 +341,9 @@ export default {
         return json(body);
       }
 
+      // Round C: writes only while the link is with the client, checked before anything is saved.
+      if (!withClient(rounds, link.current_round_id ?? null))
+        return json({ error: "post_not_found" }, 404);
       const post = await postOnLink(admin, link, parsed.postId);
       if (!post) return json({ error: "post_not_found" }, 404);
       // The hidden field was filled in: looks done, nothing saved.
@@ -314,11 +363,12 @@ export default {
         return json({
           comment: await addComment(
             admin,
+            link,
             post.id,
             parsed.name,
             parsed.body,
-            parsed.slide,
-            parsed.pin,
+            parsed,
+            rounds,
             platform,
           ),
         });
@@ -351,11 +401,12 @@ export default {
       const comment = parsed.note
         ? await addComment(
             admin,
+            link,
             post.id,
             parsed.name,
             parsed.note,
-            parsed.slide,
-            parsed.pin,
+            parsed,
+            rounds,
             parsed.platform === "all" ? null : parsed.platform,
           )
         : null;

@@ -5,7 +5,9 @@ import {
   ready,
   savedFromRpc,
   signInAs,
+  storedLink,
   storedPost,
+  stubRounds,
   stubSupabase,
   tapTargetsOk,
 } from "./helpers";
@@ -148,16 +150,18 @@ async function setup(page: Page, w: World = world()) {
         reviewer_name: body.reviewer_name ?? null,
         created_at: new Date().toISOString(),
       });
-      w.links.unshift(row);
-      return r.fulfill(json(row, 201));
+      // A new link starts in Round 1 (the database's trigger).
+      w.links.unshift({ ...row, round: 1 });
+      return r.fulfill(json(storedLink({ ...row, round: 1 }), 201));
     }
     if (req.method() === "PATCH") {
       const l = w.links.find((x) => x.id === idOf(req.url()))!;
       Object.assign(l, req.postDataJSON());
-      return r.fulfill(json(l));
+      return r.fulfill(json(storedLink(l)));
     }
-    return r.fulfill(json(w.links));
+    return r.fulfill(json(w.links.map(storedLink)));
   });
+  await stubRounds(page, () => w.links);
   // Round B1: saved through save_review_post(); fixtures stay readable and are served as stored (storedPost).
   await page.route("**/rest/v1/rpc/save_review_post", (r) => {
     const body = r.request().postDataJSON() as { p_post: Row; p_versions: Row[] };

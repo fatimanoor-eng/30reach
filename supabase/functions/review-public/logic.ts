@@ -20,6 +20,19 @@ export const MEDIA_URL_SECONDS = 3600;
 export type Pin = { slide: number; x: number; y: number };
 
 export const PLATFORMS = ["instagram", "facebook", "x", "linkedin", "tiktok"] as const;
+/** Round C: the screen a note was left on (the client page's views; profile setup's page views). */
+export const NOTE_VIEWS = [
+  "feed",
+  "profile",
+  "opened",
+  "full",
+  "post",
+  "page_desktop",
+  "page_phone",
+] as const;
+export type NoteView = (typeof NOTE_VIEWS)[number];
+/** Round C: a box is at least this big each way (% of the media), so a click never makes a sliver. */
+export const BOX_MIN = 1;
 const isPlatform = (v: unknown): v is string =>
   typeof v === "string" && (PLATFORMS as readonly string[]).includes(v);
 
@@ -42,6 +55,10 @@ export type PublicRequest =
       body: string;
       slide: number;
       pin: { x: number; y: number } | null;
+      /** Round C: a box from the pin (its top-left corner), in % of the media; null = a pin. */
+      box: { w: number; h: number } | null;
+      /** Round C: the view it was left on (null: none given). */
+      view: NoteView | null;
       /** Round B2: the platform tab it was left on (null: none given). */
       platform: string | null;
       /** The hidden field: a person leaves it empty. */
@@ -57,6 +74,8 @@ export type PublicRequest =
       note: string;
       slide: number;
       pin: { x: number; y: number } | null;
+      box: { w: number; h: number } | null;
+      view: NoteView | null;
       /** Round B2: one platform's version, or "all" (approving only). */
       platform: DecideTarget;
       /** platform → the version's updated_at the client saw (stale → 409, the page looks again). */
@@ -88,6 +107,24 @@ export function cleanPin(x: unknown, y: unknown): { x: number; y: number } | nul
   return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
 }
 
+/**
+ * Round C: a box from a pin: both sides or neither, numbers, at least BOX_MIN, inside the media (the pin is the
+ * top-left corner). null = a pin (or nothing); undefined = not a valid box.
+ */
+export function cleanBox(
+  pin: { x: number; y: number } | null,
+  w: unknown,
+  h: unknown,
+): { w: number; h: number } | null | undefined {
+  if (w == null && h == null) return null;
+  if (!pin || typeof w !== "number" || typeof h !== "number") return undefined;
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return undefined;
+  const box = { w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100 };
+  if (box.w < BOX_MIN || box.h < BOX_MIN) return undefined;
+  if (pin.x + box.w > 100.01 || pin.y + box.h > 100.01) return undefined;
+  return box;
+}
+
 export function parseRequest(body: Record<string, unknown>): PublicRequest | BadRequest {
   const token = text(body.token);
   if (!TOKEN_RE.test(token)) return { error: "bad_request", field: "token" };
@@ -113,6 +150,11 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
     return { error: "bad_request", field: "slide" };
   const pin = cleanPin(body.pin_x, body.pin_y);
   if (pin === undefined) return { error: "bad_request", field: "pin" };
+  const box = cleanBox(pin, body.box_w, body.box_h);
+  if (box === undefined) return { error: "bad_request", field: "box" };
+  if (body.view != null && !(NOTE_VIEWS as readonly unknown[]).includes(body.view))
+    return { error: "bad_request", field: "view" };
+  const view = (body.view ?? null) as NoteView | null;
 
   if (action === "comment") {
     const comment = cleanBody(body.body);
@@ -120,7 +162,7 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
     if (body.platform != null && !isPlatform(body.platform))
       return { error: "bad_request", field: "platform" };
     const platform = body.platform == null ? null : (body.platform as string);
-    return { action, token, postId, name, body: comment, slide, pin, platform, trap };
+    return { action, token, postId, name, body: comment, slide, pin, box, view, platform, trap };
   }
 
   const decision = body.decision;
@@ -138,7 +180,21 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
     return { error: "bad_request", field: "decision" };
   const seen = cleanSeen(body.seen);
   if (!seen) return { error: "bad_request", field: "seen" };
-  return { action, token, postId, name, decision, note, slide, pin, platform, seen, trap };
+  return {
+    action,
+    token,
+    postId,
+    name,
+    decision,
+    note,
+    slide,
+    pin,
+    box,
+    view,
+    platform,
+    seen,
+    trap,
+  };
 }
 
 /** { instagram: "2026-12-14T10:00:00.123+00:00", … }: platform names to timestamps, nothing else. */
@@ -159,6 +215,8 @@ export type LinkRow = {
   name: string;
   expires_at: string;
   revoked_at: string | null;
+  /** Round C: the round the link is in now. */
+  current_round_id?: string | null;
 };
 
 /** A link works until it is revoked or its date passes. */
@@ -288,4 +346,69 @@ export function postFromVersions(versions: readonly VersionRow[]) {
       updated_at: v.updated_at,
     })),
   };
+}
+
+// ───────────────────────────────────────────── Round C: what the client may see
+
+export type NoteRow = {
+  id: string;
+  round_id: string | null;
+  parent_id: string | null;
+  hidden_from_client: boolean;
+};
+export type RoundRow = { id: string; number: number; kind: "internal" | "client" };
+
+/**
+ * The notes the client may see, each with its round's number and whether it is from the round they're in now
+ * (Fatima, 15 Dec: earlier client rounds stay, collapsed and read-only):
+ * - only notes in a client round, up to the current one: never an internal round's (resolved or not), never a
+ *   draft's (no round);
+ * - never one the team hid from the client;
+ * - a reply only when its note is shown.
+ * Keeps the order it was given. The `hidden_from_client` flag and the round id don't go to the client.
+ */
+/**
+ * Round C: is the link with the client now (its current round is a client round)? Only then does the client see
+ * posts or write: a comment or a decision is refused before anything is saved, never half-saved (15 Dec: a "changes"
+ * decision on a link still in Round 1 saved the decision and the note, then answered 500).
+ */
+export function withClient(rounds: readonly RoundRow[], currentRoundId: string | null): boolean {
+  return !!currentRoundId && rounds.some((r) => r.id === currentRoundId && r.kind === "client");
+}
+
+export function clientNotes<N extends NoteRow>(
+  notes: readonly N[],
+  rounds: readonly RoundRow[],
+  currentRoundId: string | null,
+): (Omit<N, "hidden_from_client" | "round_id"> & { round: number; current: boolean })[] {
+  const byId = new Map(rounds.map((r) => [r.id, r]));
+  const current = currentRoundId ? byId.get(currentRoundId) : undefined;
+  if (!current || current.kind !== "client") return [];
+  const shown = (n: NoteRow) => {
+    const round = n.round_id ? byId.get(n.round_id) : undefined;
+    return (
+      !!round && round.kind === "client" && round.number <= current.number && !n.hidden_from_client
+    );
+  };
+  const tops = new Map(notes.filter((n) => !n.parent_id).map((n) => [n.id, n]));
+  return notes
+    .filter((n) => {
+      if (!shown(n)) return false;
+      if (!n.parent_id) return true;
+      const parent = tops.get(n.parent_id);
+      return !!parent && shown(parent);
+    })
+    .map((n) => {
+      const round = byId.get(n.round_id!)!;
+      const out = { ...n, round: round.number, current: round.id === current.id } as Partial<N> & {
+        round: number;
+        current: boolean;
+      };
+      delete out.hidden_from_client;
+      delete out.round_id;
+      return out as Omit<N, "hidden_from_client" | "round_id"> & {
+        round: number;
+        current: boolean;
+      };
+    });
 }

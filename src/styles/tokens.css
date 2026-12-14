@@ -30,6 +30,7 @@
   --color-fresh: #0c5238; /* B30 Fresh */
   --color-spark: #f95050; /* B30 Spark */
   --color-blue: #3457ba; /* B30 Blue */
+  --color-tint-blue: #e8edfb; /* Review round pill "With the client" (24b / 24c): blue text on it is AA */
   --color-youtube: #c4302b; /* YouTube (Slice 18): a deeper, muted red, clearly not Spark (#f95050, errors). Dark: ink text on a surface chip on top, never on it */
   --color-amber: #e39a00; /* stale data dot */
   --color-amber-text: #b26b00; /* stale data text */

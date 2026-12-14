@@ -12,12 +12,16 @@ import {
   staleVersions,
   type VersionStatus,
 } from "../supabase/functions/_shared/review-versions";
-import { postFromVersions } from "../supabase/functions/review-public/logic";
+import { clientNotes, postFromVersions } from "../supabase/functions/review-public/logic";
 import {
   noSidewaysScroll,
   ready,
+  roundsOf,
+  SENT_AT,
   signInAs,
+  storedLink,
   storedPost,
+  stubRounds,
   stubSupabase,
   tapTargetsOk,
 } from "./helpers";
@@ -38,7 +42,15 @@ const TOKEN = "Ab3_x".repeat(8) + "Q-z"; // 43 URL-safe characters, like a real 
 const MEDIA = "https://media.example.test";
 
 type Row = Record<string, unknown>;
-type Db = { links: Row[]; posts: Row[]; comments: Row[]; reads: Row[]; calls: Row[] };
+type Db = {
+  links: Row[];
+  posts: Row[];
+  comments: Row[];
+  reads: Row[];
+  calls: Row[];
+  /** Round C: send_review_round / send_review_update calls. */
+  sends: Row[];
+};
 
 const link = (over: Row = {}): Row => ({
   id: "link-4",
@@ -85,6 +97,7 @@ const freshDb = (): Db => ({
   comments: [],
   reads: [],
   calls: [],
+  sends: [],
 });
 
 const COLOURS: Record<string, [number, number, number]> = {
@@ -122,7 +135,25 @@ async function stubPublic(target: BrowserContext, db: Db) {
     const l = db.links.find((x) => x.share_token === body.token);
     const ended = !l || l.revoked_at != null || Date.parse(String(l.expires_at)) <= Date.now();
     if (ended) return r.fulfill(json({ error: "link_ended" }, 404));
-    const onLink = db.posts.filter((p) => p.review_link_id === l.id && p.status === "in_review");
+    // Round C: only posts sent to the client, and only the notes it may see (the function's own rule).
+    const onLink = db.posts.filter(
+      (p) => p.review_link_id === l.id && p.status === "in_review" && p.sent_at,
+    );
+    const current = String(storedLink(l).current_round_id);
+    const visible = (postId: unknown) =>
+      clientNotes(
+        db.comments
+          .filter((c) => c.post_id === postId)
+          .map((c) => ({
+            ...c,
+            id: String(c.id),
+            round_id: (c.round_id as string | null | undefined) ?? `${l.id}:r2`,
+            parent_id: (c.parent_id as string | null | undefined) ?? null,
+            hidden_from_client: c.hidden_from_client === true,
+          })),
+        roundsOf([l]) as { id: string; number: number; kind: "internal" | "client" }[],
+        current,
+      );
     const publicMedia = (list: Row[], key: string) =>
       list.map((m, i) => ({
         key: `${key}:${i}`,
@@ -171,7 +202,7 @@ async function stubPublic(target: BrowserContext, db: Db) {
                   publicMedia(o.media as unknown as Row[], `${p.id}:${o.platform}`),
                 ]),
               ),
-              comments: db.comments.filter((c) => c.post_id === p.id),
+              comments: visible(p.id),
             };
           }),
         }),
@@ -193,13 +224,19 @@ async function stubPublic(target: BrowserContext, db: Db) {
         slide: body.slide ?? 0,
         pin_x: body.pin_x ?? null,
         pin_y: body.pin_y ?? null,
+        box_w: body.box_w ?? null,
+        box_h: body.box_h ?? null,
+        view: body.view ?? null,
         // A platform the post doesn't have is saved as the whole post's note (as the function does).
         platform: has(platform) ? platform : null,
+        parent_id: null,
+        round_id: current,
+        hidden_from_client: false,
         resolved_at: null,
         created_at: new Date().toISOString(),
       };
       db.comments.push(c);
-      return c;
+      return visible(p.id).find((x) => x.id === c.id) ?? null;
     };
     if (body.action === "comment")
       return r.fulfill(json({ comment: addComment(String(body.body), body.platform) }));
@@ -252,10 +289,11 @@ async function stubTeam(page: Page, db: Db) {
     if (req.method() === "PATCH") {
       const l = db.links.find((x) => x.id === idOf(req.url()))!;
       Object.assign(l, req.postDataJSON());
-      return r.fulfill(json(l));
+      return r.fulfill(json(storedLink(l)));
     }
-    return r.fulfill(json(db.links));
+    return r.fulfill(json(db.links.map(storedLink)));
   });
+  await stubRounds(page, () => db.links);
   await page.route("**/rest/v1/rpc/new_review_token", (r) => {
     const l = db.links.find((x) => x.id === (r.request().postDataJSON() as Row).p_link)!;
     Object.assign(l, {
@@ -263,24 +301,66 @@ async function stubTeam(page: Page, db: Db) {
       expires_at: "2030-01-10T04:59:00.000Z",
       revoked_at: null,
     });
-    return r.fulfill(json([l]));
+    return r.fulfill(json([storedLink(l)]));
   });
   await page.route("**/rest/v1/review_posts**", (r) =>
     r.request().method() === "GET" ? r.fulfill(json(db.posts.map(storedPost))) : r.fallback(),
   );
+  // Round C: Send to client / Send again (send_review_round) and Send update (send_review_update), as the SQL does.
+  const roundNumber = (l: Row) => Number(String(storedLink(l).current_round_id).split(":r").pop());
+  const sendUnsent = (linkId: unknown) => {
+    const unsent = db.posts.filter(
+      (p) => p.review_link_id === linkId && p.status === "in_review" && !p.sent_at,
+    );
+    for (const p of unsent) p.sent_at = new Date().toISOString();
+    return unsent.length;
+  };
+  await page.route("**/rest/v1/rpc/send_review_round", (r) => {
+    const body = r.request().postDataJSON() as Row;
+    db.sends.push(body);
+    const l = db.links.find((x) => x.id === body.p_link)!;
+    const next = roundNumber(l) + 1;
+    delete l.round;
+    l.current_round_id = `${l.id}:r${next}`;
+    return r.fulfill(json([{ round_number: next, posts_sent: sendUnsent(l.id) }]));
+  });
+  await page.route("**/rest/v1/rpc/send_review_update", (r) => {
+    const body = r.request().postDataJSON() as Row;
+    db.sends.push(body);
+    const l = db.links.find((x) => x.id === body.p_link)!;
+    if (roundNumber(l) < 2)
+      return r.fulfill(json({ code: "P0001", message: "not_with_client" }, 400));
+    return r.fulfill(json(sendUnsent(l.id)));
+  });
   await page.route("**/rest/v1/review_comments**", (r) => {
     const req = r.request();
     if (req.method() === "POST") {
       const body = req.postDataJSON() as Row;
+      // As the database's trigger: a reply takes its note's round, platform and view; a note, its link's round.
+      const parent = db.comments.find((x) => x.id === body.parent_id);
+      const post = db.posts.find((x) => x.id === body.post_id);
+      const link = db.links.find((x) => x.id === post?.review_link_id);
       const c = {
         id: `c-${db.comments.length + 1}`,
         slide: 0,
         pin_x: null,
         pin_y: null,
+        box_w: null,
+        box_h: null,
+        view: null,
+        parent_id: null,
+        hidden_from_client: false,
         resolved_at: null,
         created_at: new Date().toISOString(),
         author_kind: "team",
+        created_by: ME,
         ...body,
+        round_id: parent
+          ? parent.round_id
+          : link
+            ? String(storedLink(link).current_round_id)
+            : null,
+        ...(parent ? { platform: parent.platform, view: parent.view } : {}),
       };
       db.comments.push(c);
       return r.fulfill(json(c, 201));
@@ -481,7 +561,7 @@ test.describe("Review link (client)", () => {
 
     // Opening it shows the pinned comment, marks it seen; the team replies and resolves it.
     await page.getByRole("link", { name: "Hunger was never the problem" }).click();
-    const feedback = page.getByRole("region", { name: "Feedback" });
+    const feedback = page.getByRole("region", { name: "Notes" });
     await expect(feedback.getByTestId("client-status")).toHaveText("Approved");
     // One decision per platform.
     const decisions = feedback.getByTestId("version-decision");
@@ -493,7 +573,7 @@ test.describe("Review link (client)", () => {
     await expect.poll(() => db.reads.map((r) => r.post_id)).toContain("p-1");
 
     await feedback.getByLabel("Reply to the client").fill("Yes, we'll make it bigger.");
-    await feedback.getByRole("button", { name: "Reply", exact: true }).click();
+    await feedback.getByRole("button", { name: "Send note" }).click();
     await expect(feedback.getByTestId("comment")).toHaveCount(2);
     expect(db.comments.at(-1)).toMatchObject({ author_kind: "team", post_id: "p-1" });
     await feedback
@@ -578,6 +658,7 @@ test.describe("Review link (client)", () => {
       media: [{ path: `${CLIENT}/p-4/blue.png`, type: "image", width: 1128, height: 191 }],
       goes_live_at: null,
       status: "in_review",
+      sent_at: SENT_AT,
       kind: "profile",
       profile_part: "banner",
       created_at: "2026-12-09T12:00:00Z",
@@ -731,6 +812,429 @@ test.describe("Review link (client)", () => {
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toMatch(/\/r\/N{43}$/);
     expect(db.links[0]).toMatchObject({ share_token: "N".repeat(43), revoked_at: null });
+  });
+});
+
+// ───────────────────────────────────────────── Round C (15 Dec 2026): rounds, box notes, Send to client
+
+/** signInAs's user: "you" in "Ryan and you". */
+const ME = "00000000-0000-4000-8000-000000000001";
+const note = (
+  id: string,
+  postId: string,
+  round: number | null,
+  body: string,
+  over: Row = {},
+): Row => ({
+  id,
+  post_id: postId,
+  author_name: "Ryan Reyes",
+  author_kind: "team",
+  body,
+  slide: 0,
+  pin_x: null,
+  pin_y: null,
+  box_w: null,
+  box_h: null,
+  view: "post",
+  platform: null,
+  round_id: round === null ? null : `link-4:r${round}`,
+  parent_id: null,
+  hidden_from_client: false,
+  resolved_at: null,
+  created_by: "u-ryan",
+  created_at: "2026-12-10T10:00:00Z",
+  ...over,
+});
+const DOUG = { author_name: "Doug", author_kind: "client", created_by: null };
+
+/** The client's `load` answer, as the page got it (what reaches the browser, not just what's drawn). */
+async function loadAnswer(client: Page, open: () => Promise<unknown>) {
+  const res = client.waitForResponse(
+    (r) =>
+      r.url().includes("/functions/v1/review-public") &&
+      (r.request().postDataJSON() as Row).action === "load",
+  );
+  await open();
+  return (await (await res).json()) as { posts: { id: string; comments: Row[] }[] };
+}
+const card = (page: Page, title: string) => page.getByRole("article").filter({ hasText: title });
+
+test.describe("Review rounds (round C)", () => {
+  test("Round 1 is the team's: Ready cards, Send to client, then the client sees Round 2", async ({
+    page,
+    browser,
+  }, info) => {
+    const db = freshDb();
+    db.links = [link({ round: 1, reviewer_name: "Doug" })];
+    for (const p of db.posts) p.sent_at = null;
+    db.posts[2].status = "draft";
+    db.comments = [
+      note("n-1", "p-1", 1, "Is the headline too long?", {
+        pin_x: 20,
+        pin_y: 30,
+        box_w: 40,
+        box_h: 20,
+      }),
+      note("n-2", "p-2", 1, "Swap the photo", {
+        resolved_at: "2026-12-10T11:00:00Z",
+        created_by: ME,
+        author_name: "Fatima Noor",
+      }),
+    ];
+    await stubTeam(page, db);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+    // The client, before the send: nothing to review, and nothing of the team's in the answer.
+    const client = await clientPage(browser, info, db);
+    const before = await loadAnswer(client, () => openAsClient(client));
+    expect(before.posts).toEqual([]);
+    await expect(client.getByRole("heading", { name: "Nothing to review yet" })).toBeVisible();
+
+    // 24b / 24d: Round 1 · Internal, "Not sent to Doug yet", Ready or open notes on each card, no Copy link.
+    await ready(page, "/review/link-4");
+    await expect(page.getByTestId("round-pill")).toHaveText("Round 1 · Internal");
+    await expect(page.getByTestId("not-sent")).toHaveText("Not sent to Doug yet");
+    await expect(page.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
+    await expect(card(page, "Hunger was never the problem").getByTestId("card-status")).toHaveText(
+      "1 open note",
+    );
+    await expect(card(page, "Small steps").getByTestId("card-status")).toHaveText("Ready");
+    await expect(card(page, "Walk it off").getByTestId("card-status")).toHaveText("Draft");
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(page).toHaveScreenshot("round-internal.png");
+
+    // 24d: what Doug will see, what stays hidden, the warning (it doesn't block), the message.
+    await page.getByRole("button", { name: "Send to client" }).click();
+    const dialog = page.getByRole("dialog", { name: "Send OBU · Week 4 to Doug?" });
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("list", { name: "What’s sent" }).getByRole("listitem"),
+    ).toHaveText([
+      "2 posts, each with its platform versions",
+      "2 internal notes from Ryan and you will be hidden",
+      /^Link stays open until \d+ Jan$/,
+      // (the "!" before it is an icon)
+      /1 post still has an unresolved internal note: “Hunger was never the problem”$/,
+      "1 draft stays with the team",
+    ]);
+    const message =
+      "Hi Doug, here’s OBU · Week 4. Approve each post or leave a note right on it. Takes about 5 minutes.";
+    await expect(dialog.getByLabel("Message with the link (optional)")).toHaveValue(message);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(page).toHaveScreenshot("send-dialog.png");
+    await dialog.getByRole("button", { name: "Copy link and message" }).click();
+    await expect(page.getByText("Round 2 started. Link and message copied.")).toBeVisible();
+    expect(db.sends).toEqual([{ p_link: "link-4", p_message: message }]);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      new RegExp(`^${message.replace(/[.?]/g, "\\$&")}\\n\\nhttp.*/r/${TOKEN}$`),
+    );
+    await expect(page.getByTestId("round-pill")).toHaveText("Round 2 · With the client");
+    await expect(page.getByRole("button", { name: "Copy link", exact: true })).toBeVisible();
+    await expect(page.getByTestId("not-sent")).toHaveCount(0);
+    await expect(card(page, "Small steps").getByTestId("card-status")).toHaveText("To review");
+
+    // The client: the two posts, and none of the internal notes, in the page or in the answer.
+    const after = await loadAnswer(client, () => client.reload());
+    expect(after.posts.map((p) => p.id)).toEqual(["p-1", "p-2"]);
+    expect(after.posts.flatMap((p) => p.comments)).toEqual([]);
+    expect(JSON.stringify(after)).not.toContain("headline too long");
+    await client.locator("h1").first().waitFor();
+    await expect(client.getByText("Small steps").first()).toBeVisible();
+    await expect(client.getByText("Is the headline too long?")).toHaveCount(0);
+    await expect(client.getByText("Walk it off")).toHaveCount(0);
+    await client.context().close();
+  });
+
+  test("the client sees this round's notes and earlier client rounds read-only; never internal or hidden ones", async ({
+    page,
+    browser,
+  }, info) => {
+    const db = freshDb();
+    db.links = [link({ round: 3, reviewer_name: "Doug" })];
+    db.comments = [
+      note("n-1", "p-1", 1, "Internal: check the claim", {
+        resolved_at: "2026-12-10T11:00:00Z",
+        created_at: "2026-12-10T09:00:00Z",
+      }),
+      note("n-2", "p-1", 2, "Could the logo be smaller?", {
+        ...DOUG,
+        pin_x: 10,
+        pin_y: 10,
+        platform: "instagram",
+        resolved_at: "2026-12-11T09:00:00Z",
+        created_at: "2026-12-10T12:00:00Z",
+      }),
+      note("n-3", "p-1", 2, "Done, it’s smaller now.", {
+        parent_id: "n-2",
+        platform: "instagram",
+        author_name: "Fatima Noor",
+        created_by: ME,
+        created_at: "2026-12-10T13:00:00Z",
+      }),
+      note("n-4", "p-1", 3, "Remove this line, the logo already says it.", {
+        ...DOUG,
+        pin_x: 20,
+        pin_y: 20,
+        box_w: 40,
+        box_h: 15,
+        platform: "instagram",
+        created_at: "2026-12-14T09:00:00Z",
+      }),
+      note("n-5", "p-1", 3, "Team only: wait for legal", {
+        platform: "instagram",
+        hidden_from_client: true,
+        created_at: "2026-12-14T10:00:00Z",
+      }),
+    ];
+    await stubTeam(page, db);
+
+    // The answer itself: rounds 2 and 3 only, no hidden note, no flags or round ids.
+    const client = await clientPage(browser, info, db);
+    const answer = await loadAnswer(client, () => openAsClient(client));
+    const sent = answer.posts.find((p) => p.id === "p-1")!.comments;
+    expect(sent.map((c) => [c.id, c.round, c.current])).toEqual([
+      ["n-2", 2, false],
+      ["n-3", 2, false],
+      ["n-4", 3, true],
+    ]);
+    expect(sent.some((c) => "hidden_from_client" in c || "round_id" in c)).toBe(false);
+
+    const area = postArea(client, "Hunger was never the problem");
+    if (isWide(client)) await area.getByRole("radio", { name: "Post" }).click();
+    await expect(area.getByTestId("comment")).toHaveCount(1);
+    await expect(area.getByTestId("comment")).toContainText("Remove this line");
+    await expect(area.getByRole("button", { name: "Box 1", exact: true })).toBeVisible();
+    await expect(area.getByTestId("note-box")).toHaveCount(1);
+    await expect(client.getByText("wait for legal")).toHaveCount(0);
+    await expect(client.getByText("check the claim")).toHaveCount(0);
+    await area.getByRole("button", { name: "Earlier rounds (1)" }).click();
+    const earlier = area.getByRole("region", { name: "Round 2" });
+    await expect(earlier).toContainText("Could the logo be smaller?");
+    await expect(earlier.getByTestId("reply")).toContainText("Done, it’s smaller now.");
+    await expect(earlier.getByRole("button", { name: /Resolve|Reopen/ })).toHaveCount(0);
+    await noSidewaysScroll(client);
+    await expect(client).toHaveScreenshot("client-rounds.png");
+
+    // 24c: the team's rail. Round 3 first; earlier rounds collapsed with what's in them.
+    await ready(page, "/review/link-4/p-1");
+    const rail = page.getByRole("region", { name: "Notes" });
+    await expect(page.getByTestId("round-pill")).toHaveText("Round 3 · With the client");
+    await expect(rail.getByTestId("open-notes")).toHaveText("2 open");
+    await expect(rail.getByTestId("note-group").first()).toContainText(/client · round 3/i);
+    await expect(rail.getByRole("button", { name: /client · round 2/i })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(
+      rail.getByRole("button", {
+        name: /internal · round 1\s*Ryan · 1 resolved · hidden from client/i,
+      }),
+    ).toBeVisible();
+    const n4 = rail.getByTestId("comment").filter({ hasText: "Remove this line" });
+    await expect(n4).toContainText("Box · slide 1");
+    await expect(rail.getByTestId("comment").filter({ hasText: "wait for legal" })).toContainText(
+      "Hidden from Doug",
+    );
+
+    // Reply to Doug's note: it joins Round 3, on Instagram, and the client sees it.
+    await n4.getByRole("button", { name: "Reply", exact: true }).click();
+    await n4.getByLabel("Reply to Doug").fill("We’ll take it out.");
+    await n4.getByRole("button", { name: "Reply", exact: true }).last().click();
+    await expect(n4.getByTestId("reply")).toContainText("We’ll take it out.");
+    expect(db.comments.at(-1)).toMatchObject({
+      parent_id: "n-4",
+      round_id: "link-4:r3",
+      platform: "instagram",
+    });
+    await rail.scrollIntoViewIfNeeded();
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(page).toHaveScreenshot("notes-rail.png");
+    await client.reload();
+    await client.locator("h1").first().waitFor();
+    await expect(area.getByTestId("reply")).toContainText("We’ll take it out.");
+
+    // Hide it from Doug: the note and its reply are gone for him.
+    await n4.getByRole("button", { name: "Hide from Doug" }).click();
+    await expect.poll(() => db.comments.find((c) => c.id === "n-4")!.hidden_from_client).toBe(true);
+    await expect(n4).toContainText("Hidden from Doug");
+    const hidden = await loadAnswer(client, () => client.reload());
+    expect(hidden.posts.find((p) => p.id === "p-1")!.comments.map((c) => c.id)).toEqual([
+      "n-2",
+      "n-3",
+    ]);
+    await client.locator("h1").first().waitFor();
+    await expect(client.getByText("Remove this line")).toHaveCount(0);
+    await expect(client.getByText("We’ll take it out.")).toHaveCount(0);
+    await expect(area.getByText("No comments in this round yet.")).toBeVisible();
+    await client.context().close();
+  });
+
+  test("a post added while the client has the link waits for Send update", async ({
+    page,
+    browser,
+  }, info) => {
+    const db = freshDb();
+    db.links = [link({ reviewer_name: "Doug" })];
+    db.posts[2].sent_at = null;
+    await stubTeam(page, db);
+
+    const client = await clientPage(browser, info, db);
+    const before = await loadAnswer(client, () => openAsClient(client));
+    expect(before.posts.map((p) => p.id)).toEqual(["p-1", "p-2"]);
+
+    await ready(page, "/review/link-4");
+    await expect(card(page, "Walk it off").getByTestId("card-status")).toHaveText("Not sent yet");
+    const banner = page.getByTestId("send-update");
+    await expect(banner).toContainText("1 post isn’t sent to Doug yet.");
+    await expect(page.getByText("0 of 2 approved")).toBeVisible();
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(page).toHaveScreenshot("send-update.png");
+
+    await banner.getByRole("button", { name: "Send update" }).click();
+    await expect(page.getByText("Sent 1 post to Doug")).toBeVisible();
+    expect(db.sends).toEqual([{ p_link: "link-4" }]);
+    await expect(banner).toHaveCount(0);
+    await expect(card(page, "Walk it off").getByTestId("card-status")).toHaveText("To review");
+    await expect(page.getByTestId("round-pill")).toHaveText("Round 2 · With the client");
+
+    const after = await loadAnswer(client, () => client.reload());
+    expect(after.posts.map((p) => p.id)).toEqual(["p-1", "p-2", "p-3"]);
+    await client.context().close();
+  });
+
+  test("Send again starts the next client round", async ({ page }) => {
+    const db = freshDb();
+    db.links = [link({ reviewer_name: "Doug" })];
+    await stubTeam(page, db);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await ready(page, "/review/link-4");
+    await page.getByRole("button", { name: "Link settings" }).click();
+    await page.getByRole("button", { name: "Send again · starts Round 3" }).click();
+    const dialog = page.getByRole("dialog", { name: "Send OBU · Week 4 to Doug again?" });
+    await expect(dialog).toContainText("with the notes from earlier rounds");
+    await dialog.getByRole("button", { name: "Just copy the link" }).click();
+    await expect(page.getByText("Round 3 started. Link copied.")).toBeVisible();
+    expect(db.sends).toEqual([{ p_link: "link-4", p_message: "" }]);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      new RegExp(`^http.*/r/${TOKEN}$`),
+    );
+    await expect(page.getByTestId("round-pill")).toHaveText("Round 3 · With the client");
+  });
+
+  test("notes on the media: drag a box (tap a pin on phones), or Enter and the arrow keys", async ({
+    page,
+    browser,
+  }, info) => {
+    const db = freshDb();
+    db.links = [link({ reviewer_name: "Doug" })];
+    await stubTeam(page, db);
+    await ready(page, "/review/link-4/p-1");
+    const rail = page.getByRole("region", { name: "Notes" });
+    const media = rail.getByRole("button", { name: "Leave a note on the post" });
+    await media.scrollIntoViewIfNeeded();
+    const b = (await media.boundingBox())!;
+    const phone = isPhone(page);
+    if (phone) {
+      await media.tap({ position: { x: b.width * 0.2, y: b.height * 0.2 } });
+    } else {
+      await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.4, { steps: 6 });
+      await expect(rail.getByTestId("drawing-box")).toBeVisible();
+      await page.mouse.up();
+      await expect(rail.getByTestId("draft-box")).toBeVisible();
+    }
+    // 23f: the note beside its area, numbered; in a client round it can stay hidden from Doug.
+    const pop = rail.getByTestId("note-popover");
+    await expect(pop).toContainText(phone ? "1New note here" : "1New note on this area");
+    await expect(pop.getByRole("textbox", { name: "New note" })).toBeFocused();
+    await pop.getByRole("textbox", { name: "New note" }).fill("Can the bowl be a bit brighter?");
+    await noSidewaysScroll(page);
+    await expect(page).toHaveScreenshot("box-note.png");
+    await pop.getByLabel("Hide from Doug").check();
+    await pop.getByRole("button", { name: "Add note" }).click();
+    await expect.poll(() => db.comments.length).toBe(1);
+    const saved = db.comments[0];
+    expect(saved).toMatchObject({
+      body: "Can the bowl be a bit brighter?",
+      platform: "instagram",
+      view: "post",
+      slide: 0,
+      hidden_from_client: true,
+      round_id: "link-4:r2",
+    });
+    expect(Number(saved.pin_x)).toBeCloseTo(20, 0);
+    expect(Number(saved.pin_y)).toBeCloseTo(20, 0);
+    if (phone) expect(saved.box_w).toBeNull();
+    else {
+      expect(Number(saved.box_w)).toBeCloseTo(30, 0);
+      expect(Number(saved.box_h)).toBeCloseTo(20, 0);
+    }
+    await expect(pop).toHaveCount(0);
+    await expect(
+      rail.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }),
+    ).toBeVisible();
+    await expect(rail.getByTestId("comment")).toContainText(
+      phone ? "Pin · slide 1" : "Box · slide 1",
+    );
+
+    // Keyboard: Enter drops a pin in the middle; back on the media, the arrows move it (2 % a press).
+    if (!phone) {
+      await media.focus();
+      await page.keyboard.press("Enter");
+      await expect(pop).toContainText("2New note here");
+      await media.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowUp");
+      await pop.getByRole("textbox", { name: "New note" }).fill("A pin from the keyboard");
+      await pop.getByRole("button", { name: "Add note" }).click();
+      await expect.poll(() => db.comments.length).toBe(2);
+      expect(db.comments[1]).toMatchObject({ pin_x: 54, pin_y: 48, box_w: null });
+    }
+
+    // The client draws one too (a pin on phones); it's saved with its platform, view and box.
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    const first = postArea(client, "Hunger was never the problem");
+    if (isWide(client)) await first.getByRole("radio", { name: "Post" }).click();
+    // The team's hidden note isn't there.
+    await expect(client.getByText("Can the bowl be a bit brighter?")).toHaveCount(0);
+    const cm = first.getByRole("button", { name: "Leave a note on the post" });
+    await cm.scrollIntoViewIfNeeded();
+    const cb = (await cm.boundingBox())!;
+    if (phone) await cm.tap({ position: { x: cb.width * 0.6, y: cb.height * 0.6 } });
+    else {
+      await client.mouse.move(cb.x + cb.width * 0.6, cb.y + cb.height * 0.6);
+      await client.mouse.down();
+      await client.mouse.move(cb.x + cb.width * 0.9, cb.y + cb.height * 0.8, { steps: 6 });
+      await client.mouse.up();
+    }
+    await expect(first.getByText(phone ? "Pinned on the post" : "Box on the post")).toBeVisible();
+    await first.getByLabel("Leave a comment").fill("Brighter, please");
+    await first.getByRole("button", { name: "Send comment" }).click();
+    const ask = client.getByRole("dialog", { name: "What’s your name?" });
+    await ask.getByLabel("Your name").fill("Doug");
+    await ask.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => db.comments.length).toBe(phone ? 2 : 3);
+    const fromClient = db.comments.at(-1)!;
+    expect(fromClient).toMatchObject({
+      body: "Brighter, please",
+      platform: "instagram",
+      view: "post",
+      round_id: "link-4:r2",
+    });
+    if (phone) expect(fromClient.box_w).toBeNull();
+    else expect(Number(fromClient.box_w)).toBeCloseTo(30, 0);
+    // Numbered after the team's keyboard pin (shown: not hidden) on desktop and tablet.
+    await expect(
+      first.getByRole("button", { name: phone ? "Pin 1" : "Box 2", exact: true }),
+    ).toBeVisible();
+    await client.context().close();
   });
 });
 

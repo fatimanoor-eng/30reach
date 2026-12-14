@@ -1,5 +1,7 @@
 // A post on a link's page (Figma 24b, 14 Dec 2026): cover, status pill, note count, title, date, platforms, and on
 // "Changes asked" the client's newest note. The whole card opens the post.
+// Round C (24d): before the link is sent the pill says "Ready" (no unresolved internal note) or how many internal
+// notes are still open; in a client round a post added since the last send is "Not sent yet".
 import { MessageSquare } from "lucide-react";
 import { Link } from "react-router";
 import { PLATFORM_LOGO } from "../PlatformChips";
@@ -10,18 +12,25 @@ import { type ClientStatus, weekdayDay } from "../review-share";
 import { cardTitle, type SummaryComment } from "./link-summary";
 import { Cover } from "./parts";
 
-type CardStatus = ClientStatus | "draft";
-const LABEL: Record<CardStatus, string> = {
+type CardStatus = ClientStatus | "draft" | "ready" | "open_notes" | "not_sent";
+/** Before the link is sent (internal round), and posts added since the last send. */
+export type RoundState = { state: "ready" | "not_sent" } | { state: "open_notes"; open: number };
+const LABEL: Record<Exclude<CardStatus, "open_notes">, string> = {
   approved: "Approved",
   changes: "Changes asked",
   waiting: "To review",
   draft: "Draft",
+  ready: "Ready",
+  not_sent: "Not sent yet",
 };
 const DOT: Record<CardStatus, string> = {
   approved: "bg-fresh",
   changes: "bg-spark-text",
   waiting: "bg-muted-strong",
   draft: "bg-line-strong",
+  ready: "bg-fresh",
+  open_notes: "bg-spark",
+  not_sent: "bg-line-strong",
 };
 
 export function LinkPostCard({
@@ -31,6 +40,7 @@ export function LinkPostCard({
   unseenNotes,
   notes,
   newestNote,
+  round = null,
 }: {
   post: ReviewPost;
   url: string | undefined;
@@ -40,8 +50,15 @@ export function LinkPostCard({
   /** All client notes. */
   notes: number;
   newestNote: SummaryComment | null;
+  /** Round C: the post's state while the link is internal, or "not sent yet" in a client round. */
+  round?: RoundState | null;
 }) {
-  const status: CardStatus = post.status === "in_review" ? post.client_status : "draft";
+  const status: CardStatus =
+    post.status !== "in_review" ? "draft" : round ? round.state : post.client_status;
+  const label =
+    round?.state === "open_notes"
+      ? `${round.open} open ${round.open === 1 ? "note" : "notes"}`
+      : LABEL[status as Exclude<CardStatus, "open_notes">];
   const changes = status === "changes";
   const count = unseenNotes || notes;
   return (
@@ -57,7 +74,7 @@ export function LinkPostCard({
           className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-small"
         >
           <span aria-hidden="true" className={`size-1.5 rounded-full ${DOT[status]}`} />
-          {LABEL[status]}
+          {label}
         </span>
         {count > 0 && (
           <span

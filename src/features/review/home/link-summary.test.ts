@@ -42,6 +42,7 @@ const post = (id: string, over: Partial<SummaryPost> = {}): SummaryPost => ({
   id,
   review_link_id: "week-4",
   status: "in_review",
+  sent_at: "2026-12-20T13:00:00Z",
   client_status: "waiting",
   decided_by_name: null,
   decided_at: null,
@@ -105,6 +106,11 @@ describe("progress", () => {
     expect(progress([post("a", { client_status: "approved" })]).label).toBe("All approved");
     expect(progress([post("a"), post("b")]).label).toBe("0 of 2 approved");
     expect(progress([post("a", { status: "draft" })]).label).toBe("");
+  });
+
+  it("leaves out posts not sent to the client yet (Round C)", () => {
+    const p = progress([post("a", { client_status: "approved" }), post("b", { sent_at: null })]);
+    expect(p).toMatchObject({ total: 1, label: "All approved" });
   });
 });
 

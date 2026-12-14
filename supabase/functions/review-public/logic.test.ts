@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   byGoLive,
+  cleanBox,
+  clientNotes,
   cleanName,
   cleanPin,
   linkOpen,
@@ -12,6 +14,7 @@ import {
   shouldStampOpened,
   type VersionRow,
   versionPaths,
+  withClient,
 } from "./logic.ts";
 
 const TOKEN = "a".repeat(43);
@@ -69,6 +72,8 @@ describe("review-public requests", () => {
       body: "Could it say “appetite”?",
       slide: 2,
       pin: { x: 41.23, y: 12 },
+      box: null,
+      view: null,
       platform: null,
       trap: false,
     });
@@ -337,5 +342,145 @@ describe("postFromVersions (Round B1)", () => {
       postFromVersions([v("instagram", { status: "approved", changed_after_approval: true })])
         .changed_after_approval,
     ).toBe(false);
+  });
+});
+
+// ───────────────────────────────────────────── Round C
+describe("Round C: boxes and views", () => {
+  const comment = (over: Record<string, unknown>) =>
+    parseRequest({
+      action: "comment",
+      token: TOKEN,
+      post_id: POST,
+      name: "D",
+      body: "Hi",
+      ...over,
+    });
+
+  it("a box: the pin is its top-left corner, w and h in %", () => {
+    expect(comment({ pin_x: 10, pin_y: 20, box_w: 30.456, box_h: 15, view: "feed" })).toMatchObject(
+      {
+        pin: { x: 10, y: 20 },
+        box: { w: 30.46, h: 15 },
+        view: "feed",
+      },
+    );
+  });
+  it("both sides or neither, on a pin", () => {
+    expect(comment({ pin_x: 10, pin_y: 20, box_w: 30 })).toEqual({
+      error: "bad_request",
+      field: "box",
+    });
+    expect(comment({ box_w: 30, box_h: 30 })).toEqual({ error: "bad_request", field: "box" });
+    expect(comment({ pin_x: 10, pin_y: 20, box_w: "30", box_h: 3 })).toEqual({
+      error: "bad_request",
+      field: "box",
+    });
+  });
+  it("at least 1 % each way, and inside the media", () => {
+    expect(cleanBox({ x: 10, y: 10 }, 0.5, 20)).toBeUndefined();
+    expect(cleanBox({ x: 80, y: 10 }, 25, 20)).toBeUndefined();
+    expect(cleanBox({ x: 10, y: 90 }, 20, 10.5)).toBeUndefined();
+    expect(cleanBox({ x: 80, y: 90 }, 20, 10)).toEqual({ w: 20, h: 10 });
+    expect(cleanBox({ x: 1, y: 1 }, null, undefined)).toBeNull();
+  });
+  it("a view is one of the screens, or none", () => {
+    expect(comment({ view: "page_desktop" })).toMatchObject({ view: "page_desktop" });
+    expect(comment({ view: "timeline" })).toEqual({ error: "bad_request", field: "view" });
+  });
+  it("decide carries the box and view of its note", () => {
+    expect(
+      parseRequest({
+        action: "decide",
+        token: TOKEN,
+        post_id: POST,
+        name: "D",
+        decision: "changes",
+        note: "Brighter",
+        platform: "instagram",
+        seen: {},
+        pin_x: 5,
+        pin_y: 5,
+        box_w: 10,
+        box_h: 10,
+        view: "post",
+      }),
+    ).toMatchObject({ box: { w: 10, h: 10 }, view: "post" });
+  });
+});
+
+describe("Round C: the notes the client may see", () => {
+  const R1 = { id: "r1", number: 1, kind: "internal" as const };
+  const R2 = { id: "r2", number: 2, kind: "client" as const };
+  const R3 = { id: "r3", number: 3, kind: "client" as const };
+  const note = (id: string, round_id: string | null, over: Record<string, unknown> = {}) => ({
+    id,
+    round_id,
+    parent_id: null as string | null,
+    hidden_from_client: false,
+    body: id,
+    ...over,
+  });
+
+  it("never an internal round's notes, resolved or not", () => {
+    const notes = [note("a", "r1"), note("b", "r1", { resolved_at: "2026-12-10T00:00:00Z" })];
+    expect(clientNotes(notes, [R1, R2], "r2")).toEqual([]);
+  });
+  it("the current client round's notes, marked current, without the team's flags", () => {
+    expect(clientNotes([note("a", "r2")], [R1, R2], "r2")).toEqual([
+      { id: "a", parent_id: null, body: "a", round: 2, current: true },
+    ]);
+  });
+  it("earlier client rounds stay, read-only (current: false)", () => {
+    const out = clientNotes([note("a", "r2"), note("b", "r3")], [R1, R2, R3], "r3");
+    expect(out.map((n) => [n.id, n.round, n.current])).toEqual([
+      ["a", 2, false],
+      ["b", 3, true],
+    ]);
+  });
+  it("never a hidden note, nor a reply under one", () => {
+    const notes = [
+      note("a", "r2", { hidden_from_client: true }),
+      note("a1", "r2", { parent_id: "a" }),
+      note("b", "r2"),
+      note("b1", "r2", { parent_id: "b", hidden_from_client: true }),
+      note("b2", "r2", { parent_id: "b" }),
+    ];
+    expect(clientNotes(notes, [R1, R2], "r2").map((n) => n.id)).toEqual(["b", "b2"]);
+  });
+  it("a reply under an internal note never shows", () => {
+    const notes = [note("a", "r1"), note("a1", "r2", { parent_id: "a" })];
+    expect(clientNotes(notes, [R1, R2], "r2")).toEqual([]);
+  });
+  it("a draft's notes (no round) never show", () => {
+    expect(clientNotes([note("a", null)], [R1, R2], "r2")).toEqual([]);
+  });
+  it("a link still in its internal round shows nothing", () => {
+    expect(clientNotes([note("a", "r2")], [R1, R2], "r1")).toEqual([]);
+    expect(clientNotes([note("a", "r2")], [R1, R2], null)).toEqual([]);
+  });
+  it("a note from a later round than the current one never shows", () => {
+    expect(clientNotes([note("a", "r3")], [R1, R2, R3], "r2")).toEqual([]);
+  });
+});
+
+describe("Round C: the client writes only while the link is with them", () => {
+  const R1 = { id: "r1", number: 1, kind: "internal" as const };
+  const R2 = { id: "r2", number: 2, kind: "client" as const };
+  it("a client round: yes", () => {
+    expect(withClient([R1, R2], "r2")).toBe(true);
+  });
+  it("still in Round 1 (internal), no round, or a round that isn't the link's: no", () => {
+    expect(withClient([R1], "r1")).toBe(false);
+    expect(withClient([R1, R2], "r1")).toBe(false);
+    expect(withClient([R1, R2], null)).toBe(false);
+    expect(withClient([R1], "r2")).toBe(false);
+    expect(withClient([], "r2")).toBe(false);
+  });
+  it("15 Dec: a note left in Round 1 would never be shown, so the write must be refused first", () => {
+    // What made "changes" + a note answer 500 after saving: the note lands in Round 1, clientNotes drops it.
+    const note = { id: "n", round_id: "r1", parent_id: null, hidden_from_client: false };
+    expect(clientNotes([note], [R1], "r1")).toEqual([]);
+    expect(withClient([R1], "r1")).toBe(false);
   });
 });

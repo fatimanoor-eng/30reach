@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { type BrowserContext, expect, type Page } from "@playwright/test";
 
 /*
  * Shared Playwright helpers. Nothing here talks to the real Supabase project:
@@ -433,6 +433,8 @@ export function currentPlatform(page: Page, name: string, mobile: boolean) {
 
 type Row = Record<string, unknown>;
 const STATUS_IN: Record<string, string> = { waiting: "to_review" };
+/** Round C: when fixture posts in review were sent to the client. */
+export const SENT_AT = "2026-12-09T12:00:00Z";
 
 /**
  * A Review post fixture written the readable way (platforms, formats, captions, poll, thread, link, client_status,
@@ -464,6 +466,9 @@ export function storedPost(row: Row): Row {
     kind: "post",
     profile_part: null,
     ...post,
+    // Round C: a post in review was sent (the client sees it) unless the fixture says otherwise.
+    sent_at:
+      post.sent_at !== undefined ? post.sent_at : post.status === "in_review" ? SENT_AT : null,
     versions: (platforms as string[]).map((p, position) => ({
       platform: p,
       format: (formats as Record<string, string>)[p] ?? "post",
@@ -498,4 +503,44 @@ export function savedFromRpc(body: { p_post: Row; p_versions: Row[] }): Row & { 
     link: v.find((x) => x.link)?.link ?? null,
     versions: v,
   };
+}
+
+// ───────────────────────────────────────────── Review v2, Round C (15 Dec 2026): rounds
+
+/**
+ * A link fixture as stored: `round` (default 2, with the client, so older tests keep their Copy link) becomes
+ * current_round_id `{id}:r{n}`. Round 1 is internal, the rest are client rounds (roundsOf).
+ */
+export function storedLink(row: Row): Row {
+  const { round = 2, ...link } = row as Row & { round?: number };
+  return { ...link, current_round_id: link.current_round_id ?? `${link.id}:r${round}` };
+}
+
+/** The rounds of these links, up to each one's current round. */
+export function roundsOf(links: readonly Row[]): Row[] {
+  return links.flatMap((raw) => {
+    const l = storedLink(raw);
+    const n = Number(String(l.current_round_id).split(":r").pop());
+    return Array.from({ length: n }, (_, i) => ({
+      id: `${l.id}:r${i + 1}`,
+      link_id: l.id,
+      client_id: l.client_id ?? null,
+      number: i + 1,
+      kind: i === 0 ? "internal" : "client",
+      message: null,
+      started_by: null,
+      started_at: new Date(Date.parse(SENT_AT) + i * 3_600_000).toISOString(),
+    }));
+  });
+}
+
+/** review_rounds, worked out from the links as they are now. */
+export async function stubRounds(page: Page | BrowserContext, links: () => readonly Row[]) {
+  await page.route("**/rest/v1/review_rounds**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(roundsOf(links())),
+    }),
+  );
 }

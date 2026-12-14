@@ -1,5 +1,5 @@
 // Review v2, Round A: the data the links list (24a), a link's page (24b) and the drafts page share: links, posts,
-// comments, my reads, the rows worked out from them, and signed URLs for each post's cover.
+// comments, my reads, rounds (Round C), the rows worked out from them, and signed URLs for each post's cover.
 import { useMemo } from "react";
 import { useClient } from "../../../lib/useClient";
 import {
@@ -8,6 +8,7 @@ import {
   useReviewLinks,
   useReviewPosts,
   useReviewReads,
+  useReviewRounds,
 } from "../review-api";
 import { linkRows } from "./link-summary";
 
@@ -20,6 +21,7 @@ export function useReviewHome() {
   const posts = useReviewPosts(clientId);
   const comments = useReviewComments(clientId);
   const reads = useReviewReads(!!clientId);
+  const rounds = useReviewRounds(clientId);
 
   const rows = useMemo(
     () => linkRows(links.data ?? [], posts.data ?? [], comments.data ?? [], reads.data ?? NO_READS),
@@ -37,14 +39,16 @@ export function useReviewHome() {
     posts,
     comments: comments.data ?? [],
     reads: reads.data ?? NO_READS,
+    rounds: rounds.data ?? [],
     rows,
     urls: urls.data,
-    isError: client.isError || links.isError || posts.isError,
-    isPending: !clientId || links.isPending || posts.isPending,
+    isError: client.isError || links.isError || posts.isError || rounds.isError,
+    isPending: !clientId || links.isPending || posts.isPending || rounds.isPending,
     retry: () => {
       void links.refetch();
       void posts.refetch();
       void comments.refetch();
+      void rounds.refetch();
     },
   };
 }

@@ -7,7 +7,9 @@ import {
   ready,
   savedFromRpc,
   signInAs,
+  storedLink,
   storedPost,
+  stubRounds,
   stubSupabase,
   tapTargetsOk,
 } from "./helpers";
@@ -101,12 +103,13 @@ async function setup(
     if (req.method() === "POST") {
       const body = req.postDataJSON();
       stub.links.push(body);
-      const row = { ...body, created_at: "2026-12-10T10:00:00Z" };
+      const row = { ...body, created_at: "2026-12-10T10:00:00Z", round: 1 };
       links.unshift(row);
-      return r.fulfill(json(row, 201));
+      return r.fulfill(json(storedLink(row), 201));
     }
-    return r.fulfill(json(links));
+    return r.fulfill(json(links.map(storedLink)));
   });
+  await stubRounds(page, () => links);
   // Round B1: a post and its versions are saved together by save_review_post(); the fixtures stay readable
   // (platforms, formats…) and are served as the database stores them (storedPost).
   await page.route("**/rest/v1/rpc/save_review_post", (r) => {

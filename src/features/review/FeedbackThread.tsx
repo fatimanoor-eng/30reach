@@ -2,6 +2,8 @@
 // away under "Resolved (N)", greyed. The same list on the client's link and in the team's composer (where each
 // comment can be resolved or reopened).
 // Round B2 (14 Dec): on a post with several platforms, each comment says which one it was left on ("on Instagram").
+// Round C (15 Dec): replies (the team's, one level) show under their note; notes from earlier client rounds sit under
+// "Earlier rounds", collapsed and read-only (the client's page; the team has the notes rail).
 import { ChevronDown, Check, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "../../components/Avatar";
@@ -18,12 +20,17 @@ export type ThreadComment = {
   pin_x: number | null;
   /** Round B2: the platform it was left on (null: the whole post). */
   platform?: ReviewPlatform | null;
+  /** Round C: a box (null: a pin), a reply's note, the round's number. */
+  box_w?: number | null;
+  parent_id?: string | null;
+  round?: number;
   resolved_at: string | null;
   created_at: string;
 };
 
 export function FeedbackThread({
   comments,
+  earlier = [],
   pins,
   active,
   onPick,
@@ -32,6 +39,8 @@ export function FeedbackThread({
   platforms = false,
 }: {
   comments: ThreadComment[];
+  /** Round C: notes (and replies) from earlier rounds: collapsed, read-only. */
+  earlier?: ThreadComment[];
   /** comment id → pin number */
   pins: Map<string, number>;
   active?: string | null;
@@ -45,19 +54,28 @@ export function FeedbackThread({
   platforms?: boolean;
 }) {
   const [showResolved, setShowResolved] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
   // "20 min" stays right while the page is open.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
   }, []);
-  const open = comments.filter((c) => !c.resolved_at);
-  const resolved = comments.filter((c) => c.resolved_at);
+  const tops = comments.filter((c) => !c.parent_id);
+  const repliesTo = (c: ThreadComment) =>
+    [...comments, ...earlier].filter((r) => r.parent_id === c.id);
+  const open = tops.filter((c) => !c.resolved_at);
+  const resolved = tops.filter((c) => c.resolved_at);
+  // Earlier rounds, newest first.
+  const earlierTops = earlier.filter((c) => !c.parent_id);
+  const earlierRounds = [...new Set(earlierTops.map((c) => c.round ?? 0))].sort((a, b) => b - a);
 
   return (
     <div className="flex flex-col gap-4">
       {open.length === 0 && !resolved.length && (
-        <p className="text-small text-muted">No comments yet.</p>
+        <p className="text-small text-muted">
+          {earlier.length ? "No comments in this round yet." : "No comments yet."}
+        </p>
       )}
       {open.length > 0 && (
         <ul aria-label="Comments" className="flex flex-col gap-4">
@@ -65,6 +83,7 @@ export function FeedbackThread({
             <CommentItem
               key={c.id}
               c={c}
+              replies={repliesTo(c)}
               n={pins.get(c.id)}
               active={active === c.id}
               onPick={onPick}
@@ -97,6 +116,7 @@ export function FeedbackThread({
                 <CommentItem
                   key={c.id}
                   c={c}
+                  replies={repliesTo(c)}
                   n={pins.get(c.id)}
                   onResolve={onResolve}
                   many={many}
@@ -108,12 +128,56 @@ export function FeedbackThread({
           )}
         </div>
       )}
+      {earlierTops.length > 0 && (
+        <div>
+          <button
+            type="button"
+            aria-expanded={showEarlier}
+            onClick={() => setShowEarlier((v) => !v)}
+            className="inline-flex min-h-11 items-center gap-1.5 text-small font-medium text-muted hover:text-ink md:min-h-8"
+          >
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className={`transition-transform motion-reduce:transition-none ${showEarlier ? "rotate-180" : ""}`}
+            />
+            Earlier rounds ({earlierTops.length})
+          </button>
+          {showEarlier && (
+            <div className="mt-2 flex flex-col gap-3">
+              {earlierRounds.map((n) => (
+                <section key={n} aria-label={`Round ${n}`} className="flex flex-col gap-2">
+                  <h3 className="font-mono text-small text-muted-strong uppercase">
+                    Round {n} · Read only
+                  </h3>
+                  <ul className="flex flex-col gap-4 opacity-70">
+                    {earlierTops
+                      .filter((c) => (c.round ?? 0) === n)
+                      .map((c) => (
+                        <CommentItem
+                          key={c.id}
+                          c={c}
+                          replies={repliesTo(c)}
+                          n={undefined}
+                          many={many}
+                          platforms={platforms}
+                          now={now}
+                        />
+                      ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 function CommentItem({
   c,
+  replies = [],
   n,
   active = false,
   onPick,
@@ -123,6 +187,7 @@ function CommentItem({
   now,
 }: {
   c: ThreadComment;
+  replies?: ThreadComment[];
   n: number | undefined;
   active?: boolean;
   onPick?: (c: ThreadComment) => void;
@@ -146,7 +211,7 @@ function CommentItem({
             <button
               type="button"
               onClick={() => onPick?.(c)}
-              aria-label={`Show pin ${n}${many ? ` on slide ${c.slide + 1}` : ""}`}
+              aria-label={`Show ${c.box_w != null ? "box" : "pin"} ${n}${many ? ` on slide ${c.slide + 1}` : ""}`}
               className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center md:min-h-6 md:min-w-6"
             >
               <span
@@ -162,6 +227,19 @@ function CommentItem({
           )}
         </p>
         <p className="mt-1 text-body-sm break-words whitespace-pre-line">{c.body}</p>
+        {replies.length > 0 && (
+          <ul aria-label="Replies" className="mt-2 flex flex-col gap-2 border-l-2 border-line pl-3">
+            {replies.map((r) => (
+              <li key={r.id} data-testid="reply">
+                <p className="flex flex-wrap items-center gap-x-1.5 text-small">
+                  <span className="font-medium">{authorLabel(r)}</span>
+                  <span className="text-muted">{shortAgo(r.created_at, now)}</span>
+                </p>
+                <p className="text-body-sm break-words whitespace-pre-line">{r.body}</p>
+              </li>
+            ))}
+          </ul>
+        )}
         {onResolve && (
           <button
             type="button"

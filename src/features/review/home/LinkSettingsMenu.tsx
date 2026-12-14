@@ -1,5 +1,6 @@
 // A link's settings (Figma 24b sliders button, 14 Dec 2026): its name, the client reviewer's name, valid until,
 // New link (a new address; the old one stops working) and Revoke. Replaces Part 2's "Copy review link ▾" menu.
+// Round C (15 Dec): with the client, "Send again" starts the next client round (Q3: after they asked for changes).
 import { SlidersHorizontal } from "lucide-react";
 import { type KeyboardEvent, useId, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
@@ -15,7 +16,16 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const FIELD =
   "min-h-11 w-full rounded-control border border-line bg-surface px-3 text-body-sm outline-none focus:border-ink md:min-h-10";
 
-export function LinkSettingsMenu({ clientId, link }: { clientId: string; link: ReviewLink }) {
+export function LinkSettingsMenu({
+  clientId,
+  link,
+  sendAgain,
+}: {
+  clientId: string;
+  link: ReviewLink;
+  /** In a client round: "Send again · starts Round N" opens the send dialog. */
+  sendAgain?: { next: number; onClick: () => void } | null;
+}) {
   const toast = useToast();
   const copy = useCopyLink();
   const { open, toggle, close, wrapRef, triggerRef, panelId } = usePopover();
@@ -164,6 +174,18 @@ export function LinkSettingsMenu({ clientId, link }: { clientId: string; link: R
             </div>
           )}
           <div className="flex flex-col gap-1">
+            {sendAgain && state === "open" && (
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  sendAgain.onClick();
+                }}
+                className="inline-flex min-h-11 items-center rounded-control px-2 text-left text-body-sm hover:bg-soft md:min-h-9"
+              >
+                {`Send again · starts Round ${sendAgain.next}`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setConfirm("renew")}

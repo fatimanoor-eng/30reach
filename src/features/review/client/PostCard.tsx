@@ -68,6 +68,7 @@ export function PostCard({
           pins={pins}
           draft={draft}
           onPlace={onPlace}
+          boxes
           active={active}
           onPin={onPin}
         />

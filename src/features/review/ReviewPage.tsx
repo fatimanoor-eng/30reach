@@ -36,7 +36,10 @@ import {
   useReviewLinks,
   useReviewPosts,
   useReviewReads,
+  useReviewRounds,
 } from "./review-api";
+import { RoundPill } from "./RoundPill";
+import { currentRound } from "./round-rules";
 import { unreadCount } from "./review-share";
 import { TeamFeedback } from "./TeamFeedback";
 import { domainOf, normalizeUrl } from "./review-formats";
@@ -60,6 +63,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const posts = useReviewPosts(clientId);
   const comments = useReviewComments(clientId);
   const reads = useReviewReads(!!clientId);
+  const rounds = useReviewRounds(clientId);
   const markRead = useMarkRead();
   const identity = useTeamIdentity();
   const composer = useComposer(clientId);
@@ -201,6 +205,11 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
     });
 
   const reviewer = links.data?.find((l) => l.id === state.linkId)?.reviewer_name ?? null;
+  // Round C: the round of the link this post is in (24c's pill), and the saved post's link for its notes.
+  const headerRound = currentRound(
+    links.data?.find((l) => l.id === state.linkId),
+    rounds.data,
+  );
   const statuses = Object.fromEntries(
     (savedPost?.versions ?? []).map((v) => [v.platform, v.status]),
   );
@@ -253,6 +262,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         description={DESCRIPTION}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {headerRound && <RoundPill round={headerRound} />}
             <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
               All posts
               <span className="font-mono text-small text-muted">{allPosts.length}</span>
@@ -312,32 +322,44 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   }));
   const profile = state.kind === "profile";
   const postComments = savedPost ? (commentsByPost.get(savedPost.id) ?? []) : [];
+  const postLink = links.data?.find((l) => l.id === savedPost?.review_link_id) ?? null;
+  const postRounds = (rounds.data ?? []).filter((r) => r.link_id === postLink?.id);
 
   return (
     <IdentityContext.Provider value={identity}>
       {header}
-      <div className="grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)]">
-        {profile ? (
-          <ProfileComposer
-            composer={composer}
-            clientId={clientId}
-            links={links.data ?? []}
-            urls={urls.data}
-            onSave={requestSave}
-            onError={(messages) => showError(messages.join(" "))}
-          />
-        ) : (
-          <Composer
-            composer={composer}
-            clientId={clientId}
-            links={links.data ?? []}
-            urls={urls.data}
-            statuses={statuses}
-            resetNote={resetNote}
-            onSave={requestSave}
-            onError={(messages) => showError(messages.join(" "))}
-          />
-        )}
+      {/* Composer | preview, and the notes under the preview; from 1400 px the notes are a third column (24c). */}
+      <div
+        className={`grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] xl:grid-rows-[auto_1fr] ${
+          // A saved post has notes: a third column from 1400 px (24c). A new one keeps composer | preview.
+          savedPost
+            ? "min-[87.5rem]:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,0.8fr)] min-[87.5rem]:grid-rows-1"
+            : ""
+        }`}
+      >
+        <div className="min-w-0 self-stretch xl:row-span-2 min-[87.5rem]:row-span-1">
+          {profile ? (
+            <ProfileComposer
+              composer={composer}
+              clientId={clientId}
+              links={links.data ?? []}
+              urls={urls.data}
+              onSave={requestSave}
+              onError={(messages) => showError(messages.join(" "))}
+            />
+          ) : (
+            <Composer
+              composer={composer}
+              clientId={clientId}
+              links={links.data ?? []}
+              urls={urls.data}
+              statuses={statuses}
+              resetNote={resetNote}
+              onSave={requestSave}
+              onError={(messages) => showError(messages.join(" "))}
+            />
+          )}
+        </div>
         <div className="flex min-w-0 flex-col gap-6">
           {profile ? (
             <ProfilePreview
@@ -375,7 +397,9 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               }
             />
           )}
-          {savedPost && (savedPost.status === "in_review" || postComments.length > 0) && (
+        </div>
+        {savedPost && (
+          <div className="min-w-0 xl:col-start-2 min-[87.5rem]:col-start-3">
             <TeamFeedback
               key={`feedback-${savedPost.id}`}
               clientId={clientId}
@@ -383,9 +407,13 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               comments={postComments}
               media={savedMedia}
               platform={feedbackPlatform}
+              rounds={postRounds}
+              roundsLoading={!!postLink && rounds.isPending}
+              currentRoundId={postLink?.current_round_id ?? null}
+              reviewer={postLink?.reviewer_name ?? null}
             />
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <AllPostsDrawer
