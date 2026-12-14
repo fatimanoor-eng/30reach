@@ -1,8 +1,7 @@
-// "Post on" (22d): one chip per platform with its logo (Simple Icons glyphs, components/icons/BrandIcons).
-// Ink when on, outlined when off. A chip that can't take the post (Instagram / TikTok with no media, anything
-// but LinkedIn with a PDF) is faint, with the reason under the chips.
-// Round 2 (11 Dec): under the chips, a small "Format" select per ticked platform, picked from the media and
-// changeable; formats that don't fit the media are listed but disabled, with the reason.
+// Each platform's logo (Simple Icons glyphs, components/icons/BrandIcons) and its "Format" select: picked from the
+// media and changeable; formats that don't fit the media are listed but disabled, with what they need.
+// Round B1 (14 Dec): the "Post on" chips became the editor's Versions list (VersionsList.tsx); the Format select
+// sits in the version's panel.
 import type { ComponentType } from "react";
 import {
   FacebookIcon,
@@ -11,21 +10,8 @@ import {
   TikTokIcon,
   XIcon,
 } from "../../components/icons/BrandIcons";
-import {
-  FORMATS,
-  type FormatId,
-  formatLabel,
-  formatNeeds,
-  formatReason,
-  type Formats,
-  platformBlocked,
-} from "./review-formats";
-import {
-  type MediaType,
-  REVIEW_PLATFORM_NAME,
-  REVIEW_PLATFORMS,
-  type ReviewPlatform,
-} from "./review-rules";
+import { FORMATS, type FormatId, formatLabel, formatNeeds, formatReason } from "./review-formats";
+import { type MediaType, REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 
 export const PLATFORM_LOGO: Record<
   ReviewPlatform,
@@ -38,86 +24,7 @@ export const PLATFORM_LOGO: Record<
   tiktok: TikTokIcon,
 };
 
-export function PlatformChips({
-  value,
-  onChange,
-  media,
-  formats,
-  onFormat,
-}: {
-  value: ReviewPlatform[];
-  onChange: (next: ReviewPlatform[]) => void;
-  media: readonly { type: MediaType }[];
-  /** Resolved formats of the ticked platforms. */
-  formats: Formats;
-  onFormat: (platform: ReviewPlatform, format: FormatId) => void;
-}) {
-  const blocked = Object.fromEntries(
-    REVIEW_PLATFORMS.map((p) => [p, platformBlocked(p, media)]),
-  ) as Record<ReviewPlatform, string | null>;
-  const notes = [...new Set(REVIEW_PLATFORMS.map((p) => blocked[p]).filter(Boolean))] as string[];
-  return (
-    <fieldset>
-      <legend className="mb-2.5 text-body-sm font-medium">Post on</legend>
-      <div className="flex flex-wrap gap-2">
-        {REVIEW_PLATFORMS.map((p) => {
-          const Logo = PLATFORM_LOGO[p];
-          const off = !!blocked[p];
-          const on = !off && value.includes(p);
-          return (
-            <button
-              key={p}
-              type="button"
-              aria-pressed={on}
-              aria-disabled={off || undefined}
-              aria-describedby={off ? `platform-note-${notes.indexOf(blocked[p]!)}` : undefined}
-              onClick={() => {
-                if (off) return;
-                onChange(on ? value.filter((v) => v !== p) : [...value, p]);
-              }}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-body-sm transition-colors md:min-h-9 ${
-                on
-                  ? "border-ink bg-ink text-white"
-                  : off
-                    ? "cursor-not-allowed border-line text-muted opacity-60"
-                    : "border-line bg-surface text-ink hover:border-ink"
-              }`}
-            >
-              <Logo size={14} />
-              {REVIEW_PLATFORM_NAME[p]}
-            </button>
-          );
-        })}
-      </div>
-      {notes.map((note, i) => (
-        <p key={note} id={`platform-note-${i}`} className="mt-2 text-small text-muted">
-          {note}
-        </p>
-      ))}
-
-      {value.some((p) => !blocked[p]) && (
-        <div className="mt-4">
-          <p className="mb-2 text-body-sm font-medium" id="format-label">
-            Format
-          </p>
-          <ul aria-labelledby="format-label" className="flex flex-wrap gap-2">
-            {REVIEW_PLATFORMS.filter((p) => value.includes(p) && !blocked[p]).map((p) => (
-              <FormatSelect
-                key={p}
-                platform={p}
-                value={formats[p] ?? null}
-                media={media}
-                onChange={(f) => onFormat(p, f)}
-              />
-            ))}
-          </ul>
-        </div>
-      )}
-    </fieldset>
-  );
-}
-
-function FormatSelect({
+export function FormatSelect({
   platform,
   value,
   media,

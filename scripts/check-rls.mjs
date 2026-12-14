@@ -53,6 +53,7 @@ const TABLES = [
   "community_ideas", // Blip's watchlist ideas, shared by the team (10 Dec)
   "review_links", // Review, Part 1 (10 Dec)
   "review_posts",
+  "review_versions", // Review v2, Round B1 (14 Dec)
 ];
 const BUCKETS = ["post-thumbs", "idea-images", "client-logos", "brand-assets", "review-media"];
 

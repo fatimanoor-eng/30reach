@@ -447,3 +447,41 @@ describe("why the save buttons are off", () => {
     ).toEqual(["Caption is over X’s 280 limit", "Pick a review link"]);
   });
 });
+
+describe("versions with their own media (Round B1)", () => {
+  const video = [m("video", 1080, 1920)];
+  it("a platform with its own media is checked and formatted with it", () => {
+    // Main media: 2 images. TikTok has its own video, X its own single image.
+    const own = { tiktok: video, x: images(1) };
+    expect(normalizePlatforms(["instagram", "tiktok"], NONE, own)).toEqual(["tiktok"]);
+    expect(resolveFormats(["instagram", "tiktok", "x"], {}, images(2), own)).toEqual({
+      instagram: "carousel",
+      tiktok: "video",
+      x: "images",
+    });
+  });
+  it("the checks on a tab use that version's media", () => {
+    const checks = reviewChecks({
+      platform: "tiktok",
+      platforms: ["instagram", "tiktok"],
+      caption: "Hi",
+      media: images(2),
+      own: { tiktok: video },
+    });
+    expect(checks.find((c) => c.id === "shape")).toMatchObject({
+      ok: true,
+      label: "Video is 9:16",
+    });
+  });
+  it("a ticked platform blocked by its own media says why", () => {
+    const blockers = saveBlockers({
+      uploading: false,
+      failed: false,
+      hasContent: true,
+      ticked: ["tiktok"],
+      linkId: "l",
+      format: { platforms: [], caption: "Hi", media: images(1), own: { tiktok: [] } },
+    });
+    expect(blockers.add).toContain("TikTok needs a video or photos");
+  });
+});

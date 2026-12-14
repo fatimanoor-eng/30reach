@@ -7,7 +7,14 @@ import {
   type TestInfo,
 } from "@playwright/test";
 import { deflateSync } from "node:zlib";
-import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
+import {
+  noSidewaysScroll,
+  ready,
+  signInAs,
+  storedPost,
+  stubSupabase,
+  tapTargetsOk,
+} from "./helpers";
 
 /*
  * Review, Part 2 (Figma 22a / 22b / 22c, 11 Dec 2026): the client's review link. One in-memory "database" is
@@ -201,7 +208,7 @@ async function stubTeam(page: Page, db: Db) {
     return r.fulfill(json([l]));
   });
   await page.route("**/rest/v1/review_posts**", (r) =>
-    r.request().method() === "GET" ? r.fulfill(json(db.posts)) : r.fallback(),
+    r.request().method() === "GET" ? r.fulfill(json(db.posts.map(storedPost))) : r.fallback(),
   );
   await page.route("**/rest/v1/review_comments**", (r) => {
     const req = r.request();

@@ -34,6 +34,8 @@ export type PublicPost = {
   poll: Poll | null;
   thread: { text: string; media: PreviewMedia[] }[];
   link: LinkCard | null;
+  /** Round B1: versions with their own media (the others show `media`). */
+  own_media?: Partial<Record<ReviewPlatform, PreviewMedia[]>>;
   client_status: ClientStatus;
   decided_by_name: string | null;
   decided_at: string | null;

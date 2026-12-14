@@ -1,6 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { solidPng } from "./overview-fixtures";
-import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
+import {
+  noSidewaysScroll,
+  ready,
+  savedFromRpc,
+  signInAs,
+  storedPost,
+  stubSupabase,
+  tapTargetsOk,
+} from "./helpers";
 
 /*
  * Review v2, Round A (Figma 24a / 24b, 14 Dec 2026): Review opens on the links. The links list (needs-you banner,
@@ -150,18 +158,22 @@ async function setup(page: Page, w: World = world()) {
     }
     return r.fulfill(json(w.links));
   });
+  // Round B1: saved through save_review_post(); fixtures stay readable and are served as stored (storedPost).
+  await page.route("**/rest/v1/rpc/save_review_post", (r) => {
+    const body = r.request().postDataJSON() as { p_post: Row; p_versions: Row[] };
+    // Kept readable (no versions): they're made again from it when it's served.
+    const row = { ...savedFromRpc(body), versions: undefined };
+    w.inserts.push(row);
+    const now = new Date().toISOString();
+    w.posts.unshift({ ...row, created_at: now, updated_at: now });
+    return r.fulfill({ status: 204, body: "" });
+  });
   await page.route("**/rest/v1/review_posts**", (r) => {
     const req = r.request();
-    if (req.method() === "GET") return r.fulfill(json(w.posts));
-    if (req.method() === "POST") {
-      const body = req.postDataJSON() as Row;
-      w.inserts.push(body);
-      const now = new Date().toISOString();
-      const row = { ...body, created_at: now, updated_at: now };
-      w.posts.unshift(row);
-      return r.fulfill(json(row, 201));
-    }
-    return r.fallback();
+    if (req.method() !== "GET") return r.fallback();
+    const id = new URL(req.url()).searchParams.get("id")?.replace("eq.", "");
+    if (id) return r.fulfill(json(storedPost(w.posts.find((p) => p.id === id)!)));
+    return r.fulfill(json(w.posts.map(storedPost)));
   });
   await page.route("**/rest/v1/review_comments**", (r) => r.fulfill(json(w.comments)));
   await page.route("**/rest/v1/review_reads**", (r) => {

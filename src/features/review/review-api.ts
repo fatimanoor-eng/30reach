@@ -3,11 +3,20 @@
 // "review-media" bucket at {client_id}/{post_id}/{n}.{ext}. SQL: supabase/migrations/20261227130000_review_posts.sql.
 // A post's id is made here, so files can be uploaded before its first save; the first save inserts, later saves
 // update (the columns the team may write are granted one by one, so no upsert).
+// Review v2, Round B1 (14 Dec, 20261227170000_review_versions.sql): a version per platform (review_versions), each
+// with its format, own caption / media (null = the main ones), poll, thread, link and the client's decision. A post
+// and its versions are saved together by save_review_post(). The post's platforms, formats, captions and status
+// are worked out from its versions (withVersions), so the screens that only show them didn't change.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
-import type { Captions, Formats, LinkCard, Poll, ThreadPart } from "./review-formats";
+import {
+  lastDecision,
+  postStatus,
+  type VersionStatus,
+} from "../../../supabase/functions/_shared/review-versions";
+import type { Captions, FormatId, Formats, LinkCard, Poll, ThreadPart } from "./review-formats";
 import type { ClientStatus } from "./review-share";
-import type { ReviewMedia, ReviewPlatform } from "./review-rules";
+import { type ReviewMedia, REVIEW_PLATFORMS, type ReviewPlatform } from "./review-rules";
 
 export const REVIEW_BUCKET = "review-media";
 
@@ -28,34 +37,65 @@ export type ReviewLink = {
 };
 export type ReviewStatus = "draft" | "in_review";
 /** The client's answer on the review link (Part 2). */
-export type { ClientStatus };
-export type ReviewPost = {
+export type { ClientStatus, VersionStatus };
+
+/** One platform's version of a post (Round B1). */
+export type ReviewVersion = {
+  platform: ReviewPlatform;
+  format: FormatId;
+  /** null = the main caption. */
+  caption: string | null;
+  /** null = the main media ("Main media"); a list = "Its own media". */
+  media: ReviewMedia[] | null;
+  poll: Poll | null;
+  /** X thread parts 2 and on. */
+  thread: ThreadPart<ReviewMedia>[];
+  link: LinkCard | null;
+  status: VersionStatus;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  changed_after_approval: boolean;
+  position: number;
+  updated_at: string;
+};
+
+/** A post as stored: the idea (title, main caption, main media, date) and its versions. */
+type PostRow = {
   id: string;
   client_id: string;
   review_link_id: string | null;
   caption: string;
-  platforms: ReviewPlatform[];
   media: ReviewMedia[];
   goes_live_at: string | null;
   status: ReviewStatus;
+  /** Part 2: shown to the client in the list (empty = the caption's first line). */
+  title: string | null;
+  kind: "post" | "profile";
+  profile_part: "banner" | "avatar" | "bio" | null;
+  created_at: string;
+  updated_at: string;
+  versions: ReviewVersion[];
+};
+
+export type ReviewPost = PostRow & {
+  // Worked out from the versions (withVersions).
+  platforms: ReviewPlatform[];
   formats: Formats;
+  /** Versions with their own caption. */
   captions: Captions;
   poll: Poll | null;
   thread: ThreadPart<ReviewMedia>[];
   link: LinkCard | null;
-  /** Part 2: shown to the client in the list (empty = the caption's first line). */
-  title: string | null;
   client_status: ClientStatus;
   decided_by_name: string | null;
   decided_at: string | null;
-  /** Edited after the client approved it (back to waiting). */
+  /** Edited after the client approved it (back to To review). */
   changed_after_approval: boolean;
-  created_at: string;
-  updated_at: string;
 };
 
-const POST_COLUMNS =
-  "id, client_id, review_link_id, caption, platforms, media, goes_live_at, status, formats, captions, poll, thread, link, title, client_status, decided_by_name, decided_at, changed_after_approval, created_at, updated_at";
+const VERSION_COLUMNS =
+  "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
+const POST_COLUMNS = `id, client_id, review_link_id, caption, media, goes_live_at, status, title, kind, profile_part, created_at, updated_at, versions:review_versions(${VERSION_COLUMNS})`;
 const LINK_COLUMNS =
   "id, client_id, name, created_at, share_token, expires_at, revoked_at, reviewer_name, client_opened_at, client_opened_name";
 
@@ -66,21 +106,41 @@ export function lastReviewerName(links: readonly ReviewLink[] | undefined): stri
   return named[0]?.reviewer_name ?? null;
 }
 
-/** Rows saved before round 2 have no formats etc.: fill them in. */
-const withDefaults = (row: Partial<ReviewPost>): ReviewPost =>
-  ({
+/** The post's status for the screens that show one: "waiting" is a version's "to_review". */
+export const clientStatus = (s: VersionStatus): ClientStatus => (s === "to_review" ? "waiting" : s);
+
+/** A stored post with what its versions say: platforms (in the usual order), formats, own captions, status. */
+export function withVersions(row: PostRow): ReviewPost {
+  const versions = [...(row.versions ?? [])]
+    .map((v) => ({ ...v, thread: v.thread ?? [], poll: v.poll ?? null, link: v.link ?? null }))
+    .sort((a, b) => REVIEW_PLATFORMS.indexOf(a.platform) - REVIEW_PLATFORMS.indexOf(b.platform));
+  const formats: Formats = {};
+  const captions: Captions = {};
+  for (const v of versions) {
+    formats[v.platform] = v.format;
+    if (v.caption !== null) captions[v.platform] = v.caption;
+  }
+  const decided = lastDecision(versions);
+  return {
     ...row,
-    formats: row.formats ?? {},
-    captions: row.captions ?? {},
-    poll: row.poll ?? null,
-    thread: row.thread ?? [],
-    link: row.link ?? null,
     title: row.title ?? null,
-    client_status: row.client_status ?? "waiting",
-    decided_by_name: row.decided_by_name ?? null,
-    decided_at: row.decided_at ?? null,
-    changed_after_approval: row.changed_after_approval ?? false,
-  }) as ReviewPost;
+    kind: row.kind ?? "post",
+    profile_part: row.profile_part ?? null,
+    versions,
+    platforms: versions.map((v) => v.platform),
+    formats,
+    captions,
+    poll: versions.find((v) => v.poll)?.poll ?? null,
+    thread: versions.find((v) => v.platform === "x")?.thread ?? [],
+    link: versions.find((v) => v.link)?.link ?? null,
+    client_status: clientStatus(postStatus(versions)),
+    decided_by_name: decided?.decided_by_name ?? null,
+    decided_at: decided?.decided_at ?? null,
+    changed_after_approval: versions.some(
+      (v) => v.changed_after_approval && v.status === "to_review",
+    ),
+  };
+}
 
 export const reviewLinksKey = (clientId: string | undefined) => ["review_links", clientId] as const;
 export const reviewPostsKey = (clientId: string | undefined) => ["review_posts", clientId] as const;
@@ -114,7 +174,7 @@ export function useReviewPosts(clientId: string | undefined) {
         .eq("client_id", clientId!)
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return ((data ?? []) as Partial<ReviewPost>[]).map(withDefaults);
+      return ((data ?? []) as unknown as PostRow[]).map(withVersions);
     },
   });
 }
@@ -153,24 +213,21 @@ export function useCreateLink(clientId: string | undefined) {
   });
 }
 
-export type PostDraft = Pick<
-  ReviewPost,
-  | "id"
-  | "review_link_id"
-  | "caption"
-  | "platforms"
-  | "media"
-  | "goes_live_at"
-  | "status"
-  | "formats"
-  | "captions"
-  | "poll"
-  | "thread"
-  | "link"
-  | "title"
+/** A version as the editor saves it (the client's decision isn't the team's to write). */
+export type VersionDraft = Pick<
+  ReviewVersion,
+  "platform" | "format" | "caption" | "media" | "poll" | "thread" | "link" | "position"
 >;
 
-/** Save a post: insert the first time, update after. Files no longer in it are removed afterwards. */
+export type PostDraft = Pick<
+  ReviewPost,
+  "id" | "review_link_id" | "caption" | "media" | "goes_live_at" | "status" | "title"
+> & { versions: VersionDraft[] };
+
+/**
+ * Save a post and its versions together (save_review_post: insert the first time, update after; versions turned off
+ * are deleted). Files no longer in it are removed afterwards.
+ */
 export function useSavePost(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -183,19 +240,22 @@ export function useSavePost(clientId: string | undefined) {
       isNew: boolean;
       removed: string[];
     }): Promise<ReviewPost> => {
-      const columns = POST_COLUMNS;
-      const { id, ...fields } = draft;
-      const { data, error } = isNew
-        ? await supabase
-            .from("review_posts")
-            .insert({ id, client_id: clientId, ...fields })
-            .select(columns)
-            .single()
-        : await supabase.from("review_posts").update(fields).eq("id", id).select(columns).single();
+      const { versions, ...post } = draft;
+      const { error: saveError } = await supabase.rpc("save_review_post", {
+        p_post: { ...post, client_id: clientId },
+        p_versions: versions,
+        p_is_new: isNew,
+      });
+      if (saveError) throw new Error("Couldn’t save the post. Try again.");
+      const { data, error } = await supabase
+        .from("review_posts")
+        .select(POST_COLUMNS)
+        .eq("id", draft.id)
+        .single();
       if (error) throw new Error("Couldn’t save the post. Try again.");
       // The post is saved; a file left over here only costs storage, so a failure isn't shown.
       if (removed.length) await removeFiles(removed);
-      return withDefaults(data as Partial<ReviewPost>);
+      return withVersions(data as unknown as PostRow);
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: reviewPostsKey(clientId) }),
   });

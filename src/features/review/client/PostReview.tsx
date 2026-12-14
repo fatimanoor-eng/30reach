@@ -52,6 +52,8 @@ export function PostReview({
   const decide = useDecide(token);
   const [picked, setPicked] = useState<ReviewPlatform | null>(null);
   const platform = picked && post.platforms.includes(picked) ? picked : post.platforms[0];
+  // Round B1: a version with its own media shows it on its tab.
+  const shown: PublicPost = { ...post, media: post.own_media?.[platform] ?? post.media };
   const [chosenView, setView] = useState<View>("phone");
   const view: View =
     layout === "narrow"
@@ -60,6 +62,10 @@ export function PostReview({
         ? "post"
         : chosenView;
   const [slide, setSlide] = useState(0);
+  const pickPlatform = (p: ReviewPlatform) => {
+    setPicked(p);
+    setSlide(0);
+  };
   const [draft, setDraft] = useState<PinSpot | null>(null);
   const [text, setText] = useState("");
   const [website, setWebsite] = useState("");
@@ -71,7 +77,7 @@ export function PostReview({
   const pins: MediaPin[] = post.comments
     .filter((c) => !c.resolved_at && c.pin_x != null && c.pin_y != null)
     .map((c) => ({ id: c.id, n: numbers.get(c.id)!, slide: c.slide, x: c.pin_x!, y: c.pin_y! }));
-  const many = slidesOf(post.media).length > 1;
+  const many = slidesOf(shown.media).length > 1;
   const busy = comment.isPending || decide.isPending;
   const note = text.trim();
   const showError = (e: unknown) =>
@@ -119,7 +125,7 @@ export function PostReview({
 
   const card = (
     <PostCard
-      post={post}
+      post={shown}
       platform={platform}
       slide={slide}
       onSlide={(s) => {
@@ -165,7 +171,7 @@ export function PostReview({
           </span>
           Pinned
           {many
-            ? ` on ${post.media[0]?.type === "pdf" ? "page" : "slide"} ${draft.slide + 1}`
+            ? ` on ${shown.media[0]?.type === "pdf" ? "page" : "slide"} ${draft.slide + 1}`
             : " on the post"}
           <button
             type="button"
@@ -268,12 +274,12 @@ export function PostReview({
           <StatusPill status={post.client_status} />
         </div>
         {post.platforms.length > 1 && (
-          <PlatformTabs platforms={post.platforms} value={platform} onChange={setPicked} />
+          <PlatformTabs platforms={post.platforms} value={platform} onChange={pickPlatform} />
         )}
         {card}
         <p className="text-small text-muted">
           {open > 0 && `${open} ${open === 1 ? "comment" : "comments"} · `}
-          {post.media.length ? "Tap the post to leave a note on it" : "Leave a note below"}
+          {shown.media.length ? "Tap the post to leave a note on it" : "Leave a note below"}
         </p>
         {status}
         {post.comments.length > 0 && thread}
@@ -293,7 +299,7 @@ export function PostReview({
       >
         <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
           {post.platforms.length > 1 && (
-            <PlatformTabs platforms={post.platforms} value={platform} onChange={setPicked} />
+            <PlatformTabs platforms={post.platforms} value={platform} onChange={pickPlatform} />
           )}
           <SegmentedControl
             label="View"
@@ -321,11 +327,11 @@ export function PostReview({
             <div className="mx-auto w-full max-w-110">{card}</div>
           </div>
         ) : (
-          <Phones post={post} platform={platform} others={others} view={view} />
+          <Phones post={shown} platform={platform} others={others} view={view} />
         )}
         <p className="shrink-0 text-center text-small text-muted">
           {view === "post"
-            ? post.media.length
+            ? shown.media.length
               ? "Click anywhere on the post to leave a note there."
               : "Leave a note in Feedback."
             : view === "phone"

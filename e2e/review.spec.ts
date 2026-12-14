@@ -2,7 +2,15 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { PDFDocument } from "pdf-lib";
-import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
+import {
+  noSidewaysScroll,
+  ready,
+  savedFromRpc,
+  signInAs,
+  storedPost,
+  stubSupabase,
+  tapTargetsOk,
+} from "./helpers";
 
 /*
  * Review, Part 1 (Figma 22d / 22e, 10 Dec 2026). Every call is stubbed: review_links, review_posts and the
@@ -10,6 +18,8 @@ import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from ".
  * "video" is a few bytes the browser can't decode, so its size is unknown (the app shows it as such).
  * Round 2 (11 Dec): formats per platform, per-platform captions, polls, threads, link cards (link-preview is
  * stubbed) and LinkedIn documents (a real 3-page PDF made with pdf-lib, drawn by pdf.js).
+ * Round B1 (14 Dec): the editor's Versions list replaces the "Post on" chips (a row per platform, on or off; the
+ * selected version's panel has its media, format and own caption); saves go through save_review_post().
  */
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
 const json = (body: unknown, status = 200) => ({
@@ -97,25 +107,38 @@ async function setup(
     }
     return r.fulfill(json(links));
   });
+  // Round B1: a post and its versions are saved together by save_review_post(); the fixtures stay readable
+  // (platforms, formats…) and are served as the database stores them (storedPost).
+  await page.route("**/rest/v1/rpc/save_review_post", (r) => {
+    const body = r.request().postDataJSON() as {
+      p_post: Record<string, unknown>;
+      p_versions: Record<string, unknown>[];
+      p_is_new: boolean;
+    };
+    const now = new Date().toISOString();
+    const saved = savedFromRpc(body);
+    // Kept readable; the versions are made again from it when it's served.
+    const row = { ...saved, versions: undefined };
+    if (body.p_is_new) {
+      stub.inserts.push(saved);
+      posts.unshift({ ...row, created_at: now, updated_at: now } as unknown as ReturnType<
+        typeof savedPost
+      >);
+    } else {
+      stub.updates.push(saved);
+      const i = posts.findIndex((p) => p.id === saved.id);
+      posts[i] = { ...posts[i], ...row, updated_at: now };
+    }
+    return r.fulfill({ status: 204, body: "" });
+  });
   await page.route("**/rest/v1/review_posts**", (r) => {
     const req = r.request();
-    const now = new Date().toISOString();
-    if (req.method() === "GET")
-      return opts.failPosts ? r.fulfill(json({ message: "boom" }, 500)) : r.fulfill(json(posts));
-    if (req.method() === "POST") {
-      const body = req.postDataJSON();
-      stub.inserts.push(body);
-      const row = { ...body, created_at: now, updated_at: now };
-      posts.unshift(row);
-      return r.fulfill(json(row, 201));
-    }
-    if (req.method() === "PATCH") {
-      const body = req.postDataJSON();
-      stub.updates.push(body);
-      const id = new URL(req.url()).searchParams.get("id")!.replace("eq.", "");
-      const i = posts.findIndex((p) => p.id === id);
-      posts[i] = { ...posts[i], ...body, updated_at: now };
-      return r.fulfill(json(posts[i]));
+    if (req.method() === "GET") {
+      if (opts.failPosts) return r.fulfill(json({ message: "boom" }, 500));
+      const id = new URL(req.url()).searchParams.get("id")?.replace("eq.", "");
+      // .single() after a save: one row.
+      if (id) return r.fulfill(json(storedPost(posts.find((p) => p.id === id)!)));
+      return r.fulfill(json(posts.map(storedPost)));
     }
     if (req.method() === "DELETE") {
       const id = new URL(req.url()).searchParams.get("id")!.replace("eq.", "");
@@ -218,6 +241,16 @@ const fileInput = (page: Page) => page.getByTestId("review-file-input");
 const thumbs = (page: Page) => page.getByTestId("review-thumb");
 const phone = (page: Page) => page.locator("figure[aria-label]");
 const uploadsDone = (page: Page) => expect(page.getByRole("progressbar")).toHaveCount(0);
+/** Round B1: the editor's Versions list. */
+const versionsList = (page: Page) => page.getByRole("list", { name: "Versions" });
+const turnOn = (page: Page, name: string) =>
+  versionsList(page)
+    .getByRole("button", { name: `Turn on ${name}`, exact: true })
+    .click();
+const versionRow = (page: Page, name: string) =>
+  versionsList(page).getByRole("button", { name: new RegExp(`^${name}, `) });
+const pick = (page: Page, name: string) => versionRow(page, name).click();
+const mainCaption = (page: Page) => page.getByLabel("Main caption");
 
 test.describe("Review", () => {
   test("empty composer and preview", async ({ page }) => {
@@ -225,18 +258,21 @@ test.describe("Review", () => {
     await ready(page, "/review/drafts/new");
     await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "Not saved yet" })).toBeVisible();
-    // Instagram and TikTok need media: their chips are off, with the reason; the preview says what to do.
+    // A new post starts with Instagram on, which needs media; TikTok is off and says it needs some too. The
+    // preview says what to do.
     await expect(phone(page)).toHaveCount(0);
     await expect(
       page.getByText("Add a photo or video, or pick Facebook, X or LinkedIn"),
     ).toBeVisible();
-    for (const name of ["Instagram", "TikTok"])
-      await expect(page.getByRole("button", { name, exact: true })).toHaveAttribute(
-        "aria-disabled",
-        "true",
-      );
+    await expect(versionRow(page, "Instagram")).toContainText("Needs a photo or a video");
+    await expect(versionRow(page, "Instagram")).toHaveAttribute("aria-current", "true");
     await expect(page.getByText("Instagram needs a photo or a video.")).toBeVisible();
-    await expect(page.getByText("TikTok needs a video or photos.")).toBeVisible();
+    await expect(versionsList(page).getByRole("button", { name: "Turn on TikTok" })).toContainText(
+      "Off · needs a video or photos",
+    );
+    await expect(
+      versionsList(page).getByRole("button", { name: "Turn on Facebook" }),
+    ).toContainText(/Off$/);
     await expect(page.getByRole("button", { name: "Add to review link" })).toBeDisabled();
     await noSidewaysScroll(page);
     if (isPhone(page)) await tapTargetsOk(page);
@@ -260,8 +296,8 @@ test.describe("Review", () => {
     await expect(add).toHaveAccessibleDescription(/^Add media or write a caption/);
 
     // A text post on X that's too long, with no review link picked: two reasons, the first shown.
-    await page.getByRole("button", { name: "X", exact: true }).click();
-    await page.getByLabel("Caption").fill("a".repeat(300));
+    await turnOn(page, "X");
+    await mainCaption(page).fill("a".repeat(300));
     await page.getByLabel("Review link", { exact: true }).selectOption("");
     await expect(draft).toBeEnabled();
     await expect(add).toBeDisabled();
@@ -293,7 +329,7 @@ test.describe("Review", () => {
     if (isPhone(page)) await tapTargetsOk(page);
 
     // One left: no "+N more". None left: the line goes and the button is on.
-    await page.getByLabel("Caption").fill("Short enough");
+    await mainCaption(page).fill("Short enough");
     await expect(reason).toHaveText("Pick a review link");
     await expect(reason.getByRole("button")).toHaveCount(0);
     await page.getByLabel("Review link", { exact: true }).selectOption(WEEK_3.id);
@@ -321,6 +357,8 @@ test.describe("Review", () => {
 
     // Reorder: drag the third onto the first; it becomes the cover.
     if (!isPhone(page)) {
+      // The media sit in the version's panel, below the caption and the Versions list.
+      await thumbs(page).nth(2).scrollIntoViewIfNeeded();
       const from = (await thumbs(page).nth(2).boundingBox())!;
       const to = (await thumbs(page).nth(0).boundingBox())!;
       await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -344,13 +382,12 @@ test.describe("Review", () => {
     await expect.poll(order).toEqual(["3.jpg", "1.jpg", "2.jpg"]);
     await expect(thumbs(page).first().getByText("Cover")).toBeVisible();
 
-    // Platforms: X joins; the caption is counted against X; over 280 is named and blocks "Add to review link".
-    await page.getByRole("button", { name: "X", exact: true }).click();
-    await expect(page.getByRole("button", { name: "X", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    const caption = page.getByLabel("Caption");
+    // Versions: X turns on (and is the one edited); the main caption is counted against X; over 280 is named
+    // and blocks "Add to review link".
+    await turnOn(page, "X");
+    await expect(versionRow(page, "X")).toHaveAttribute("aria-current", "true");
+    await expect(versionRow(page, "X")).toContainText("Images · main media");
+    const caption = mainCaption(page);
     await caption.fill(`${"Hunger was never the problem. ".repeat(10)}#GLP1`);
     await expect(page.getByText("Too long for X by 25.")).toBeVisible();
     await expect(page.getByRole("list", { name: "Checks" })).toContainText(
@@ -361,10 +398,14 @@ test.describe("Review", () => {
     );
     await expect(page.getByText("Counted against X, the shortest limit you picked.")).toBeVisible();
     await expect(page.getByRole("list", { name: "Checks" })).toContainText("Caption fits on both");
-    await expect(page.getByRole("list", { name: "Checks" })).toContainText("3 of 20 slides");
-    // The formats follow the media: a carousel on Instagram, images on X.
-    await expect(page.getByLabel("Instagram format")).toHaveValue("carousel");
+    // The preview follows the version edited (X): its checks.
+    await expect(page.getByRole("list", { name: "Checks" })).toContainText("3 of 4 images");
+    // The formats follow the media: images on X, a carousel on Instagram (each in its version's panel).
     await expect(page.getByLabel("X format")).toHaveValue("images");
+    await pick(page, "Instagram");
+    await expect(page.getByLabel("Instagram format")).toHaveValue("carousel");
+    await expect(page.getByRole("list", { name: "Checks" })).toContainText("3 of 20 slides");
+    await expect(versionRow(page, "Instagram")).toContainText("Carousel · main media");
 
     // The three views (Instagram), then X: no profile grid there.
     const platformTabs = page.getByRole("radiogroup", { name: "Platform" });
@@ -439,12 +480,15 @@ test.describe("Review", () => {
     await expect(thumbs(page)).toHaveCount(1);
     await uploadsDone(page);
     await expect(page.getByText("1 video", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("TikTok needs a video or photos.")).toBeHidden();
+    await expect(versionsList(page).getByRole("button", { name: "Turn on TikTok" })).toContainText(
+      /Off$/,
+    );
     await expect(page.getByLabel("Instagram format")).toHaveValue("reel");
 
-    await page.getByRole("button", { name: "TikTok" }).click();
+    // Turning TikTok on makes it the version edited, and the preview's tab.
+    await turnOn(page, "TikTok");
     const platformTabs = page.getByRole("radiogroup", { name: "Platform" });
-    await platformTabs.getByRole("radio", { name: "TikTok" }).click();
+    await expect(platformTabs.getByRole("radio", { name: "TikTok" })).toBeChecked();
     await expect(phone(page)).toHaveAttribute("aria-label", "TikTok feed");
     await expect(phone(page).locator("video")).toHaveAttribute("autoplay", "");
     expect(
@@ -466,12 +510,10 @@ test.describe("Review", () => {
     ).toBeVisible();
     await expect(thumbs(page)).toHaveCount(1);
 
-    // Removing the video turns TikTok (and Instagram) off again.
+    // Removing the video: TikTok (and Instagram) say what they need, and leave the preview.
     await page.getByRole("button", { name: "Remove Video" }).click();
-    await expect(page.getByRole("button", { name: "TikTok" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    await expect(versionRow(page, "TikTok")).toContainText("Needs a video or photos");
+    await expect(versionRow(page, "Instagram")).toContainText("Needs a photo or a video");
     await expect(platformTabs.getByRole("radio", { name: "TikTok" })).toHaveCount(0);
   });
 
@@ -509,7 +551,7 @@ test.describe("Review", () => {
     await drawer.getByRole("button", { name: /^Small steps count/ }).click();
     await expect(drawer).toBeHidden();
     await expect(page.getByRole("heading", { name: "Edit post" })).toBeVisible();
-    await expect(page.getByLabel("Caption")).toHaveValue("Small steps count. #OurBestUs");
+    await expect(mainCaption(page)).toHaveValue("Small steps count. #OurBestUs");
     await expect(page.getByLabel("Review link", { exact: true })).toHaveValue("link-3");
     await expect(page).toHaveURL(/\/review\/link-3\/p-1$/);
 
@@ -552,11 +594,117 @@ test.describe("Review", () => {
   });
 });
 
+/** A real paste event with one image, sent to what has focus (like ⌘V). */
+async function pasteImage(page: Page) {
+  const bytes = [...solidPng([40, 160, 90], 80, 100)];
+  await page.evaluate((data) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(data)], "image.png", { type: "image/png" }));
+    (document.activeElement ?? document.body).dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
+    );
+  }, bytes);
+}
+
+test.describe("Review versions (round B1)", () => {
+  const approvedPost = () =>
+    savedPost("p-1", {
+      platforms: ["instagram", "facebook", "x"],
+      formats: { instagram: "post", facebook: "photo", x: "images" },
+      captions: { facebook: "Facebook’s own" },
+      client_status: "approved",
+      decided_by_name: "Doug",
+      decided_at: "2026-12-14T10:00:00Z",
+    });
+
+  test("X gets its own media; saving sends only X back to Doug, after asking", async ({ page }) => {
+    const stub = await setup(page, {
+      posts: [approvedPost()],
+      links: [{ ...WEEK_3, reviewer_name: "Doug" } as typeof WEEK_3],
+    });
+    await ready(page, "/review/link-3/p-1");
+
+    // Every version shows the client's decision: a dot on its row, and on its preview tab (in its name too).
+    await expect(versionsList(page).getByTestId("version-status")).toHaveCount(3);
+    await expect(versionRow(page, "Instagram")).toHaveAccessibleName(
+      "Instagram, Post · main media, approved",
+    );
+    await expect(tabs(page).getByRole("radio", { name: "Facebook, approved" })).toBeVisible();
+    await expect(page.getByTestId("reset-note")).toHaveCount(0);
+
+    // X: "Its own media" starts as a copy of the main media; a pasted image goes to it, not to the others.
+    await pick(page, "X");
+    await expect(tabs(page).getByRole("radio", { name: "X, approved" })).toBeChecked();
+    await page
+      .getByRole("radiogroup", { name: "X uses" })
+      .getByRole("radio", { name: "Its own media" })
+      .click();
+    await expect(page.getByText("X’s own media")).toBeVisible();
+    await expect(thumbs(page)).toHaveCount(1);
+    await page.getByRole("heading", { name: "Edit post" }).click();
+    await pasteImage(page);
+    await expect(thumbs(page)).toHaveCount(2);
+    await uploadsDone(page);
+    await expect(versionRow(page, "X")).toContainText("Images · own media");
+    await expect(phone(page)).toHaveAttribute("aria-label", "X feed");
+    await expect(checks(page)).toContainText("2 of 4 images");
+    await pick(page, "Instagram");
+    await expect(thumbs(page)).toHaveCount(1);
+    await expect(page.getByTestId("reset-note")).toHaveText(
+      "Saving sends X back to Doug as “To review”. Other versions stay as they are.",
+    );
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page).toHaveScreenshot("review-versions.png", { fullPage: true });
+
+    // X was approved: they're asked first. Keep editing changes nothing.
+    await page.getByRole("button", { name: "Add to review link" }).click();
+    const confirm = page.getByRole("dialog", { name: "Send X back to Doug?" });
+    await expect(confirm).toContainText("Doug approved it.");
+    await confirm.getByRole("button", { name: "Keep editing" }).click();
+    expect(stub.updates).toHaveLength(0);
+    await page.getByRole("button", { name: "Add to review link" }).click();
+    await confirm.getByRole("button", { name: "Save and send back" }).click();
+    await expect(page.getByText("Added to OBU · Week 3")).toBeVisible();
+    const saved = stub.updates[0] as { versions: { platform: string; media: unknown[] | null }[] };
+    expect(saved.versions.map((v) => [v.platform, v.media?.length ?? null])).toEqual([
+      ["instagram", null],
+      ["facebook", null],
+      ["x", 2],
+    ]);
+  });
+
+  test("a main caption edit sends back the versions using it; turning one off", async ({
+    page,
+  }) => {
+    const stub = await setup(page, { posts: [approvedPost()] });
+    await ready(page, "/review/link-3/p-1");
+    await mainCaption(page).fill("Small steps, every day.");
+    // Facebook has its own caption: it stays. No reviewer on the link: "the client".
+    await expect(page.getByTestId("reset-note")).toHaveText(
+      "Saving sends Instagram and X back to the client as “To review”. Other versions stay as they are.",
+    );
+    // Turning X off: it leaves the list of versions to save (and the note).
+    await pick(page, "X");
+    await page.getByRole("button", { name: "Turn off X" }).click();
+    await expect(versionsList(page).getByRole("button", { name: "Turn on X" })).toBeVisible();
+    await expect(page.getByTestId("reset-note")).toHaveText(
+      "Saving sends Instagram back to the client as “To review”. Other versions stay as they are.",
+    );
+    await page.getByRole("button", { name: "Add to review link" }).click();
+    await page
+      .getByRole("dialog", { name: "Send Instagram back to the client?" })
+      .getByRole("button", { name: "Save and send back" })
+      .click();
+    await expect(page.getByText("Added to OBU · Week 3")).toBeVisible();
+    expect(stub.updates[0].platforms).toEqual(["instagram", "facebook"]);
+    expect(stub.updates[0].captions).toEqual({ facebook: "Facebook’s own" });
+  });
+});
+
 const preview = (page: Page) => page.getByRole("region", { name: "Preview" });
 const checks = (page: Page) => page.getByRole("list", { name: "Checks" });
 const views = (page: Page) => page.getByRole("radiogroup", { name: "View" });
 const tabs = (page: Page) => page.getByRole("radiogroup", { name: "Platform" });
-const chip = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const shot = async (page: Page, name: string) => {
   await preview(page).scrollIntoViewIfNeeded();
   // The phone's sticky app bar, tab bar and Blip button would sit over a tall element: hide them for the shot.
@@ -577,7 +725,7 @@ test.describe("Review formats (round 2)", () => {
     });
     // Opened straight from its address (/review/{link}/{post}).
     await ready(page, "/review/link-3/p-1");
-    await expect(page.getByLabel("Caption")).toHaveValue("Small steps count. #OurBestUs");
+    await expect(mainCaption(page)).toHaveValue("Small steps count. #OurBestUs");
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram feed");
     await views(page).getByRole("radio", { name: "Profile grid" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram profile grid");
@@ -592,7 +740,7 @@ test.describe("Review formats (round 2)", () => {
       .getByRole("dialog", { name: "All posts" })
       .getByRole("button", { name: /^Second post/ })
       .click();
-    await expect(page.getByLabel("Caption")).toHaveValue("Second post");
+    await expect(mainCaption(page)).toHaveValue("Second post");
     await expect(phone(page)).toHaveAttribute("aria-label", "Instagram feed");
     await expect(views(page).getByRole("radio", { name: "Profile grid" })).not.toHaveAttribute(
       "aria-disabled",
@@ -647,7 +795,7 @@ test.describe("Review formats (round 2)", () => {
     await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles([...IMAGES, ...IMAGES]);
     await uploadsDone(page);
-    await chip(page, "Facebook").click();
+    await turnOn(page, "Facebook");
     await expect(page.getByLabel("Facebook format")).toHaveValue("photos");
     await tabs(page).getByRole("radio", { name: "Facebook" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "Facebook feed");
@@ -663,12 +811,13 @@ test.describe("Review formats (round 2)", () => {
   test("text and link posts, each platform's own caption", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
-    await chip(page, "Facebook").click();
-    await chip(page, "LinkedIn").click();
+    await turnOn(page, "Facebook");
+    await turnOn(page, "LinkedIn");
     const long = `${"Hunger was never the problem, and the science says why. ".repeat(4)}#GLP1`;
-    await page.getByLabel("Caption").fill(long);
-    await expect(page.getByLabel("Facebook format")).toHaveValue("text");
+    await mainCaption(page).fill(long);
     await expect(page.getByLabel("LinkedIn format")).toHaveValue("text");
+    await pick(page, "Facebook");
+    await expect(page.getByLabel("Facebook format")).toHaveValue("text");
     await expect(checks(page)).toContainText("Text post");
 
     // "… See more" opens the rest in place.
@@ -676,8 +825,9 @@ test.describe("Review formats (round 2)", () => {
     await phone(page).getByRole("button", { name: "… See more" }).click();
     await expect(phone(page).getByText("#GLP1")).toBeVisible();
 
-    // Link posts: the card comes from link-preview.
+    // Link posts: the card comes from link-preview (one link for the versions that are link posts).
     await page.getByLabel("Facebook format").selectOption("link");
+    await pick(page, "LinkedIn");
     await page.getByLabel("LinkedIn format").selectOption("link");
     await expect(page.getByRole("button", { name: "Add to review link" })).toBeDisabled();
     await expect(page.getByTestId("save-reason")).toContainText("Add the link");
@@ -692,6 +842,8 @@ test.describe("Review formats (round 2)", () => {
     await expect(card).toContainText("Hunger was never the problem");
     await expect(card.locator("img")).toBeVisible();
     await expect(checks(page)).toContainText("Link card: obuhealth.com");
+    await pick(page, "Facebook");
+    await expect(phone(page)).toHaveAttribute("aria-label", "Facebook feed");
     await shot(page, "review-fb-link.png");
 
     // LinkedIn gets its own caption: "Edited", counted against 3,000, "Use main caption" puts it back.
@@ -729,8 +881,8 @@ test.describe("Review formats (round 2)", () => {
   test("a link whose page can't be read shows a plain card with the domain", async ({ page }) => {
     await setup(page, { card: "fail" });
     await ready(page, "/review/drafts/new");
-    await chip(page, "X").click();
-    await page.getByLabel("Caption").fill("Read this.");
+    await turnOn(page, "X");
+    await mainCaption(page).fill("Read this.");
     await page.getByLabel("X format").selectOption("link");
     await page.getByLabel("Link for X").fill("https://www.obuhealth.com/");
     await page.getByLabel("Link for X").blur();
@@ -744,11 +896,12 @@ test.describe("Review formats (round 2)", () => {
   test("polls on X and LinkedIn", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
-    await chip(page, "X").click();
-    await chip(page, "LinkedIn").click();
-    await page.getByLabel("Caption").fill("What keeps you moving?");
-    await page.getByLabel("X format").selectOption("poll");
+    await turnOn(page, "X");
+    await turnOn(page, "LinkedIn");
+    await mainCaption(page).fill("What keeps you moving?");
     await page.getByLabel("LinkedIn format").selectOption("poll");
+    await pick(page, "X");
+    await page.getByLabel("X format").selectOption("poll");
     await expect(page.getByText("Poll on X and LinkedIn")).toBeVisible();
     await expect(checks(page)).toContainText("Poll needs 2–4 options (has 0)");
     await page.getByLabel("Option 1", { exact: true }).fill("Walks");
@@ -778,9 +931,10 @@ test.describe("Review formats (round 2)", () => {
       linkedin: "1w",
     });
 
-    // A poll can't have media: adding a photo switches X back to Images.
+    // A poll can't have media: adding a photo (to the main media) switches X back to Images.
     await fileInput(page).setInputFiles([IMAGES[0]]);
     await uploadsDone(page);
+    await pick(page, "X");
     await expect(page.getByLabel("X format")).toHaveValue("images");
     await expect(page.getByLabel("X format").locator("option[value=poll]")).toBeDisabled();
   });
@@ -790,8 +944,8 @@ test.describe("Review formats (round 2)", () => {
     await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles([...IMAGES, ...IMAGES]);
     await uploadsDone(page);
-    await chip(page, "X").click();
-    await page.getByLabel("Caption").fill("1/ Why hunger isn’t the problem 🧵");
+    await turnOn(page, "X");
+    await mainCaption(page).fill("1/ Why hunger isn’t the problem 🧵");
     await tabs(page).getByRole("radio", { name: "X" }).click();
     await expect(checks(page)).toContainText("X shows 4 of 6 images, use a Thread");
     await page.getByLabel("X format").selectOption("thread");
@@ -832,10 +986,12 @@ test.describe("Review formats (round 2)", () => {
     await expect(
       page.getByText("A PDF posts to LinkedIn only (as a document).", { exact: true }),
     ).toBeVisible();
-    for (const name of ["Instagram", "Facebook", "X", "TikTok"])
-      await expect(chip(page, name)).toHaveAttribute("aria-disabled", "true");
-    await chip(page, "LinkedIn").click();
-    await page.getByLabel("Caption").fill("Our GLP-1 guide, in 3 pages.");
+    for (const name of ["Facebook", "X", "TikTok"])
+      await expect(
+        versionsList(page).getByRole("button", { name: `Turn on ${name}` }),
+      ).toContainText("Off · a PDF posts to LinkedIn only (as a document)");
+    await turnOn(page, "LinkedIn");
+    await mainCaption(page).fill("Our GLP-1 guide, in 3 pages.");
     await expect(page.getByLabel("LinkedIn format")).toHaveValue("document");
     const doc = phone(page).getByTestId("document");
     await expect(doc).toContainText("1 / 3");
@@ -852,7 +1008,7 @@ test.describe("Review formats (round 2)", () => {
     await ready(page, "/review/drafts/new");
     await fileInput(page).setInputFiles(IMAGES);
     await uploadsDone(page);
-    await chip(page, "TikTok").click();
+    await turnOn(page, "TikTok");
     await expect(page.getByLabel("TikTok format")).toHaveValue("photo");
     await tabs(page).getByRole("radio", { name: "TikTok" }).click();
     await expect(phone(page)).toHaveAttribute("aria-label", "TikTok photo carousel");

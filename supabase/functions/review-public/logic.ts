@@ -1,5 +1,6 @@
 // review-public (Review Part 2, 11 Dec 2026): the checks, with no I/O, so they can be tested.
 // See index.ts for what the function does.
+import { lastDecision, postStatus, type VersionStatus } from "../_shared/review-versions.ts";
 
 export const TOKEN_RE = /^[A-Za-z0-9_-]{43,64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -176,4 +177,67 @@ export function byGoLive<T extends { goes_live_at: string | null; created_at: st
     return a.goes_live_at < b.goes_live_at ? -1 : 1;
   if (!!a.goes_live_at !== !!b.goes_live_at) return a.goes_live_at ? -1 : 1;
   return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
+}
+
+// ───────────────────────────────────────────── Round B1 (14 Dec 2026): versions
+
+export type VersionRow = {
+  platform: string;
+  format: string;
+  caption: string | null;
+  media: StoredMedia[] | null;
+  poll: unknown;
+  thread: { text: string; media: StoredMedia[] }[] | null;
+  link: unknown;
+  status: VersionStatus;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  changed_after_approval: boolean;
+  position: number;
+};
+
+const ORDER = ["instagram", "facebook", "x", "linkedin", "tiktok"];
+
+/** Every file the post's versions show besides the main media (their own media, X's thread parts). */
+export function versionPaths(versions: readonly VersionRow[]): string[] {
+  return versions.flatMap((v) => [
+    ...(v.media ?? []).map((m) => m.path),
+    ...(v.thread ?? []).flatMap((p) => p.media.map((m) => m.path)),
+  ]);
+}
+
+/**
+ * What today's client page reads, worked out from the versions (B2 sends the versions themselves): platforms in
+ * the usual order, each one's format, own captions, the poll / thread / link, versions with their own media, and
+ * the post's status ("waiting" = a version still to review) with its newest decision.
+ */
+export function postFromVersions(versions: readonly VersionRow[]) {
+  const sorted = [...versions].sort(
+    (a, b) => ORDER.indexOf(a.platform) - ORDER.indexOf(b.platform),
+  );
+  const formats: Record<string, string> = {};
+  const captions: Record<string, string> = {};
+  for (const v of sorted) {
+    formats[v.platform] = v.format;
+    if (v.caption !== null) captions[v.platform] = v.caption;
+  }
+  const status = postStatus(sorted);
+  const decided = lastDecision(sorted);
+  return {
+    platforms: sorted.map((v) => v.platform),
+    formats,
+    captions,
+    poll: sorted.find((v) => v.poll)?.poll ?? null,
+    thread: sorted.find((v) => v.platform === "x")?.thread ?? [],
+    link: sorted.find((v) => v.link)?.link ?? null,
+    own: sorted
+      .filter((v) => v.media !== null)
+      .map((v) => ({ platform: v.platform, media: v.media! })),
+    client_status: status === "to_review" ? "waiting" : status,
+    decided_by_name: decided?.decided_by_name ?? null,
+    decided_at: decided?.decided_at ?? null,
+    changed_after_approval: sorted.some(
+      (v) => v.changed_after_approval && v.status === "to_review",
+    ),
+  };
 }

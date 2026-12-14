@@ -6,7 +6,10 @@
 // Review v2, Round A (14 Dec): the editor lives inside a link: /review/:linkId/:postId ("new" = a new post in that
 // link) and /review/drafts/:postId for posts in no link. "‹ Week 4" goes back to the link. Files dropped or pasted on
 // the link's page arrive in the navigation state; ⌘V here adds pasted images to the media (decision 9). The link's
-// Copy link and settings moved to the link's page. Round B replaces this editor.
+// Copy link and settings moved to the link's page.
+// Round B1 (14 Dec, 24c): a version per platform. The preview's tab is the version being edited, with the client's
+// status; pasted images go to that version's media. Saving says which versions go back to the client as "To review",
+// and asks first when one of them was approved.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
@@ -38,6 +41,7 @@ import { domainOf, normalizeUrl } from "./review-formats";
 import { etToIso } from "./review-rules";
 import { ReviewPreview } from "./ReviewPreview";
 import { type ComposerItem, useComposer } from "./use-composer";
+import { approvedConfirm, pendingResets, resetLine } from "./version-rules";
 
 /** Where a post lives: /review/{link}/{post}, or /review/drafts/{post}. */
 const postPath = (linkId: string | null, postId: string) =>
@@ -68,6 +72,8 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   /** Leaving a post with unsaved changes: what to do once they agree. */
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [discarding, setDiscarding] = useState(false);
+  /** Saving would undo an approval: the save to run once they agree. */
+  const [confirmSave, setConfirmSave] = useState<"draft" | "in_review" | null>(null);
 
   const { state, load } = composer;
 
@@ -92,13 +98,17 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
   const savedPost = allPosts.find((p) => p.id === state.postId && !state.isNew) ?? null;
   const paths = useMemo(() => {
-    const out = [...state.items, ...state.thread.flatMap((p) => p.items)]
+    const out = [
+      ...state.items,
+      ...Object.values(state.own).flat(),
+      ...state.thread.flatMap((p) => p.items),
+    ]
       .filter((i) => !i.localUrl)
       .map((i) => i.path);
     for (const p of allPosts) if (p.media[0]) out.push(p.media[0].path);
     for (const m of savedPost?.media ?? []) out.push(m.path);
     return out;
-  }, [state.items, state.thread, allPosts, savedPost]);
+  }, [state.items, state.own, state.thread, allPosts, savedPost]);
 
   const commentRows = comments.data;
   const commentsByPost = useMemo(() => {
@@ -134,6 +144,9 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         pages: i.pages,
       }));
   const media = toPreview(state.items);
+  const ownPreview = Object.fromEntries(
+    Object.entries(state.own).map(([p, items]) => [p, toPreview(items!)]),
+  );
   const others: PreviewMedia[] = state.linkId
     ? allPosts
         .filter((p) => p.review_link_id === state.linkId && p.id !== state.postId && p.media[0])
@@ -142,9 +155,10 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
 
   const showError = (title: string) => toast.show({ title, pose: "error" });
 
-  const { addFiles } = composer;
+  const { addFiles, selectedTarget } = composer;
+  /** Pasted or handed-over files go to the media of the version being edited. */
   const addToMedia = (files: File[]) => {
-    const errors = addFiles(files);
+    const errors = addFiles(files, selectedTarget);
     if (errors.length) showError(errors.join(" "));
   };
   // The new post is on screen: add the files that came from the link's page.
@@ -179,6 +193,22 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
       load(post);
       navigate(path(postPath(post.review_link_id, post.id)));
     });
+
+  const reviewer = links.data?.find((l) => l.id === state.linkId)?.reviewer_name ?? null;
+  const statuses = Object.fromEntries(
+    (savedPost?.versions ?? []).map((v) => [v.platform, v.status]),
+  );
+  // Only while there are changes: a saved post never says it would send anything back.
+  const resets = composer.dirty
+    ? pendingResets(savedPost, composer.draftOf(null))
+    : { platforms: [], approved: [] };
+  const resetNote = resetLine(resets.platforms, savedPost?.versions.length ?? 0, reviewer);
+
+  /** Save, asking first when it would send an approved version back to the client. */
+  function requestSave(status: "draft" | "in_review") {
+    if (resets.approved.length) setConfirmSave(status);
+    else void save(status);
+  }
 
   async function save(status: "draft" | "in_review") {
     try {
@@ -275,7 +305,9 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
           clientId={clientId}
           links={links.data ?? []}
           urls={urls.data}
-          onSave={(status) => void save(status)}
+          statuses={statuses}
+          resetNote={resetNote}
+          onSave={requestSave}
           onError={(messages) => showError(messages.join(" "))}
         />
         <div className="flex min-w-0 flex-col gap-6">
@@ -283,11 +315,14 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
             // A new or opened post starts on its first platform's feed, the same way every time.
             key={state.postId}
             platforms={composer.platforms}
+            platform={state.selected}
+            onPlatform={composer.select}
+            statuses={statuses}
             formats={composer.formats}
             caption={state.caption}
             captions={state.captions}
-            onCaption={composer.setPlatformCaption}
             media={media}
+            own={ownPreview}
             others={others}
             goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
             poll={state.poll}
@@ -331,6 +366,19 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
           if (post.id === state.postId) navigate(path(home), { replace: true });
         }}
         onError={showError}
+      />
+
+      <ConfirmDialog
+        open={!!confirmSave}
+        onClose={() => setConfirmSave(null)}
+        {...approvedConfirm(resets.approved, reviewer)}
+        confirmLabel="Save and send back"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          const status = confirmSave;
+          setConfirmSave(null);
+          if (status) void save(status);
+        }}
       />
 
       <ConfirmDialog

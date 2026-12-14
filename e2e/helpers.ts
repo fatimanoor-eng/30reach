@@ -428,3 +428,74 @@ export function currentPlatform(page: Page, name: string, mobile: boolean) {
     ? page.getByRole("button", { name: `Platform: ${name}. Change platform` })
     : page.getByRole("radio", { name, exact: true, checked: true }).filter({ visible: true });
 }
+
+// ───────────────────────────────────────────── Review v2, Round B1 (14 Dec 2026): versions
+
+type Row = Record<string, unknown>;
+const STATUS_IN: Record<string, string> = { waiting: "to_review" };
+
+/**
+ * A Review post fixture written the readable way (platforms, formats, captions, poll, thread, link, client_status,
+ * decided_*, changed_after_approval, and `own_media: { x: [...] }` for versions with their own media) as the
+ * database stores it now: the post and a version per platform. Every version carries the post's decision.
+ */
+export function storedPost(row: Row): Row {
+  if (Array.isArray(row.versions)) return row;
+  const {
+    platforms = [],
+    formats = {},
+    captions = {},
+    poll = null,
+    thread = [],
+    link = null,
+    client_status = "waiting",
+    decided_by_name = null,
+    decided_at = null,
+    changed_after_approval = false,
+    own_media = {},
+    ...post
+  } = row as Row & {
+    platforms?: string[];
+    formats?: Record<string, string>;
+    captions?: Record<string, string>;
+    own_media?: Record<string, unknown[]>;
+  };
+  return {
+    kind: "post",
+    profile_part: null,
+    ...post,
+    versions: (platforms as string[]).map((p, position) => ({
+      platform: p,
+      format: (formats as Record<string, string>)[p] ?? "post",
+      caption: (captions as Record<string, string>)[p] ?? null,
+      media: (own_media as Record<string, unknown[]>)[p] ?? null,
+      poll: p === "x" || p === "linkedin" ? poll : null,
+      thread: p === "x" ? thread : [],
+      link: (formats as Record<string, string>)[p] === "link" ? link : null,
+      status: STATUS_IN[client_status as string] ?? client_status,
+      decided_by_name,
+      decided_at,
+      changed_after_approval,
+      position,
+      updated_at: post.updated_at ?? "2026-12-09T12:00:00Z",
+    })),
+  };
+}
+
+/** What the editor sent to save_review_post, written the readable way (for the stubs and the assertions). */
+export function savedFromRpc(body: { p_post: Row; p_versions: Row[] }): Row & { versions: Row[] } {
+  const v = body.p_versions;
+  const by = (key: string) =>
+    Object.fromEntries(v.filter((x) => x[key] !== null).map((x) => [x.platform, x[key]]));
+  return {
+    ...body.p_post,
+    platforms: v.map((x) => x.platform),
+    formats: by("format"),
+    captions: by("caption"),
+    own_media: by("media"),
+    poll: v.find((x) => x.poll)?.poll ?? null,
+    thread: v.find((x) => x.platform === "x")?.thread ?? [],
+    link: v.find((x) => x.link)?.link ?? null,
+    versions: v,
+  };
+}

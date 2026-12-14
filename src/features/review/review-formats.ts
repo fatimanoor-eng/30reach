@@ -90,12 +90,22 @@ export function platformBlocked(
   return null;
 }
 
-/** The ticked platforms that can take the post, in the usual order. */
+/** Round B1 (14 Dec): media a version has of its own ("Its own media"); a platform not in it uses the main media. */
+export type OwnMedia<M = MediaLike> = Partial<Record<ReviewPlatform, readonly M[]>>;
+
+/** The media a platform's version shows: its own, else the main media. */
+export const mediaFor = <M>(platform: ReviewPlatform, media: readonly M[], own: OwnMedia<M> = {}) =>
+  own[platform] ?? media;
+
+/** The ticked platforms that can take their version (its own media or the main media), in the usual order. */
 export function normalizePlatforms(
   platforms: readonly ReviewPlatform[],
   media: readonly MediaLike[],
+  own: OwnMedia = {},
 ): ReviewPlatform[] {
-  return REVIEW_PLATFORMS.filter((p) => platforms.includes(p) && !platformBlocked(p, media));
+  return REVIEW_PLATFORMS.filter(
+    (p) => platforms.includes(p) && !platformBlocked(p, mediaFor(p, media, own)),
+  );
 }
 
 /** Does the format fit the media? null = yes, else why not (shown on the greyed-out option). */
@@ -200,10 +210,11 @@ export function resolveFormats(
   platforms: readonly ReviewPlatform[],
   chosen: Formats,
   media: readonly MediaLike[],
+  own: OwnMedia = {},
 ): Formats {
   const out: Formats = {};
   for (const p of platforms) {
-    const f = resolveFormat(p, chosen[p], media);
+    const f = resolveFormat(p, chosen[p], mediaFor(p, media, own));
     if (f) out[p] = f;
   }
   return out;
@@ -368,7 +379,9 @@ type CheckInput = {
   caption: string;
   captions?: Captions;
   formats?: Formats;
+  /** The main media; a platform in `own` shows its own instead. */
   media: readonly (MediaLike & { pages?: number | null })[];
+  own?: OwnMedia<MediaLike & { pages?: number | null }>;
   poll?: Poll | null;
   thread?: readonly ThreadPart[];
   link?: LinkCard | null;
@@ -407,7 +420,9 @@ function stillChecks(
 
 /** The caption check (every ticked platform), then one or two checks for the format on the tab. */
 export function reviewChecks(input: CheckInput): ReviewCheck[] {
-  const { platform, platforms, caption, media } = input;
+  const { platform, platforms, caption } = input;
+  const own = input.own ?? {};
+  const media = platform ? mediaFor(platform, input.media, own) : input.media;
   const captions = input.captions ?? {};
   const formats = input.formats ?? {};
   const checks: ReviewCheck[] = [];
@@ -520,7 +535,8 @@ export function reviewChecks(input: CheckInput): ReviewCheck[] {
     case "poll": {
       const pollOn = platforms.filter(
         (p): p is "x" | "linkedin" =>
-          (p === "x" || p === "linkedin") && resolveFormat(p, formats[p], media) === "poll",
+          (p === "x" || p === "linkedin") &&
+          resolveFormat(p, formats[p], mediaFor(p, input.media, own)) === "poll",
       );
       const problems = pollProblems(input.poll ?? null, pollOn);
       const filled = (input.poll?.options ?? []).filter((o) => o.trim()).length;
@@ -564,7 +580,8 @@ export function formatProblems(input: Omit<CheckInput, "platform">): string[] {
   const { platforms, caption, media } = input;
   const captions = input.captions ?? {};
   const formats = input.formats ?? {};
-  const resolved = (p: ReviewPlatform) => resolveFormat(p, formats[p], media);
+  const resolved = (p: ReviewPlatform) =>
+    resolveFormat(p, formats[p], mediaFor(p, media, input.own ?? {}));
   const on = (f: FormatId) => platforms.filter((p) => resolved(p) === f);
   const out: string[] = [];
 
@@ -610,10 +627,12 @@ export function saveBlockers(input: {
   if (!input.hasContent) draft.push("Add media or write a caption");
 
   const add = [...draft];
-  const { platforms, media } = input.format;
+  const { platforms, media, own } = input.format;
   if (input.hasContent && !platforms.length) {
     // Nothing left that can take it: say what the ticked ones are missing, else ask for one.
-    const why = input.ticked.map((p) => platformBlocked(p, media)).filter((r) => r !== null);
+    const why = input.ticked
+      .map((p) => platformBlocked(p, mediaFor(p, media, own ?? {})))
+      .filter((r) => r !== null);
     add.push(...(why.length ? why.map((r) => r.replace(/\.$/, "")) : ["Pick a platform"]));
   }
   if (input.hasContent && platforms.length) add.push(...formatProblems(input.format));

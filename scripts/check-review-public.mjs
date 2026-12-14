@@ -5,7 +5,7 @@
  *   node --env-file=.env.local scripts/check-review-public.mjs
  *
  * Always checks, with the publishable key only (no signed-in user):
- *   - review_links, review_posts, review_comments and review_reads can't be read or written;
+ *   - review_links, review_posts, review_versions, review_comments and review_reads can't be read or written;
  *   - new_review_token() can't be called;
  *   - review-public refuses a made-up token and a malformed one (404 link_ended / 400).
  *
@@ -69,7 +69,13 @@ const publicFn = (body) =>
   });
 
 console.log("Anonymous requests to the review tables (should all be refused):\n");
-for (const table of ["review_links", "review_posts", "review_comments", "review_reads"]) {
+for (const table of [
+  "review_links",
+  "review_posts",
+  "review_versions",
+  "review_comments",
+  "review_reads",
+]) {
   const read = await call("GET", `/rest/v1/${table}?select=*&limit=1`);
   if (read.status === 401 || read.status === 403)
     report(true, `read ${table}`, `HTTP ${read.status} (refused)`);

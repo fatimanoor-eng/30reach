@@ -1,10 +1,13 @@
 // The right card of 22d: platform tabs (only the ticked platforms, with their logos), the View toggle, the phone,
 // and the checks under it. Updates as the person types, reorders or uploads.
 // Round 2 (11 Dec): the toggle follows the format (Feed / Profile grid / Opened; Feed / Full screen for a Story or
-// Reel), "Edit for this platform" under the tabs (its own caption, "Edited", "Use main caption"), and checks for
-// the format on the tab.
-import { CircleAlert, CircleCheck, CircleDashed, PenLine } from "lucide-react";
+// Reel) and checks for the format on the tab.
+// Round B1 (14 Dec, 24c): the tab is the version being edited (the same as the Versions list), with the client's
+// status as a dot; each tab shows that version's own media and caption. "Edit for this platform" moved to the
+// version's panel.
+import { CircleAlert, CircleCheck, CircleDashed } from "lucide-react";
 import { useState } from "react";
+import type { VersionStatus } from "../../../supabase/functions/_shared/review-versions";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import type { PreviewMedia } from "./identity";
 import { PLATFORM_LOGO } from "./PlatformChips";
@@ -13,8 +16,8 @@ import {
   captionFor,
   type Captions,
   type Formats,
-  hasCaption,
   type LinkCard,
+  type OwnMedia,
   pickView,
   type Poll,
   type PreviewView,
@@ -22,12 +25,8 @@ import {
   type ReviewCheck,
   reviewChecks,
 } from "./review-formats";
-import {
-  CAPTION_LIMIT,
-  charCount,
-  REVIEW_PLATFORM_NAME,
-  type ReviewPlatform,
-} from "./review-rules";
+import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
+import { VERSION_STATUS_DOT, VERSION_STATUS_LABEL } from "./version-rules";
 import type { PreviewThreadPart } from "./views/types";
 
 const VIEW_LABEL: Record<PreviewView, string> = {
@@ -39,11 +38,14 @@ const VIEW_LABEL: Record<PreviewView, string> = {
 
 export function ReviewPreview({
   platforms,
+  platform: wanted,
+  onPlatform,
+  statuses = {},
   formats,
   caption,
   captions,
-  onCaption,
   media,
+  own = {},
   others,
   goesLiveAt,
   poll,
@@ -51,21 +53,26 @@ export function ReviewPreview({
   link,
 }: {
   platforms: ReviewPlatform[];
+  /** The version on the tab (the one being edited). */
+  platform: ReviewPlatform | null;
+  onPlatform: (platform: ReviewPlatform) => void;
+  /** The client's decision on each saved version (the dot on its tab). */
+  statuses?: Partial<Record<ReviewPlatform, VersionStatus>>;
   formats: Formats;
   caption: string;
   captions: Captions;
-  /** A platform's own caption; undefined = use the main caption. */
-  onCaption: (platform: ReviewPlatform, caption: string | undefined) => void;
+  /** The main media; a version in `own` shows its own. */
   media: PreviewMedia[];
+  own?: OwnMedia<PreviewMedia>;
   others: PreviewMedia[];
   goesLiveAt: string | null;
   poll: Poll | null;
   thread: PreviewThreadPart[];
   link: LinkCard | null;
 }) {
-  const [picked, setPicked] = useState<ReviewPlatform | null>(null);
   const [chosenView, setView] = useState<PreviewView>("feed");
-  const platform = picked && platforms.includes(picked) ? picked : (platforms[0] ?? null);
+  const platform = wanted && platforms.includes(wanted) ? wanted : (platforms[0] ?? null);
+  const shown: PreviewMedia[] = platform ? [...(own[platform] ?? media)] : media;
   const format = platform ? (formats[platform] ?? null) : null;
   const view = pickView(chosenView, platform, format);
   const views = previewViews(platform, format);
@@ -76,6 +83,7 @@ export function ReviewPreview({
     captions,
     formats,
     media,
+    own,
     poll,
     thread,
     link,
@@ -91,16 +99,27 @@ export function ReviewPreview({
           <SegmentedControl
             label="Platform"
             value={platform}
-            onChange={setPicked}
+            onChange={onPlatform}
             className="max-w-full overflow-x-auto"
             options={platforms.map((p) => {
               const Logo = PLATFORM_LOGO[p];
+              const status = statuses[p];
               return {
                 value: p,
+                // 23d: the status is in the tab's name, not only its dot ("Facebook, approved").
+                ariaLabel: status
+                  ? `${REVIEW_PLATFORM_NAME[p]}, ${VERSION_STATUS_LABEL[status].toLowerCase()}`
+                  : undefined,
                 label: (
                   <span className="flex items-center gap-1.5">
                     <Logo size={14} />
                     {REVIEW_PLATFORM_NAME[p]}
+                    {status && (
+                      <span
+                        aria-hidden="true"
+                        className={`size-1.5 rounded-full ${VERSION_STATUS_DOT[status]}`}
+                      />
+                    )}
                   </span>
                 ),
               };
@@ -122,16 +141,6 @@ export function ReviewPreview({
         />
       </div>
 
-      {platform && hasCaption(format) && (
-        <PlatformCaption
-          key={platform}
-          platform={platform}
-          main={caption}
-          own={captions[platform]}
-          onChange={(c) => onCaption(platform, c)}
-        />
-      )}
-
       <div className="rounded-card bg-soft px-4 py-6 md:px-8 md:py-8">
         {platform ? (
           <PlatformView
@@ -139,7 +148,7 @@ export function ReviewPreview({
             view={view}
             format={format}
             caption={captionFor(platform, caption, captions)}
-            media={media}
+            media={shown}
             others={others}
             goesLiveAt={goesLiveAt}
             poll={poll}
@@ -148,7 +157,7 @@ export function ReviewPreview({
           />
         ) : (
           <p className="mx-auto max-w-60 py-24 text-center text-body-sm text-muted">
-            {media.length
+            {shown.length
               ? "Pick where it’s posted to see it on the phone."
               : "Add a photo or video, or pick Facebook, X or LinkedIn for a text post."}
           </p>
@@ -161,68 +170,6 @@ export function ReviewPreview({
         ))}
       </ul>
     </section>
-  );
-}
-
-/** "Edit for this platform": the platform's own caption, with "Edited" and "Use main caption". */
-function PlatformCaption({
-  platform,
-  main,
-  own,
-  onChange,
-}: {
-  platform: ReviewPlatform;
-  main: string;
-  own: string | undefined;
-  onChange: (caption: string | undefined) => void;
-}) {
-  const name = REVIEW_PLATFORM_NAME[platform];
-  if (own === undefined)
-    return (
-      <button
-        type="button"
-        onClick={() => onChange(main)}
-        className="inline-flex min-h-11 items-center gap-1.5 self-start text-small font-medium text-muted-strong hover:text-ink md:min-h-8"
-      >
-        <PenLine size={14} aria-hidden="true" />
-        Edit for this platform
-      </button>
-    );
-  const count = charCount(own);
-  const limit = CAPTION_LIMIT[platform];
-  const id = `caption-${platform}`;
-  return (
-    <div className="rounded-control border border-line p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-2">
-          <label htmlFor={id} className="text-small font-medium">
-            {name} caption
-          </label>
-          <span className="rounded-full bg-flash px-2 text-small text-ink">Edited</span>
-        </span>
-        <span className="flex items-center gap-3">
-          <span
-            className={`font-mono text-small ${count > limit ? "text-spark-text" : "text-muted"}`}
-          >
-            {count.toLocaleString("en-US")} / {limit.toLocaleString("en-US")}
-          </span>
-          <button
-            type="button"
-            onClick={() => onChange(undefined)}
-            className="inline-flex min-h-11 items-center text-small font-medium text-muted-strong underline underline-offset-2 hover:text-ink md:min-h-8"
-          >
-            Use main caption
-          </button>
-        </span>
-      </div>
-      <textarea
-        id={id}
-        rows={3}
-        value={own}
-        onChange={(e) => onChange(e.target.value)}
-        className={`block w-full resize-y rounded-control border bg-surface px-3 py-2.5 text-body-sm outline-none focus:border-ink ${count > limit ? "border-spark" : "border-line"}`}
-      />
-    </div>
   );
 }
 

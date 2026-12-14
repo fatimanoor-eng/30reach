@@ -8,7 +8,12 @@
 import { FileText, Loader2, Plus, Trash2, X } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "../../components/Button";
-import { charCount, CAPTION_LIMIT, REVIEW_PLATFORM_NAME } from "./review-rules";
+import {
+  charCount,
+  CAPTION_LIMIT,
+  REVIEW_PLATFORM_NAME,
+  type ReviewPlatform,
+} from "./review-rules";
 import {
   domainOf,
   LINKEDIN_POLL,
@@ -30,17 +35,25 @@ const fieldClass =
 
 export function FormatFields({
   composer,
+  platform,
   urls,
   onError,
 }: {
   composer: Composer;
+  /** Round B1: only the fields this version's format needs (the poll and link are shared by the versions using them). */
+  platform: ReviewPlatform;
   urls: Map<string, string> | undefined;
   onError: (messages: string[]) => void;
 }) {
   const { formats } = composer;
-  const polls = (["x", "linkedin"] as const).filter((p) => formats[p] === "poll");
-  const thread = formats.x === "thread";
-  const link = (["facebook", "x", "linkedin"] as const).filter((p) => formats[p] === "link");
+  const format = formats[platform];
+  const polls =
+    format === "poll" ? (["x", "linkedin"] as const).filter((p) => formats[p] === "poll") : [];
+  const thread = platform === "x" && format === "thread";
+  const link =
+    format === "link"
+      ? (["facebook", "x", "linkedin"] as const).filter((p) => formats[p] === "link")
+      : [];
   if (!polls.length && !thread && !link.length) return null;
   return (
     <div className="flex flex-col gap-6">
@@ -193,7 +206,7 @@ function ThreadEditor({
               const errors = composer.addFiles(files, { part: part.key });
               if (errors.length) onError(errors);
             }}
-            onRemoveItem={(path) => composer.removeItem(path)}
+            onRemoveItem={(path) => composer.removeItem(path, { part: part.key })}
           />
         ))}
       </ol>

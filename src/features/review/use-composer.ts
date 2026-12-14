@@ -3,6 +3,9 @@
 // file is never overwritten; files taken out of a post are removed after the next successful save.
 // Round 2 (11 Dec): a format per platform (picked from the media, changeable), per-platform captions, a poll,
 // X thread parts (each with its own media, stored in the same folder) and a link card.
+// Round B1 (14 Dec, 24c): a version per platform. Each version uses the main media or its own ("Its own media" starts
+// as a copy of the main list; files are shared by path, so a file is only removed when nothing uses it). The
+// version being edited (`selected`) is the one the panel and the preview show, and where pasted images go.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchLinkCard,
@@ -13,6 +16,7 @@ import {
   type ReviewStatus,
   uploadWithProgress,
   useSavePost,
+  type VersionDraft,
 } from "./review-api";
 import {
   blankPoll,
@@ -21,6 +25,7 @@ import {
   type FormatId,
   type Formats,
   type LinkCard,
+  mediaFor,
   normalizePlatforms,
   normalizeUrl,
   partMediaProblem,
@@ -38,6 +43,7 @@ import {
   moveItem,
   nextMediaNumber,
   type ReviewMedia,
+  REVIEW_PLATFORMS,
   type ReviewPlatform,
 } from "./review-rules";
 
@@ -64,7 +70,12 @@ export type ComposerState = {
   postId: string;
   /** Not inserted yet: the first save inserts. */
   isNew: boolean;
+  /** The main media. */
   items: ComposerItem[];
+  /** Versions with "Its own media" (Round B1); the others use the main media. */
+  own: Partial<Record<ReviewPlatform, ComposerItem[]>>;
+  /** The version being edited (the panel, the preview tab, where pasted images go). */
+  selected: ReviewPlatform | null;
   /** Part 2: shown to the client in the list ("" = the caption's first line). */
   title: string;
   caption: string;
@@ -83,8 +94,8 @@ export type ComposerState = {
   savedAt: string | null;
 };
 
-/** Where dropped files go: the post, or an X thread part (by its key). */
-export type MediaTarget = "main" | { part: string };
+/** Where dropped files go: the main media, a version's own media, or an X thread part (by its key). */
+export type MediaTarget = "main" | { own: ReviewPlatform } | { part: string };
 
 const blankLink = (): LinkState => ({ input: "", card: null, loading: false });
 const newPart = (): ComposerPart => ({ key: crypto.randomUUID(), text: "", items: [] });
@@ -93,6 +104,8 @@ const blank = (): ComposerState => ({
   postId: crypto.randomUUID(),
   isNew: true,
   items: [],
+  own: {},
+  selected: "instagram",
   title: "",
   caption: "",
   platforms: ["instagram"],
@@ -113,6 +126,10 @@ const fromPost = (post: ReviewPost): ComposerState => ({
   postId: post.id,
   isNew: false,
   items: post.media.map(toItem),
+  own: Object.fromEntries(
+    post.versions.filter((v) => v.media).map((v) => [v.platform, v.media!.map(toItem)]),
+  ),
+  selected: post.platforms[0] ?? null,
   title: post.title ?? "",
   caption: post.caption,
   platforms: post.platforms,
@@ -141,7 +158,35 @@ const stored = (items: ComposerItem[]): ReviewMedia[] =>
         : { path, type, width, height },
     );
 
-const allItems = (s: ComposerState) => [...s.items, ...s.thread.flatMap((p) => p.items)];
+/** Every file in the post (a file shared by the main media and a version's own media is listed once). */
+const allItems = (s: ComposerState) => {
+  const out = new Map<string, ComposerItem>();
+  for (const i of [...s.items, ...Object.values(s.own).flat(), ...s.thread.flatMap((p) => p.items)])
+    if (!out.has(i.path)) out.set(i.path, i);
+  return [...out.values()];
+};
+
+/** The list a target points at (null: a thread part that's gone). */
+function listOf(s: ComposerState, target: MediaTarget): ComposerItem[] | null {
+  if (target === "main") return s.items;
+  if ("own" in target) return s.own[target.own] ?? null;
+  return s.thread.find((p) => p.key === target.part)?.items ?? null;
+}
+
+/** The same state with one list changed. */
+function withList(
+  s: ComposerState,
+  target: MediaTarget,
+  change: (items: ComposerItem[]) => ComposerItem[],
+): ComposerState {
+  if (target === "main") return { ...s, items: change(s.items) };
+  if ("own" in target)
+    return { ...s, own: { ...s.own, [target.own]: change(s.own[target.own] ?? []) } };
+  return {
+    ...s,
+    thread: s.thread.map((p) => (p.key === target.part ? { ...p, items: change(p.items) } : p)),
+  };
+}
 
 const CONTENT_TYPE = (type: MediaType, path: string) =>
   type === "image"
@@ -189,6 +234,7 @@ export function useComposer(clientId: string | undefined) {
       return {
         ...s,
         items: map(s.items),
+        own: Object.fromEntries(Object.entries(s.own).map(([k, list]) => [k, map(list!)])),
         thread: s.thread.map((p) => ({ ...p, items: map(p.items) })),
       };
     });
@@ -197,9 +243,12 @@ export function useComposer(clientId: string | undefined) {
   const addFiles = useCallback(
     (files: File[], target: MediaTarget = "main"): string[] => {
       if (!clientId) return [];
-      const part = target === "main" ? null : state.thread.find((p) => p.key === target.part);
-      if (target !== "main" && !part) return [];
-      const existing = part ? part.items : state.items;
+      const part =
+        target !== "main" && "part" in target
+          ? state.thread.find((p) => p.key === target.part)
+          : null;
+      const existing = listOf(state, target);
+      if (!existing) return [];
       const { accept: checked, errors } = checkAdd(existing, files);
       let accept = checked;
       if (part) {
@@ -230,16 +279,7 @@ export function useComposer(clientId: string | undefined) {
         localUrl: URL.createObjectURL(file),
         progress: 0,
       }));
-      update((s) =>
-        part
-          ? {
-              ...s,
-              thread: s.thread.map((p) =>
-                p.key === part.key ? { ...p, items: [...p.items, ...fresh] } : p,
-              ),
-            }
-          : { ...s, items: [...s.items, ...fresh] },
-      );
+      update((s) => withList(s, target, (items) => [...items, ...fresh]));
       for (const { file, type, path } of added)
         void (async () => {
           try {
@@ -267,26 +307,68 @@ export function useComposer(clientId: string | undefined) {
         })();
       return errors;
     },
-    [clientId, state.items, state.thread, state.postId, update],
+    [clientId, state, update],
   );
 
+  /** Take a file out of one list (the main media, a version's own, a thread part). */
   const removeItem = useCallback(
-    (path: string) =>
+    (path: string, target: MediaTarget = "main") =>
       update((s) => {
+        const next = withList(s, target, (items) => items.filter((i) => i.path !== path));
+        // Its local preview is freed once nothing shows the file any more.
         const gone = allItems(s).find((i) => i.path === path);
-        if (gone?.localUrl) URL.revokeObjectURL(gone.localUrl);
-        return {
-          ...s,
-          items: s.items.filter((i) => i.path !== path),
-          thread: s.thread.map((p) => ({ ...p, items: p.items.filter((i) => i.path !== path) })),
-        };
+        if (gone?.localUrl && !allItems(next).some((i) => i.path === path))
+          URL.revokeObjectURL(gone.localUrl);
+        return next;
       }),
     [update],
   );
 
   const reorder = useCallback(
-    (from: number, to: number) => update((s) => ({ ...s, items: moveItem(s.items, from, to) })),
+    (from: number, to: number, target: MediaTarget = "main") =>
+      update((s) => withList(s, target, (items) => moveItem(items, from, to))),
     [update],
+  );
+
+  /** "Main media" / "Its own media" for a version. Its own starts as a copy of the main media. */
+  const setOwnMedia = useCallback(
+    (platform: ReviewPlatform, on: boolean) =>
+      update((s) => {
+        const own = { ...s.own };
+        if (on) own[platform] = own[platform] ?? s.items.map((i) => ({ ...i }));
+        else delete own[platform];
+        const next = { ...s, own };
+        for (const i of allItems(s))
+          if (i.localUrl && !allItems(next).some((n) => n.path === i.path))
+            URL.revokeObjectURL(i.localUrl);
+        return next;
+      }),
+    [update],
+  );
+
+  /** Turn a version on (it becomes the one edited) or off. */
+  const setPlatform = useCallback(
+    (platform: ReviewPlatform, on: boolean) =>
+      update((s) => {
+        const platforms = on
+          ? REVIEW_PLATFORMS.filter((p) => p === platform || s.platforms.includes(p))
+          : s.platforms.filter((p) => p !== platform);
+        const own = { ...s.own };
+        if (!on) delete own[platform];
+        const selected = on
+          ? platform
+          : s.selected === platform
+            ? (platforms[0] ?? null)
+            : s.selected;
+        return { ...s, platforms, own, selected };
+      }),
+    [update],
+  );
+
+  /** Pick the version to edit (not a change to the post). */
+  const select = useCallback(
+    (platform: ReviewPlatform) => setState((s) => ({ ...s, selected: platform })),
+    [],
   );
 
   const setFormat = useCallback(
@@ -370,44 +452,67 @@ export function useComposer(clientId: string | undefined) {
   const uploading = everything.some((i) => i.progress !== undefined);
   const failed = everything.some((i) => i.error);
   const platforms = useMemo(
-    () => normalizePlatforms(state.platforms, state.items),
-    [state.platforms, state.items],
+    () => normalizePlatforms(state.platforms, state.items, state.own),
+    [state.platforms, state.items, state.own],
   );
   const media: ReviewMedia[] = stored(state.items);
   const formats = useMemo(
-    () => resolveFormats(platforms, state.formats, state.items),
-    [platforms, state.formats, state.items],
+    () => resolveFormats(platforms, state.formats, state.items, state.own),
+    [platforms, state.formats, state.items, state.own],
   );
-  const uses = (f: FormatId) => Object.values(formats).includes(f);
+  /** The files a version shows: its own, else the main media. */
+  const itemsFor = (p: ReviewPlatform) => mediaFor(p, state.items, state.own);
+  /** Where pasted or dropped files go for the version being edited. */
+  const selectedTarget: MediaTarget =
+    state.selected && state.own[state.selected] ? { own: state.selected } : "main";
 
-  async function submit(status: ReviewStatus) {
+  /** The post and its versions as they'd be saved now (also what "Saving sends … back" compares). */
+  function draftOf(status: ReviewStatus | null): PostDraft {
     const linkUrl = normalizeUrl(state.link.input);
-    const draft: PostDraft = {
+    const link: LinkCard | null = linkUrl
+      ? state.link.card?.url === linkUrl
+        ? state.link.card
+        : { url: linkUrl, domain: domainOf(linkUrl), title: null, image: null }
+      : null;
+    const versions: VersionDraft[] = platforms
+      .filter((p) => formats[p])
+      .map((p) => {
+        const format = formats[p]!;
+        const own = state.own[p];
+        return {
+          platform: p,
+          format,
+          caption: state.captions[p] ?? null,
+          media: own ? stored(own) : null,
+          poll: format === "poll" ? state.poll : null,
+          thread:
+            p === "x" && format === "thread"
+              ? state.thread.map((part) => ({ text: part.text, media: stored(part.items) }))
+              : [],
+          link: format === "link" ? link : null,
+          position: REVIEW_PLATFORMS.indexOf(p),
+        };
+      });
+    return {
       id: state.postId,
       review_link_id: state.linkId,
       title: state.title.trim() || null,
       caption: state.caption,
-      platforms,
       media,
       goes_live_at: state.goesLive ? etToIso(state.goesLive) : null,
-      status,
-      formats,
-      captions: Object.fromEntries(
-        Object.entries(state.captions).filter(([p]) => platforms.includes(p as ReviewPlatform)),
-      ),
-      poll: uses("poll") ? state.poll : null,
-      thread:
-        formats.x === "thread"
-          ? state.thread.map((p) => ({ text: p.text, media: stored(p.items) }))
-          : [],
-      link:
-        uses("link") && linkUrl
-          ? state.link.card?.url === linkUrl
-            ? state.link.card
-            : { url: linkUrl, domain: domainOf(linkUrl), title: null, image: null }
-          : null,
+      status: status ?? state.status ?? "draft",
+      versions,
     };
-    const keep = new Set([...media, ...draft.thread.flatMap((p) => p.media)].map((m) => m.path));
+  }
+
+  async function submit(status: ReviewStatus) {
+    const draft = draftOf(status);
+    const keep = new Set(
+      [
+        ...media,
+        ...draft.versions.flatMap((v) => [...(v.media ?? []), ...v.thread.flatMap((p) => p.media)]),
+      ].map((m) => m.path),
+    );
     const removed = [...used.current].filter((p) => !keep.has(p));
     const post = await save.mutateAsync({ draft, isNew: state.isNew, removed });
     for (const p of removed) used.current.delete(p);
@@ -446,6 +551,12 @@ export function useComposer(clientId: string | undefined) {
     addFiles,
     removeItem,
     reorder,
+    setOwnMedia,
+    setPlatform,
+    select,
+    itemsFor,
+    selectedTarget,
+    draftOf,
     setFormat,
     setPlatformCaption,
     setPoll,

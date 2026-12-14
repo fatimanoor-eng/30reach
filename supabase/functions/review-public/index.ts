@@ -8,11 +8,14 @@
 //       Round A (14 Dec 2026): `opened: true` (the page's first load, not its hourly reload) records
 //       review_links.client_opened_at / client_opened_name, unless `preview: true` comes from a signed-in team
 //       member ("Preview as client"). A failed record never fails the load.
+//       Round B1 (14 Dec 2026): a post's platforms, formats, captions, poll / thread / link and status come from its
+//       versions (review_versions); `own_media` lists the versions with their own media. B2 sends the versions.
 // POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, website? } → 200 { comment }
 // POST { action: "decide", token, post_id, name, decision: "approved" | "changes", note?, slide?, pin_x?, pin_y?,
 //        website? }
 //   → 200 { post: { client_status, decided_by_name, decided_at, changed_after_approval }, comment | null }
-//       "changes" needs a note: it is saved as the client's comment.
+//       "changes" needs a note: it is saved as the client's comment. Round B1: the decision covers every version of
+//       the post (one per platform: B2 lets the client decide per platform).
 //
 //   400 { error: "bad_request", field }   a field is missing, too long or not the right kind
 //   404 { error: "link_ended" }           no such token, revoked or expired (the same answer for all three)
@@ -32,34 +35,29 @@ import {
   mediaPaths,
   overLimit,
   parseRequest,
+  postFromVersions,
   publicMedia,
   shouldStampOpened,
   type StoredMedia,
+  type VersionRow,
+  versionPaths,
 } from "./logic.ts";
 
 const BUCKET = "review-media";
 const COMMENT_COLUMNS =
   "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, resolved_at, created_at";
-const POST_COLUMNS =
-  "id, title, caption, platforms, media, goes_live_at, formats, captions, poll, thread, link, client_status, decided_by_name, decided_at, changed_after_approval, created_at";
+const VERSION_COLUMNS =
+  "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position";
+const POST_COLUMNS = `id, title, caption, media, goes_live_at, created_at, versions:review_versions(${VERSION_COLUMNS})`;
 
 type PostRow = {
   id: string;
   title: string | null;
   caption: string;
-  platforms: string[];
   media: StoredMedia[];
   goes_live_at: string | null;
-  formats: Record<string, string> | null;
-  captions: Record<string, string> | null;
-  poll: unknown;
-  thread: { text: string; media: StoredMedia[] }[] | null;
-  link: unknown;
-  client_status: string;
-  decided_by_name: string | null;
-  decided_at: string | null;
-  changed_after_approval: boolean;
   created_at: string;
+  versions: VersionRow[];
 };
 
 const ended = () => json({ error: "link_ended" }, 404);
@@ -78,12 +76,12 @@ async function openLink(admin: SupabaseClient, token: string): Promise<LinkRow |
 async function postOnLink(admin: SupabaseClient, link: LinkRow, postId: string) {
   const { data } = await admin
     .from("review_posts")
-    .select("id, client_status")
+    .select("id")
     .eq("id", postId)
     .eq("review_link_id", link.id)
     .eq("status", "in_review")
     .maybeSingle();
-  return (data ?? null) as { id: string; client_status: string } | null;
+  return (data ?? null) as { id: string } | null;
 }
 
 /** Client comments on this link in the last minute. */
@@ -176,7 +174,10 @@ async function load(admin: SupabaseClient, link: LinkRow) {
   const urls = await signed(
     admin,
     BUCKET,
-    rows.flatMap((p) => mediaPaths({ media: p.media, thread: p.thread ?? [] })),
+    rows.flatMap((p) => [
+      ...mediaPaths({ media: p.media, thread: [] }),
+      ...versionPaths(p.versions ?? []),
+    ]),
   );
 
   const c = (client.data ?? {}) as {
@@ -210,27 +211,28 @@ async function load(admin: SupabaseClient, link: LinkRow) {
       logo,
       website: c.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") || null,
     },
-    posts: rows.map((p) => ({
-      id: p.id,
-      title: p.title,
-      caption: p.caption,
-      platforms: p.platforms,
-      media: p.media.map((m, i) => publicMedia(m, `${p.id}:${i}`, urls)),
-      goes_live_at: p.goes_live_at,
-      formats: p.formats ?? {},
-      captions: p.captions ?? {},
-      poll: p.poll ?? null,
-      thread: (p.thread ?? []).map((part, n) => ({
-        text: part.text,
-        media: part.media.map((m, i) => publicMedia(m, `${p.id}:t${n}:${i}`, urls)),
-      })),
-      link: p.link ?? null,
-      client_status: p.client_status,
-      decided_by_name: p.decided_by_name,
-      decided_at: p.decided_at,
-      changed_after_approval: p.changed_after_approval,
-      comments: byPost.get(p.id) ?? [],
-    })),
+    posts: rows.map((p) => {
+      const { own, thread, ...fromVersions } = postFromVersions(p.versions ?? []);
+      return {
+        id: p.id,
+        title: p.title,
+        caption: p.caption,
+        media: p.media.map((m, i) => publicMedia(m, `${p.id}:${i}`, urls)),
+        goes_live_at: p.goes_live_at,
+        ...fromVersions,
+        thread: thread.map((part, n) => ({
+          text: part.text,
+          media: part.media.map((m, i) => publicMedia(m, `${p.id}:t${n}:${i}`, urls)),
+        })),
+        own_media: Object.fromEntries(
+          own.map((o) => [
+            o.platform,
+            o.media.map((m, i) => publicMedia(m, `${p.id}:${o.platform}:${i}`, urls)),
+          ]),
+        ),
+        comments: byPost.get(p.id) ?? [],
+      };
+    }),
   };
 }
 
@@ -305,18 +307,22 @@ export default {
         ? await addComment(admin, post.id, parsed.name, parsed.note, parsed.slide, parsed.pin)
         : null;
       const { data, error } = await admin
-        .from("review_posts")
+        .from("review_versions")
         .update({
-          client_status: parsed.decision,
+          status: parsed.decision,
           decided_by_name: parsed.name,
           decided_at: new Date().toISOString(),
           changed_after_approval: false,
         })
-        .eq("id", post.id)
-        .select("client_status, decided_by_name, decided_at, changed_after_approval")
-        .single();
+        .eq("post_id", post.id)
+        .select(VERSION_COLUMNS);
       if (error) throw new Error("decide");
-      return json({ post: data, comment });
+      const { client_status, decided_by_name, decided_at, changed_after_approval } =
+        postFromVersions((data ?? []) as VersionRow[]);
+      return json({
+        post: { client_status, decided_by_name, decided_at, changed_after_approval },
+        comment,
+      });
     } catch (err) {
       console.error(`review-public ${parsed.action} failed (${(err as Error).message})`);
       return json({ error: "failed" }, 500);

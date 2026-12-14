@@ -7,8 +7,11 @@ import {
   mediaPaths,
   overLimit,
   parseRequest,
+  postFromVersions,
   publicMedia,
   shouldStampOpened,
+  type VersionRow,
+  versionPaths,
 } from "./logic.ts";
 
 const TOKEN = "a".repeat(43);
@@ -201,5 +204,65 @@ describe("review-public rules", () => {
       "2026-11-30",
       "2026-12-01",
     ]);
+  });
+});
+
+describe("postFromVersions (Round B1)", () => {
+  const v = (platform: string, over: Partial<VersionRow> = {}): VersionRow => ({
+    platform,
+    format: "carousel",
+    caption: null,
+    media: null,
+    poll: null,
+    thread: [],
+    link: null,
+    status: "to_review",
+    decided_by_name: null,
+    decided_at: null,
+    changed_after_approval: false,
+    position: 0,
+    ...over,
+  });
+  const img = { path: "c/p/3.jpg", type: "image" as const, width: 1, height: 1 };
+
+  it("today's fields from the versions, in the usual order", () => {
+    const out = postFromVersions([
+      v("x", { format: "thread", caption: "X's own", thread: [{ text: "2", media: [img] }] }),
+      v("instagram"),
+      v("linkedin", { format: "images", media: [img] }),
+    ]);
+    expect(out.platforms).toEqual(["instagram", "x", "linkedin"]);
+    expect(out.formats).toEqual({ instagram: "carousel", x: "thread", linkedin: "images" });
+    expect(out.captions).toEqual({ x: "X's own" });
+    expect(out.thread).toEqual([{ text: "2", media: [img] }]);
+    expect(out.own).toEqual([{ platform: "linkedin", media: [img] }]);
+    expect(versionPaths([v("x", { thread: [{ text: "2", media: [img] }] })])).toEqual([img.path]);
+  });
+
+  it("status: waiting until every version is approved; changes wins", () => {
+    expect(postFromVersions([v("instagram", { status: "approved" }), v("x")]).client_status).toBe(
+      "waiting",
+    );
+    expect(
+      postFromVersions([
+        v("instagram", {
+          status: "approved",
+          decided_by_name: "Doug",
+          decided_at: "2026-12-14T10:00:00Z",
+        }),
+        v("x", { status: "approved", decided_by_name: "Dana", decided_at: "2026-12-14T11:00:00Z" }),
+      ]),
+    ).toMatchObject({ client_status: "approved", decided_by_name: "Dana" });
+    expect(postFromVersions([v("instagram", { status: "changes" })]).client_status).toBe("changes");
+  });
+
+  it("changed after approval only while still to review", () => {
+    expect(
+      postFromVersions([v("instagram", { changed_after_approval: true })]).changed_after_approval,
+    ).toBe(true);
+    expect(
+      postFromVersions([v("instagram", { status: "approved", changed_after_approval: true })])
+        .changed_after_approval,
+    ).toBe(false);
   });
 });
