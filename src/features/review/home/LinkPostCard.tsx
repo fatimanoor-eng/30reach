@@ -3,6 +3,7 @@
 import { MessageSquare } from "lucide-react";
 import { Link } from "react-router";
 import { PLATFORM_LOGO } from "../PlatformChips";
+import { profileLine } from "../profile-rules";
 import type { ReviewPost } from "../review-api";
 import { REVIEW_PLATFORM_NAME } from "../review-rules";
 import { type ClientStatus, weekdayDay } from "../review-share";
@@ -85,7 +86,13 @@ export function LinkPostCard({
           </Link>
         </h3>
         <div className="flex items-center justify-between gap-2 text-small text-muted">
-          <span>{post.goes_live_at ? weekdayDay(post.goes_live_at) : "No date yet"}</span>
+          <span>
+            {post.kind === "profile"
+              ? profileLine(post.platforms[0])
+              : post.goes_live_at
+                ? weekdayDay(post.goes_live_at)
+                : "No date yet"}
+          </span>
           <span
             className="flex items-center gap-1.5 text-ink"
             role="img"

@@ -1,9 +1,23 @@
 // One post on the client's review link (22a / 22b / 22c): the post (Post / On a phone / Profile grid, per
-// platform), its Feedback thread, a comment box (a click on the media pins the comment there), and
-// "Approve this post" / "Ask for changes" (which needs a comment saying what).
+// platform), its Feedback thread, a comment box (a click on the media pins the comment there), and the decision.
 //   wide    desktop (22a / 22c): the post in the middle column, Feedback on the right
 //   narrow  phone and tablet (22b): the post, then its comments and buttons under it, one post after another
-import { Check, Grid3x3, PenLine, SendHorizontal, Smartphone, Square, X } from "lucide-react";
+// Round B2 (14 Dec 2026, Figma 23d / 23e):
+//   - a post is decided per platform: each tab has a status dot, "Approve Instagram" and "Ask for changes" are
+//     about the tab on screen, "or approve all 4 platforms at once" approves the rest (approving only). Then the
+//     post's next platform still to review, else the next post.
+//   - notes and pins belong to the tab they were left on (older notes show on every tab).
+//   - a profile setup item shows the platform's page (on a computer / on a phone) and "Approve the banner".
+import {
+  Check,
+  Grid3x3,
+  Monitor,
+  PenLine,
+  SendHorizontal,
+  Smartphone,
+  Square,
+  X,
+} from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { Button } from "../../../components/Button";
 import { SegmentedControl } from "../../../components/SegmentedControl";
@@ -13,6 +27,7 @@ import type { PreviewMedia } from "../identity";
 import type { MediaPin, PinSpot } from "../PinnedMedia";
 import { PLATFORM_LOGO } from "../PlatformChips";
 import { PlatformView } from "../PlatformViews";
+import { profileLine } from "../profile-rules";
 import { captionFor } from "../review-formats";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "../review-rules";
 import {
@@ -23,9 +38,12 @@ import {
   STATUS_PILL,
   weekdayDay,
 } from "../review-share";
+import { VERSION_STATUS_DOT } from "../version-rules";
+import { type PageView, ProfilePage } from "../views/profile-page";
 import { slidesOf } from "../views/shape";
+import { approveAllLine, approveLabel, type NextStep, tabLabel } from "./decide-rules";
 import { PostCard } from "./PostCard";
-import { type PublicPost, useComment, useDecide } from "./public-api";
+import { type PublicPost, type PublicVersion, useComment, useDecide } from "./public-api";
 
 type View = "post" | "phone" | "grid";
 const GRID_PLATFORMS: ReviewPlatform[] = ["instagram", "tiktok"];
@@ -45,13 +63,20 @@ export function PostReview({
   layout: "wide" | "narrow";
   /** Runs `then` with the client's name, asking for it first if we don't have it. */
   requireName: (then: (name: string) => void) => void;
-  onDecided: (post: PublicPost, decision: "approved" | "changes") => void;
+  /** A decision is in: the page says so and says where to go (this post's next platform, or another post). */
+  onDecided: (
+    post: PublicPost,
+    decided: ReviewPlatform | "all",
+    decision: "approved" | "changes",
+  ) => NextStep;
 }) {
   const toast = useToast();
   const comment = useComment(token);
   const decide = useDecide(token);
+  const profile = post.kind === "profile";
   const [picked, setPicked] = useState<ReviewPlatform | null>(null);
   const platform = picked && post.platforms.includes(picked) ? picked : post.platforms[0];
+  const version = post.versions.find((v) => v.platform === platform) ?? null;
   // Round B1: a version with its own media shows it on its tab.
   const shown: PublicPost = { ...post, media: post.own_media?.[platform] ?? post.media };
   const [chosenView, setView] = useState<View>("phone");
@@ -61,10 +86,12 @@ export function PostReview({
       : chosenView === "grid" && !GRID_PLATFORMS.includes(platform)
         ? "post"
         : chosenView;
+  const [pageView, setPageView] = useState<PageView>("desktop");
   const [slide, setSlide] = useState(0);
   const pickPlatform = (p: ReviewPlatform) => {
     setPicked(p);
     setSlide(0);
+    setDraft(null);
   };
   const [draft, setDraft] = useState<PinSpot | null>(null);
   const [text, setText] = useState("");
@@ -73,8 +100,10 @@ export function PostReview({
   const boxId = useId();
   const hintId = useId();
 
-  const numbers = pinNumbers(post.comments);
-  const pins: MediaPin[] = post.comments
+  // Notes left on another tab stay there (older ones, with no platform, show on every tab).
+  const onThisTab = post.comments.filter((c) => !c.platform || c.platform === platform);
+  const numbers = pinNumbers(onThisTab);
+  const pins: MediaPin[] = onThisTab
     .filter((c) => !c.resolved_at && c.pin_x != null && c.pin_y != null)
     .map((c) => ({ id: c.id, n: numbers.get(c.id)!, slide: c.slide, x: c.pin_x!, y: c.pin_y! }));
   const many = slidesOf(shown.media).length > 1;
@@ -102,20 +131,29 @@ export function PostReview({
     if (!note || busy) return;
     requireName((name) =>
       comment.mutate(
-        { postId: post.id, name, body: note, spot: draft, website },
+        { postId: post.id, name, body: note, spot: draft, platform, website },
         { onSuccess: reset, onError: showError },
       ),
     );
   };
-  const decideAs = (decision: "approved" | "changes") => {
+  const decideAs = (decision: "approved" | "changes", target: ReviewPlatform | "all") => {
     if (busy || (decision === "changes" && !note)) return;
     requireName((name) =>
       decide.mutate(
-        { postId: post.id, name, decision, note, spot: note ? draft : null, website },
+        {
+          post,
+          name,
+          decision,
+          platform: target,
+          note: decision === "changes" ? note : "",
+          spot: decision === "changes" && note ? draft : null,
+          website,
+        },
         {
           onSuccess: () => {
-            reset();
-            onDecided(post, decision);
+            if (decision === "changes") reset();
+            const next = onDecided(post, target, decision);
+            if (next?.to === "platform") pickPlatform(next.platform);
           },
           onError: showError,
         },
@@ -140,11 +178,11 @@ export function PostReview({
     />
   );
 
-  const status = <StatusNote post={post} />;
+  const status = <StatusNote version={version} />;
 
   const thread = (
     <FeedbackThread
-      comments={post.comments}
+      comments={onThisTab}
       pins={numbers}
       active={active}
       many={many}
@@ -227,39 +265,76 @@ export function PostReview({
     </form>
   );
 
-  const approved = post.client_status === "approved";
+  const approved = version?.status === "approved";
+  const allLine = profile ? null : approveAllLine(post.versions, platform);
   const buttons = (
-    <div className={layout === "wide" ? "flex flex-col gap-2" : "grid grid-cols-2 gap-2.5"}>
-      <Button
-        fullWidth
-        onClick={() => decideAs("approved")}
-        disabled={busy || approved}
-        icon={<Check size={16} aria-hidden="true" />}
-        className={layout === "narrow" ? "order-2" : undefined}
-      >
-        {approved ? "Approved" : layout === "wide" ? "Approve this post" : "Approve"}
-      </Button>
-      <Button
-        fullWidth
-        variant="secondary"
-        onClick={() => decideAs("changes")}
-        disabled={busy || !note}
-        aria-describedby={!note ? hintId : undefined}
-        icon={<PenLine size={16} aria-hidden="true" />}
-        className={layout === "narrow" ? "order-1" : undefined}
-      >
-        Ask for changes
-      </Button>
+    <div className="flex flex-col gap-2">
+      <div className={layout === "wide" ? "flex flex-col gap-2" : "grid grid-cols-2 gap-2.5"}>
+        <Button
+          fullWidth
+          onClick={() => decideAs("approved", platform)}
+          disabled={busy || approved}
+          icon={<Check size={16} aria-hidden="true" />}
+          className={layout === "narrow" ? "order-2" : undefined}
+        >
+          {approved
+            ? profile || post.platforms.length === 1
+              ? "Approved"
+              : `${REVIEW_PLATFORM_NAME[platform]} approved`
+            : approveLabel(platform, profile ? post.profile_part : null)}
+        </Button>
+        <Button
+          fullWidth
+          variant="secondary"
+          onClick={() => decideAs("changes", platform)}
+          disabled={busy || !note}
+          aria-describedby={!note ? hintId : undefined}
+          icon={<PenLine size={16} aria-hidden="true" />}
+          className={layout === "narrow" ? "order-1" : undefined}
+        >
+          Ask for changes
+        </Button>
+      </div>
+      {allLine && (
+        <p className="text-center text-small text-muted">
+          or{" "}
+          <button
+            type="button"
+            onClick={() => decideAs("approved", "all")}
+            disabled={busy}
+            className="-my-3 inline-flex min-h-11 items-center underline underline-offset-2 hover:text-ink disabled:opacity-40 md:min-h-0"
+          >
+            {allLine}
+          </button>
+        </p>
+      )}
       {!note && (
-        <p id={hintId} className="order-3 col-span-2 text-small text-muted">
-          To ask for changes, write what should change first.
+        <p id={hintId} className="text-small text-muted">
+          {post.platforms.length > 1 && !profile
+            ? `To ask for changes on ${REVIEW_PLATFORM_NAME[platform]}, write what should change first.`
+            : "To ask for changes, write what should change first."}
         </p>
       )}
     </div>
   );
 
+  const tabs = post.platforms.length > 1 && !profile && (
+    <PlatformTabs versions={post.versions} value={platform} onChange={pickPlatform} />
+  );
+
+  const page = (v: PageView) =>
+    post.profile_part ? (
+      <ProfilePage
+        platform={platform}
+        part={post.profile_part}
+        image={post.media[0] ?? null}
+        bio={post.caption}
+        view={v}
+      />
+    ) : null;
+
   if (layout === "narrow") {
-    const open = post.comments.filter((c) => !c.resolved_at).length;
+    const open = onThisTab.filter((c) => !c.resolved_at).length;
     return (
       <section
         id={`post-${post.id}`}
@@ -268,21 +343,27 @@ export function PostReview({
       >
         <div className="flex items-center justify-between gap-3">
           <p className="min-w-0 truncate text-body-sm font-medium">
-            {post.goes_live_at ? `${weekdayDay(post.goes_live_at)} · ` : ""}
+            {profile
+              ? "Profile setup · "
+              : post.goes_live_at
+                ? `${weekdayDay(post.goes_live_at)} · `
+                : ""}
             {postTitle(post)}
           </p>
           <StatusPill status={post.client_status} />
         </div>
-        {post.platforms.length > 1 && (
-          <PlatformTabs platforms={post.platforms} value={platform} onChange={pickPlatform} />
-        )}
-        {card}
+        {tabs}
+        {profile ? page("phone") : card}
         <p className="text-small text-muted">
           {open > 0 && `${open} ${open === 1 ? "comment" : "comments"} · `}
-          {shown.media.length ? "Tap the post to leave a note on it" : "Leave a note below"}
+          {profile
+            ? "Goes live when you approve. Leave a note below"
+            : shown.media.length
+              ? "Tap the post to leave a note on it"
+              : "Leave a note below"}
         </p>
         {status}
-        {post.comments.length > 0 && thread}
+        {onThisTab.length > 0 && thread}
         {box}
         {buttons}
       </section>
@@ -297,54 +378,96 @@ export function PostReview({
         aria-label={postTitle(post)}
         className="flex min-h-0 min-w-0 flex-col items-center gap-4"
       >
-        <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
-          {post.platforms.length > 1 && (
-            <PlatformTabs platforms={post.platforms} value={platform} onChange={pickPlatform} />
-          )}
-          <SegmentedControl
-            label="View"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "post", label: <ViewLabel icon={<Square size={14} />}>Post</ViewLabel> },
-              {
-                value: "phone",
-                label: <ViewLabel icon={<Smartphone size={14} />}>On a phone</ViewLabel>,
-              },
-              {
-                value: "grid",
-                label: <ViewLabel icon={<Grid3x3 size={14} />}>Profile grid</ViewLabel>,
-                disabled: !GRID_PLATFORMS.includes(platform),
-                tooltip: GRID_PLATFORMS.includes(platform)
-                  ? undefined
-                  : "Profile grid is for Instagram and TikTok.",
-              },
-            ]}
-          />
-        </div>
-        {view === "post" ? (
-          <div className="min-h-0 w-full flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-110">{card}</div>
-          </div>
+        {profile ? (
+          <>
+            <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2">
+              <p className="text-small text-muted">
+                {profileLine(platform)} · goes live when you approve
+              </p>
+              <SegmentedControl
+                label="Page view"
+                value={pageView}
+                onChange={setPageView}
+                options={[
+                  {
+                    value: "desktop",
+                    label: <ViewLabel icon={<Monitor size={14} />}>Desktop</ViewLabel>,
+                  },
+                  {
+                    value: "phone",
+                    label: <ViewLabel icon={<Smartphone size={14} />}>Phone</ViewLabel>,
+                  },
+                ]}
+              />
+            </div>
+            {pageView === "desktop" ? (
+              <div className="min-h-0 w-full flex-1 overflow-y-auto">
+                <div className="mx-auto w-full max-w-200">{page("desktop")}</div>
+              </div>
+            ) : (
+              <div className="[container-type:size] flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/73))]">
+                {page("phone")}
+              </div>
+            )}
+            <p className="shrink-0 text-center text-small text-muted">
+              How your page will look. Leave a note in Feedback.
+            </p>
+          </>
         ) : (
-          <Phones post={shown} platform={platform} others={others} view={view} />
+          <>
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
+              {tabs}
+              <SegmentedControl
+                label="View"
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: "post", label: <ViewLabel icon={<Square size={14} />}>Post</ViewLabel> },
+                  {
+                    value: "phone",
+                    label: <ViewLabel icon={<Smartphone size={14} />}>On a phone</ViewLabel>,
+                  },
+                  {
+                    value: "grid",
+                    label: <ViewLabel icon={<Grid3x3 size={14} />}>Profile grid</ViewLabel>,
+                    disabled: !GRID_PLATFORMS.includes(platform),
+                    tooltip: GRID_PLATFORMS.includes(platform)
+                      ? undefined
+                      : "Profile grid is for Instagram and TikTok.",
+                  },
+                ]}
+              />
+            </div>
+            {view === "post" ? (
+              <div className="min-h-0 w-full flex-1 overflow-y-auto">
+                <div className="mx-auto w-full max-w-110">{card}</div>
+              </div>
+            ) : (
+              <Phones post={shown} platform={platform} others={others} view={view} />
+            )}
+            <p className="shrink-0 text-center text-small text-muted">
+              {view === "post"
+                ? shown.media.length
+                  ? "Click anywhere on the post to leave a note there."
+                  : "Leave a note in Feedback."
+                : view === "phone"
+                  ? "The post in a real feed."
+                  : "How this link’s posts look on the profile."}
+            </p>
+          </>
         )}
-        <p className="shrink-0 text-center text-small text-muted">
-          {view === "post"
-            ? shown.media.length
-              ? "Click anywhere on the post to leave a note there."
-              : "Leave a note in Feedback."
-            : view === "phone"
-              ? "The post in a real feed."
-              : "How this link’s posts look on the profile."}
-        </p>
       </section>
 
       <aside
         aria-label="Feedback"
         className="flex max-h-full min-h-0 flex-col gap-4 self-start overflow-y-auto rounded-card border border-line bg-surface p-5"
       >
-        <h2 className="text-card">Feedback</h2>
+        <h2 className="text-card">
+          Feedback
+          {post.platforms.length > 1 && !profile && (
+            <span className="text-muted"> · {REVIEW_PLATFORM_NAME[platform]}</span>
+          )}
+        </h2>
         {status}
         {thread}
         {box}
@@ -364,12 +487,13 @@ function ViewLabel({ icon, children }: { icon: ReactNode; children: ReactNode })
   );
 }
 
+/** 23d: a tab per platform with its status dot (and the status in its accessible name). */
 function PlatformTabs({
-  platforms,
+  versions,
   value,
   onChange,
 }: {
-  platforms: ReviewPlatform[];
+  versions: PublicVersion[];
   value: ReviewPlatform;
   onChange: (p: ReviewPlatform) => void;
 }) {
@@ -379,14 +503,20 @@ function PlatformTabs({
       value={value}
       onChange={onChange}
       className="max-w-full overflow-x-auto"
-      options={platforms.map((p) => {
-        const Logo = PLATFORM_LOGO[p];
+      options={versions.map((v) => {
+        const Logo = PLATFORM_LOGO[v.platform];
         return {
-          value: p,
+          value: v.platform,
+          ariaLabel: tabLabel(v),
           label: (
             <span className="flex items-center gap-1.5">
               <Logo size={14} />
-              {REVIEW_PLATFORM_NAME[p]}
+              {REVIEW_PLATFORM_NAME[v.platform]}
+              <span
+                data-testid="tab-status"
+                aria-hidden="true"
+                className={`size-1.5 rounded-full ${VERSION_STATUS_DOT[v.status]}`}
+              />
             </span>
           ),
         };
@@ -437,19 +567,21 @@ export function StatusPill({ status }: { status: PublicPost["client_status"] }) 
   );
 }
 
-/** Who decided and when; "Changed after approval" when the team edited an approved post. */
-function StatusNote({ post }: { post: PublicPost }) {
-  if (post.changed_after_approval && post.client_status === "waiting")
+/** This platform's decision: who and when; "Changed after approval" when the team edited it after. */
+function StatusNote({ version }: { version: PublicVersion | null }) {
+  if (!version) return null;
+  if (version.changed_after_approval && version.status === "to_review")
     return (
       <p className="rounded-control bg-tint-you px-3 py-2 text-small text-ink">
         Changed after approval. Have another look.
       </p>
     );
-  if (post.client_status === "waiting" || !post.decided_by_name) return null;
+  if (version.status === "to_review" || !version.decided_by_name) return null;
+  const pill = STATUS_PILL[version.status];
   return (
-    <p className={`rounded-control px-3 py-2 text-small ${STATUS_PILL[post.client_status]}`}>
-      {post.client_status === "approved" ? "Approved" : "Changes asked"} by {post.decided_by_name}
-      {post.decided_at ? ` · ${shortAgo(post.decided_at)}` : ""}
+    <p className={`rounded-control px-3 py-2 text-small ${pill}`}>
+      {version.status === "approved" ? "Approved" : "Changes asked"} by {version.decided_by_name}
+      {version.decided_at ? ` · ${shortAgo(version.decided_at)}` : ""}
     </p>
   );
 }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   approveAll,
+  decideTargets,
   effectiveVersion,
   lastDecision,
   postStatus,
   sameJson,
+  staleVersions,
   type VersionContent,
   type VersionStatus,
   versionsReset,
@@ -178,5 +180,68 @@ describe("approveAll", () => {
         { platform: "linkedin", status: "to_review" },
       ]),
     ).toEqual(["x", "linkedin"]);
+  });
+});
+
+describe("Round B2: a profile item's part", () => {
+  it("changing the part sends the version back, like a new date", () => {
+    const profile = { ...post, media: [img(1)], goes_live_at: null, profile_part: "avatar" };
+    const decided = [
+      { ...version("linkedin"), format: "profile", status: "approved" as VersionStatus },
+    ];
+    expect(
+      versionsReset(
+        { post: profile, versions: decided },
+        { post: { ...profile, profile_part: "banner" }, versions: decided },
+      ),
+    ).toEqual(["linkedin"]);
+    expect(
+      versionsReset({ post: profile, versions: decided }, { post: profile, versions: decided }),
+    ).toEqual([]);
+  });
+});
+
+describe("Round B2: decideTargets", () => {
+  const versions = [
+    { platform: "instagram", status: "approved" as VersionStatus },
+    { platform: "x", status: "changes" as VersionStatus },
+    { platform: "linkedin", status: "to_review" as VersionStatus },
+  ];
+  it("one platform, either decision", () => {
+    expect(decideTargets(versions, "x", "approved")).toEqual({ platforms: ["x"] });
+    expect(decideTargets(versions, "linkedin", "changes")).toEqual({ platforms: ["linkedin"] });
+  });
+  it("all = the versions not approved yet, approving only", () => {
+    expect(decideTargets(versions, "all", "approved")).toEqual({ platforms: ["x", "linkedin"] });
+    expect(decideTargets(versions, "all", "changes")).toEqual({ error: "decision" });
+  });
+  it("a platform the post doesn't have", () => {
+    expect(decideTargets(versions, "tiktok", "approved")).toEqual({ error: "platform" });
+  });
+});
+
+describe("Round B2: staleVersions", () => {
+  const versions = [
+    { platform: "instagram", updated_at: "2026-12-14T10:00:00.123+00:00" },
+    { platform: "x", updated_at: "2026-12-14T11:00:00+00:00" },
+  ];
+  it("the same moment written either way is fresh", () => {
+    expect(
+      staleVersions(versions, ["instagram", "x"], {
+        instagram: "2026-12-14T10:00:00.123Z",
+        x: "2026-12-14T11:00:00+00:00",
+      }),
+    ).toEqual([]);
+  });
+  it("changed since, never seen, or gone is stale", () => {
+    expect(
+      staleVersions(versions, ["instagram", "x", "tiktok"], {
+        instagram: "2026-12-14T09:59:00Z",
+        tiktok: "2026-12-14T09:00:00Z",
+      }),
+    ).toEqual(["instagram", "x", "tiktok"]);
+  });
+  it("only the versions decided on are checked", () => {
+    expect(staleVersions(versions, ["x"], { x: versions[1].updated_at })).toEqual([]);
   });
 });

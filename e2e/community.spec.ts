@@ -1061,6 +1061,8 @@ test("Google Trends checks are shared by the team for 7 days (9 Dec)", async ({ 
     info.project.name !== "desktop-1440",
     "data behaviour; the layout is in the 21c screenshots",
   );
+  // "2 days ago" must stay inside the 7 days whatever today's date is.
+  await page.clock.setFixedTime(NOW);
   await setup(page, []);
   await stubPulls(page);
   const calls: string[] = [];

@@ -40,7 +40,7 @@ import {
 } from "./parts";
 import type { ViewProps } from "./types";
 
-const IgNav = ({ dark = false }: { dark?: boolean }) => (
+export const IgNav = ({ dark = false }: { dark?: boolean }) => (
   <NavBar dark={dark}>
     <Home size={20} />
     <Clapperboard size={20} />

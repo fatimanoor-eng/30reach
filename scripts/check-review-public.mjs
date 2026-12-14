@@ -16,7 +16,13 @@
  *   REVIEW_TOKEN_ENDED=…   a revoked or expired link: refused like a made-up one
  * e.g. REVIEW_TOKEN=abc… node --env-file=.env.local scripts/check-review-public.mjs
  *
- * Never prints the URL, the key or a token. Writes nothing.
+ * Never prints the URL, the key or a token. Without SUPABASE_SERVICE_ROLE_KEY it writes nothing.
+ *
+ * Round B2 (14 Dec 2026): with SUPABASE_SERVICE_ROLE_KEY set (never a VITE_ variable, never in the browser) it makes
+ * a throwaway link and an in-review post with Instagram and X versions on the first client, then decides through the
+ * deployed function: load returns each version; approving Instagram approves only Instagram; a stale `seen` is
+ * refused (409); "all" with changes and a platform the post doesn't have are refused (400); "Ask for changes" on X
+ * saves its note on X; "approve all" approves what's left. Everything it made is deleted, also when a check fails.
  */
 const URL_ = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -29,8 +35,10 @@ const TOKENS = [
   process.env.REVIEW_TOKEN_OTHER,
   process.env.REVIEW_TOKEN_ENDED,
 ];
+const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const redact = (text) => {
   let s = String(text).split(KEY).join("[redacted]").split(URL_).join("[project]");
+  if (SERVICE) s = s.split(SERVICE).join("[redacted]");
   for (const t of TOKENS) if (t) s = s.split(t).join("[token]");
   return s;
 };
@@ -180,6 +188,173 @@ if (process.env.REVIEW_TOKEN_ENDED) {
     `HTTP ${res.status} ${short(res.body)}`,
   );
 } else console.log("! REVIEW_TOKEN_ENDED not set: skipped the revoked / expired check");
+
+// ───────────────────────────────────────────── Round B2: deciding per platform (service role)
+async function admin(method, path, body, prefer = "return=representation") {
+  const res = await fetch(`${URL_}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: SERVICE,
+      ...(SERVICE.startsWith("eyJ") ? { Authorization: `Bearer ${SERVICE}` } : {}),
+      "Content-Type": "application/json",
+      Prefer: prefer,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok)
+    throw new Error(
+      `${method} ${path.split("?")[0]}: HTTP ${res.status} ${data?.message ?? short(data)}`,
+    );
+  return data;
+}
+
+async function checkDecide() {
+  const img = (n) => ({ path: `check/${n}.jpg`, type: "image", width: 1080, height: 1350 });
+  const linkId = crypto.randomUUID();
+  const postId = crypto.randomUUID();
+  let linkMade = false;
+  try {
+    const [client] = await admin("GET", "clients?select=id&order=created_at&limit=1");
+    if (!client) return report("warn", "deciding per platform", "skipped — no client");
+    const [link] = await admin("POST", "review_links", {
+      id: linkId,
+      client_id: client.id,
+      name: `check-review-public ${new Date().toISOString()}`,
+    });
+    linkMade = true;
+    const token = link.share_token;
+    TOKENS.push(token);
+    await admin("POST", "review_posts", {
+      id: postId,
+      client_id: client.id,
+      review_link_id: linkId,
+      caption: "check-review-public",
+      media: [img(1), img(2)],
+      goes_live_at: "2026-12-28T17:00:00Z",
+      status: "in_review",
+    });
+    await admin("POST", "review_versions", [
+      { post_id: postId, platform: "instagram", format: "carousel", position: 0 },
+      { post_id: postId, platform: "x", format: "images", position: 2 },
+    ]);
+
+    const load = async () => {
+      const res = await publicFn({ action: "load", token });
+      return res.body?.posts?.find((p) => p.id === postId) ?? null;
+    };
+    const seenOf = (post) =>
+      Object.fromEntries((post?.versions ?? []).map((v) => [v.platform, v.updated_at]));
+    const statuses = (post) =>
+      (post?.versions ?? []).map((v) => `${v.platform} ${v.status}`).join(", ");
+    const decide = (over) =>
+      publicFn({
+        action: "decide",
+        token,
+        post_id: postId,
+        name: "Check",
+        decision: "approved",
+        ...over,
+      });
+
+    let post = await load();
+    report(
+      post?.versions?.length === 2 && post.versions.every((v) => v.updated_at),
+      "load returns each version",
+      post ? statuses(post) : "post not in the answer",
+    );
+
+    const stale = await decide({
+      platform: "instagram",
+      seen: { ...seenOf(post), instagram: "2000-01-01T00:00:00Z" },
+    });
+    report(
+      stale.status === 409 && stale.body?.error === "stale",
+      "an out-of-date page is refused",
+      `HTTP ${stale.status} ${short(stale.body)}`,
+    );
+    const allChanges = await decide({
+      platform: "all",
+      decision: "changes",
+      note: "x",
+      seen: seenOf(post),
+    });
+    report(
+      allChanges.status === 400 && allChanges.body?.field === "decision",
+      "“all” is for approving only",
+      `HTTP ${allChanges.status} ${short(allChanges.body)}`,
+    );
+    const missing = await decide({ platform: "linkedin", seen: seenOf(post) });
+    report(
+      missing.status === 400 && missing.body?.field === "platform",
+      "a platform the post doesn't have",
+      `HTTP ${missing.status} ${short(missing.body)}`,
+    );
+
+    const one = await decide({ platform: "instagram", seen: seenOf(post) });
+    post = await load();
+    report(
+      one.status === 200 && statuses(post) === "instagram approved, x to_review",
+      "approve Instagram: only Instagram",
+      `HTTP ${one.status}; ${statuses(post)}`,
+    );
+
+    const changes = await decide({
+      platform: "x",
+      decision: "changes",
+      note: "Shorter, please",
+      seen: seenOf(post),
+    });
+    const notes = await admin(
+      "GET",
+      `review_comments?post_id=eq.${postId}&select=platform,body,author_kind`,
+    );
+    post = await load();
+    report(
+      changes.status === 200 &&
+        statuses(post) === "instagram approved, x changes" &&
+        notes.length === 1 &&
+        notes[0].platform === "x",
+      "changes on X, the note on X",
+      `HTTP ${changes.status}; ${statuses(post)}; notes ${notes.map((n) => n.platform).join(", ")}`,
+    );
+
+    const all = await decide({ platform: "all", seen: seenOf(post) });
+    post = await load();
+    report(
+      all.status === 200 &&
+        statuses(post) === "instagram approved, x approved" &&
+        post.client_status === "approved",
+      "approve all: what's left",
+      `HTTP ${all.status}; ${statuses(post)}; post ${post?.client_status}`,
+    );
+  } catch (err) {
+    report(false, "deciding per platform", err.message);
+  } finally {
+    await admin("DELETE", `review_posts?id=eq.${postId}`, undefined, "return=minimal").catch(
+      () => undefined,
+    );
+    if (linkMade)
+      await admin("DELETE", `review_links?id=eq.${linkId}`, undefined, "return=minimal").catch(
+        (e) => report(false, "clean up", `${e.message} — delete review_links ${linkId} by hand`),
+      );
+    const left = await admin("GET", `review_links?id=eq.${linkId}&select=id`).catch(() => null);
+    report(
+      Array.isArray(left) && left.length === 0,
+      "clean up",
+      Array.isArray(left) && left.length === 0
+        ? "throwaway link, post, versions and notes deleted"
+        : `delete review_links ${linkId} and its post by hand`,
+    );
+  }
+}
+
+if (SERVICE) {
+  console.log("\nDeciding per platform (service role, throwaway link):\n");
+  await checkDecide();
+} else console.log("! SUPABASE_SERVICE_ROLE_KEY not set: skipped the per-platform decide checks");
 
 console.log(
   failures

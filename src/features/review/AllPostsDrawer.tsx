@@ -1,6 +1,6 @@
 // "All posts" (22d header button): every review post of this client, newest first. A row opens the post in the
 // composer; the bin deletes it (and its files) after our ConfirmDialog. Part 2: each post in review shows the
-// client's answer (Waiting / Approved / Changes asked) and how many of their comments I haven't seen.
+// client’s answer (To review / Approved / Changes asked) and how many of their comments I haven't seen.
 import { MessageCircle, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../components/Button";
@@ -8,6 +8,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Drawer } from "../../components/Drawer";
 import { EmptyState } from "../../components/EmptyState";
 import { PLATFORM_LOGO } from "./PlatformChips";
+import { profileLine } from "./profile-rules";
 import { type ReviewLink, type ReviewPost, useDeletePost } from "./review-api";
 import { etDay, firstLine, goesLiveLabel, REVIEW_PLATFORM_NAME } from "./review-rules";
 import { STATUS_LABEL, STATUS_PILL } from "./review-share";
@@ -106,7 +107,11 @@ export function AllPostsDrawer({
                           })}
                         </span>
                         <span>
-                          {post.goes_live_at ? goesLiveLabel(post.goes_live_at) : "No date yet"}
+                          {post.kind === "profile"
+                            ? profileLine(post.platforms[0])
+                            : post.goes_live_at
+                              ? goesLiveLabel(post.goes_live_at)
+                              : "No date yet"}
                         </span>
                         {link && <span className="truncate">· {link}</span>}
                       </span>

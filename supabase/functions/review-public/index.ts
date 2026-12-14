@@ -10,16 +10,22 @@
 //       member ("Preview as client"). A failed record never fails the load.
 //       Round B1 (14 Dec 2026): a post's platforms, formats, captions, poll / thread / link and status come from its
 //       versions (review_versions); `own_media` lists the versions with their own media. B2 sends the versions.
-// POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, website? } → 200 { comment }
-// POST { action: "decide", token, post_id, name, decision: "approved" | "changes", note?, slide?, pin_x?, pin_y?,
-//        website? }
-//   → 200 { post: { client_status, decided_by_name, decided_at, changed_after_approval }, comment | null }
-//       "changes" needs a note: it is saved as the client's comment. Round B1: the decision covers every version of
-//       the post (one per platform: B2 lets the client decide per platform).
+//       Round B2 (14 Dec 2026): each post also has `kind` / `profile_part` (profile setup items) and `versions`
+//       (each platform's status, who decided and when, and its updated_at, which `decide` sends back).
+// POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, platform?, website? }
+//   → 200 { comment }   (platform: the tab it was left on)
+// POST { action: "decide", token, post_id, name, decision: "approved" | "changes", platform, seen, note?, slide?,
+//        pin_x?, pin_y?, website? }
+//   → 200 { post: { client_status, decided_by_name, decided_at, changed_after_approval, versions }, comment | null }
+//       Round B2: `platform` is one platform's version, or "all" (approving only, the versions not approved yet).
+//       `seen` = platform → the updated_at the client saw; if any of the versions decided on changed since → 409.
+//       "changes" needs a note: it is saved as the client's comment on that platform.
 //
-//   400 { error: "bad_request", field }   a field is missing, too long or not the right kind
+//   400 { error: "bad_request", field }   a field is missing, too long or not the right kind; a platform the post
+//                                         doesn't have (field "platform")
 //   404 { error: "link_ended" }           no such token, revoked or expired (the same answer for all three)
 //   404 { error: "post_not_found" }       the post isn't on this link (or isn't in review)
+//   409 { error: "stale" }                the team changed the version (or it was decided) since the page loaded
 //   429 { error: "slow_down" }            more than 10 client comments on this link in the last minute
 //
 // Who can call it: anyone with the link (verify_jwt = false, auth "none"); the token is the key: 32 random bytes.
@@ -27,6 +33,7 @@
 // with nothing saved), length caps on names and comments, and the per-link minute limit.
 import { createContextClient, verifyAuth } from "npm:@supabase/server@1.9.2/core";
 import { json, readJson, type SupabaseClient, withSupabase } from "../_shared/server.ts";
+import { decideTargets, staleVersions } from "../_shared/review-versions.ts";
 import {
   byGoLive,
   type LinkRow,
@@ -45,10 +52,10 @@ import {
 
 const BUCKET = "review-media";
 const COMMENT_COLUMNS =
-  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, resolved_at, created_at";
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, platform, resolved_at, created_at";
 const VERSION_COLUMNS =
-  "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position";
-const POST_COLUMNS = `id, title, caption, media, goes_live_at, created_at, versions:review_versions(${VERSION_COLUMNS})`;
+  "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
+const POST_COLUMNS = `id, title, caption, media, goes_live_at, kind, profile_part, created_at, versions:review_versions(${VERSION_COLUMNS})`;
 
 type PostRow = {
   id: string;
@@ -56,6 +63,8 @@ type PostRow = {
   caption: string;
   media: StoredMedia[];
   goes_live_at: string | null;
+  kind: "post" | "profile";
+  profile_part: string | null;
   created_at: string;
   versions: VersionRow[];
 };
@@ -72,16 +81,16 @@ async function openLink(admin: SupabaseClient, token: string): Promise<LinkRow |
   return linkOpen(link) ? link : null;
 }
 
-/** A post on this link that the client may see (in review), or null. */
+/** A post on this link that the client may see (in review), with its versions, or null. */
 async function postOnLink(admin: SupabaseClient, link: LinkRow, postId: string) {
   const { data } = await admin
     .from("review_posts")
-    .select("id")
+    .select(`id, versions:review_versions(${VERSION_COLUMNS})`)
     .eq("id", postId)
     .eq("review_link_id", link.id)
     .eq("status", "in_review")
     .maybeSingle();
-  return (data ?? null) as { id: string } | null;
+  return (data ?? null) as { id: string; versions: VersionRow[] } | null;
 }
 
 /** Client comments on this link in the last minute. */
@@ -219,6 +228,8 @@ async function load(admin: SupabaseClient, link: LinkRow) {
         caption: p.caption,
         media: p.media.map((m, i) => publicMedia(m, `${p.id}:${i}`, urls)),
         goes_live_at: p.goes_live_at,
+        kind: p.kind ?? "post",
+        profile_part: p.profile_part ?? null,
         ...fromVersions,
         thread: thread.map((part, n) => ({
           text: part.text,
@@ -243,6 +254,7 @@ async function addComment(
   body: string,
   slide = 0,
   pin: { x: number; y: number } | null = null,
+  platform: string | null = null,
 ) {
   const { data, error } = await admin
     .from("review_comments")
@@ -254,6 +266,7 @@ async function addComment(
       slide,
       pin_x: pin?.x ?? null,
       pin_y: pin?.y ?? null,
+      platform,
       created_by: null,
     })
     .select(COMMENT_COLUMNS)
@@ -291,7 +304,13 @@ export default {
       if (writesComment && overLimit(await recentClientComments(admin, link)))
         return json({ error: "slow_down" }, 429);
 
-      if (parsed.action === "comment")
+      const versions = post.versions ?? [];
+      if (parsed.action === "comment") {
+        // A platform the post doesn't have is dropped (the note stays on the post).
+        const platform =
+          parsed.platform && versions.some((v) => v.platform === parsed.platform)
+            ? parsed.platform
+            : null;
         return json({
           comment: await addComment(
             admin,
@@ -300,27 +319,60 @@ export default {
             parsed.body,
             parsed.slide,
             parsed.pin,
+            platform,
           ),
         });
+      }
 
+      const targets = decideTargets(versions, parsed.platform, parsed.decision);
+      if ("error" in targets) return json({ error: "bad_request", field: targets.error }, 400);
+      if (staleVersions(versions, targets.platforms, parsed.seen).length)
+        return json({ error: "stale" }, 409);
+
+      const decidedAt = new Date().toISOString();
+      // One update per version, each only if it is still what the client saw (a team save in between → stale).
+      for (const platform of targets.platforms) {
+        const { data, error } = await admin
+          .from("review_versions")
+          .update({
+            status: parsed.decision,
+            decided_by_name: parsed.name,
+            decided_at: decidedAt,
+            changed_after_approval: false,
+          })
+          .eq("post_id", post.id)
+          .eq("platform", platform)
+          .eq("updated_at", versions.find((v) => v.platform === platform)!.updated_at)
+          .select("platform");
+        if (error) throw new Error("decide");
+        if (!data?.length) return json({ error: "stale" }, 409);
+      }
+      // The note only once the decision is in (a stale answer saves nothing).
       const comment = parsed.note
-        ? await addComment(admin, post.id, parsed.name, parsed.note, parsed.slide, parsed.pin)
+        ? await addComment(
+            admin,
+            post.id,
+            parsed.name,
+            parsed.note,
+            parsed.slide,
+            parsed.pin,
+            parsed.platform === "all" ? null : parsed.platform,
+          )
         : null;
       const { data, error } = await admin
         .from("review_versions")
-        .update({
-          status: parsed.decision,
-          decided_by_name: parsed.name,
-          decided_at: new Date().toISOString(),
-          changed_after_approval: false,
-        })
-        .eq("post_id", post.id)
-        .select(VERSION_COLUMNS);
+        .select(VERSION_COLUMNS)
+        .eq("post_id", post.id);
       if (error) throw new Error("decide");
-      const { client_status, decided_by_name, decided_at, changed_after_approval } =
-        postFromVersions((data ?? []) as VersionRow[]);
+      const {
+        client_status,
+        decided_by_name,
+        decided_at,
+        changed_after_approval,
+        versions: now,
+      } = postFromVersions((data ?? []) as VersionRow[]);
       return json({
-        post: { client_status, decided_by_name, decided_at, changed_after_approval },
+        post: { client_status, decided_by_name, decided_at, changed_after_approval, versions: now },
         comment,
       });
     } catch (err) {

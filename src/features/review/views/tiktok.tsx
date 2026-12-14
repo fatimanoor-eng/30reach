@@ -23,7 +23,7 @@ import { BrandAvatar, MediaView, PhoneFrame, Placeholder } from "../PhoneFrame";
 import { CaptionText, Carousel, Dots, NavBar, NO_CAPTION, ProfileTiles } from "./parts";
 import type { ViewProps } from "./types";
 
-const TikTokNav = ({ dark }: { dark: boolean }) => (
+export const TikTokNav = ({ dark }: { dark: boolean }) => (
   <NavBar dark={dark}>
     <Home size={20} />
     <Users size={20} />

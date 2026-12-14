@@ -544,7 +544,7 @@ test.describe("Review", () => {
     );
     await expect(drawer.getByRole("listitem").first()).toContainText("28 Dec, 12 pm ET");
     await expect(drawer.getByRole("listitem").first()).toContainText("OBU · Week 3");
-    await expect(drawer.getByRole("listitem").first()).toContainText("Waiting");
+    await expect(drawer.getByRole("listitem").first()).toContainText("To review");
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page).toHaveScreenshot("review-all-posts.png");
 
@@ -997,6 +997,9 @@ test.describe("Review formats (round 2)", () => {
     await expect(doc).toContainText("1 / 3");
     await expect(doc.locator("canvas")).toBeVisible();
     await expect(checks(page)).toContainText("Document: 3 pages");
+    // The long "A PDF posts to LinkedIn only" rows once made the page 404 px wide on a 390 px phone, and the
+    // zoomed-out page put "Next page" under the canvas.
+    await noSidewaysScroll(page);
     await doc.getByRole("button", { name: "Next page" }).click();
     await expect(doc).toContainText("2 / 3");
     await expect(doc.locator('canvas[data-drawn="2"]')).toBeVisible();

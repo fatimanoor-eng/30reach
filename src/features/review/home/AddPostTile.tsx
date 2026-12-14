@@ -1,9 +1,18 @@
 // "Add post" (Figma 24b, 14 Dec 2026): the last tile in a link's posts. A click opens a new post; dropping or
 // browsing for files (or pasting them anywhere on the page, see ReviewLinkPage) opens it with the files already
 // uploading.
+// Round B2 (14 Dec, decision 6): the click asks what to add: a Post, or a Profile setup item (banner, profile
+// picture or bio). Files dropped, browsed or pasted are always a post.
 import { Plus } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
+import { usePopover } from "../../../lib/usePopover";
+import type { PostKind } from "../profile-rules";
 import { pasteKeys } from "./paste";
+
+const CHOICES: { kind: PostKind; label: string; hint: string }[] = [
+  { kind: "post", label: "Post", hint: "For the feed, on one or more platforms" },
+  { kind: "profile", label: "Profile setup", hint: "A banner, profile picture or bio" },
+];
 
 const ACCEPT = "image/*,video/mp4,video/quicktime,application/pdf";
 
@@ -12,12 +21,13 @@ export function AddPostTile({
   onFiles,
   className = "",
 }: {
-  onNew: () => void;
+  onNew: (kind: PostKind) => void;
   onFiles: (files: File[]) => void;
   className?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  const { open, toggle, close, wrapRef, triggerRef, panelId } = usePopover();
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
@@ -35,16 +45,44 @@ export function AddPostTile({
         over ? "border-ink bg-surface" : "border-line-dash"
       } ${className}`}
     >
-      <button
-        type="button"
-        onClick={onNew}
-        className="flex flex-col items-center gap-3 rounded-control after:absolute after:inset-0 after:content-['']"
-      >
-        <span className="flex size-11 items-center justify-center rounded-full border border-line bg-surface">
-          <Plus size={18} aria-hidden="true" />
-        </span>
-        <span className="text-body-sm font-medium">Add post</span>
-      </button>
+      <div ref={wrapRef} className="contents">
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          className="flex flex-col items-center gap-3 rounded-control after:absolute after:inset-0 after:content-['']"
+        >
+          <span className="flex size-11 items-center justify-center rounded-full border border-line bg-surface">
+            <Plus size={18} aria-hidden="true" />
+          </span>
+          <span className="text-body-sm font-medium">Add post</span>
+        </button>
+        {open && (
+          <ul
+            id={panelId}
+            aria-label="Add"
+            className="absolute top-1/2 left-1/2 z-40 w-60 -translate-x-1/2 rounded-card border border-line bg-surface p-1 text-left shadow-xl"
+          >
+            {CHOICES.map((c) => (
+              <li key={c.kind}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    onNew(c.kind);
+                  }}
+                  className="flex min-h-11 w-full flex-col justify-center rounded-control px-3 py-2 text-left hover:bg-bg"
+                >
+                  <span className="text-body-sm font-medium">{c.label}</span>
+                  <span className="text-small text-muted">{c.hint}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <p className="relative max-w-44 text-small text-muted">
         Drop,{" "}
         <button

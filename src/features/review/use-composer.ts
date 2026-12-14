@@ -6,6 +6,8 @@
 // Round B1 (14 Dec, 24c): a version per platform. Each version uses the main media or its own ("Its own media" starts
 // as a copy of the main list; files are shared by path, so a file is only removed when nothing uses it). The
 // version being edited (`selected`) is the one the panel and the preview show, and where pasted images go.
+// Round B2 (14 Dec): a profile setup item (kind "profile"): one platform, one part. A banner or profile picture is one
+// image (a new one replaces it), a bio is the main caption; no date.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchLinkCard,
@@ -18,6 +20,7 @@ import {
   useSavePost,
   type VersionDraft,
 } from "./review-api";
+import { partFor, type PostKind, type ProfilePart } from "./profile-rules";
 import {
   blankPoll,
   type Captions,
@@ -68,6 +71,10 @@ export type LinkState = { input: string; card: LinkCard | null; loading: boolean
 
 export type ComposerState = {
   postId: string;
+  /** Round B2: a post, or a profile setup item. */
+  kind: PostKind;
+  /** A profile item's part (null for posts). */
+  profilePart: ProfilePart | null;
   /** Not inserted yet: the first save inserts. */
   isNew: boolean;
   /** The main media. */
@@ -100,15 +107,18 @@ export type MediaTarget = "main" | { own: ReviewPlatform } | { part: string };
 const blankLink = (): LinkState => ({ input: "", card: null, loading: false });
 const newPart = (): ComposerPart => ({ key: crypto.randomUUID(), text: "", items: [] });
 
-const blank = (): ComposerState => ({
+const blank = (kind: PostKind = "post"): ComposerState => ({
   postId: crypto.randomUUID(),
+  kind,
+  // A new profile item starts on LinkedIn's banner (23e); the team picks the platform and part.
+  profilePart: kind === "profile" ? "banner" : null,
   isNew: true,
   items: [],
   own: {},
-  selected: "instagram",
+  selected: kind === "profile" ? "linkedin" : "instagram",
   title: "",
   caption: "",
-  platforms: ["instagram"],
+  platforms: [kind === "profile" ? "linkedin" : "instagram"],
   formats: {},
   captions: {},
   poll: null,
@@ -124,6 +134,8 @@ const toItem = (m: ReviewMedia): ComposerItem => ({ ...m, key: m.path });
 
 const fromPost = (post: ReviewPost): ComposerState => ({
   postId: post.id,
+  kind: post.kind ?? "post",
+  profilePart: post.profile_part ?? null,
   isNew: false,
   items: post.media.map(toItem),
   own: Object.fromEntries(
@@ -214,17 +226,20 @@ export function useComposer(clientId: string | undefined) {
   }, []);
 
   /** Open a saved post, or start a new one (in `linkId`, or none = a draft). Returns the post's id. */
-  const load = useCallback((post: ReviewPost | null, linkId: string | null = null): string => {
-    const next = post ? fromPost(post) : { ...blank(), linkId };
-    const paths = allItems(next).map((i) => i.path);
-    used.current = new Set(paths);
-    saved.current = new Set(paths);
-    latestLink.current = "";
-    setState(next);
-    setDirty(false);
-    setFreshUploads(false);
-    return next.postId;
-  }, []);
+  const load = useCallback(
+    (post: ReviewPost | null, linkId: string | null = null, kind: PostKind = "post"): string => {
+      const next = post ? fromPost(post) : { ...blank(kind), linkId };
+      const paths = allItems(next).map((i) => i.path);
+      used.current = new Set(paths);
+      saved.current = new Set(paths);
+      latestLink.current = "";
+      setState(next);
+      setDirty(false);
+      setFreshUploads(false);
+      return next.postId;
+    },
+    [],
+  );
 
   /** Change one file, wherever it is (the post or a thread part). */
   const setItem = (path: string, change: Partial<ComposerItem>) =>
@@ -249,8 +264,17 @@ export function useComposer(clientId: string | undefined) {
           : null;
       const existing = listOf(state, target);
       if (!existing) return [];
-      const { accept: checked, errors } = checkAdd(existing, files);
+      const profile = state.kind === "profile";
+      // A profile item's banner or picture is one image: a new one replaces it.
+      const { accept: checked, errors } = checkAdd(profile ? [] : existing, files);
       let accept = checked;
+      if (profile) {
+        const images = checked.filter((a) => a.type === "image");
+        if (images.length < checked.length)
+          errors.push("A profile image is a photo, not a video or PDF.");
+        if (images.length > 1) errors.push("A profile image is one photo: the first one was used.");
+        accept = images.slice(0, 1);
+      }
       if (part) {
         // An X thread part: up to 4 images or one video, never a PDF.
         const noPdf = checked.filter((a) => a.type !== "pdf");
@@ -279,7 +303,7 @@ export function useComposer(clientId: string | undefined) {
         localUrl: URL.createObjectURL(file),
         progress: 0,
       }));
-      update((s) => withList(s, target, (items) => [...items, ...fresh]));
+      update((s) => withList(s, target, (items) => (profile ? fresh : [...items, ...fresh])));
       for (const { file, type, path } of added)
         void (async () => {
           try {
@@ -362,6 +386,22 @@ export function useComposer(clientId: string | undefined) {
             : s.selected;
         return { ...s, platforms, own, selected };
       }),
+    [update],
+  );
+
+  /** A profile item's platform (one only). Its part stays if the platform takes it, else the platform's first. */
+  const setProfilePlatform = useCallback(
+    (platform: ReviewPlatform) =>
+      update((s) => ({
+        ...s,
+        platforms: [platform],
+        selected: platform,
+        profilePart: partFor(platform, s.profilePart ?? "avatar"),
+      })),
+    [update],
+  );
+  const setProfilePart = useCallback(
+    (part: ProfilePart) => update((s) => ({ ...s, profilePart: part })),
     [update],
   );
 
@@ -451,14 +491,23 @@ export function useComposer(clientId: string | undefined) {
   const everything = allItems(state);
   const uploading = everything.some((i) => i.progress !== undefined);
   const failed = everything.some((i) => i.error);
+  const profile = state.kind === "profile";
   const platforms = useMemo(
-    () => normalizePlatforms(state.platforms, state.items, state.own),
-    [state.platforms, state.items, state.own],
+    () =>
+      profile
+        ? state.platforms.slice(0, 1)
+        : normalizePlatforms(state.platforms, state.items, state.own),
+    [profile, state.platforms, state.items, state.own],
   );
-  const media: ReviewMedia[] = stored(state.items);
+  // A profile item: its one image (none for a bio).
+  const media: ReviewMedia[] = profile
+    ? state.profilePart === "bio"
+      ? []
+      : stored(state.items).slice(0, 1)
+    : stored(state.items);
   const formats = useMemo(
-    () => resolveFormats(platforms, state.formats, state.items, state.own),
-    [platforms, state.formats, state.items, state.own],
+    () => (profile ? {} : resolveFormats(platforms, state.formats, state.items, state.own)),
+    [profile, platforms, state.formats, state.items, state.own],
   );
   /** The files a version shows: its own, else the main media. */
   const itemsFor = (p: ReviewPlatform) => mediaFor(p, state.items, state.own);
@@ -474,6 +523,28 @@ export function useComposer(clientId: string | undefined) {
         ? state.link.card
         : { url: linkUrl, domain: domainOf(linkUrl), title: null, image: null }
       : null;
+    if (profile)
+      return {
+        id: state.postId,
+        review_link_id: state.linkId,
+        title: state.title.trim() || null,
+        caption: state.profilePart === "bio" ? state.caption : "",
+        media,
+        goes_live_at: null,
+        status: status ?? state.status ?? "draft",
+        kind: "profile",
+        profile_part: state.profilePart,
+        versions: platforms.map((p) => ({
+          platform: p,
+          format: "profile",
+          caption: null,
+          media: null,
+          poll: null,
+          thread: [],
+          link: null,
+          position: REVIEW_PLATFORMS.indexOf(p),
+        })),
+      };
     const versions: VersionDraft[] = platforms
       .filter((p) => formats[p])
       .map((p) => {
@@ -501,6 +572,8 @@ export function useComposer(clientId: string | undefined) {
       media,
       goes_live_at: state.goesLive ? etToIso(state.goesLive) : null,
       status: status ?? state.status ?? "draft",
+      kind: "post",
+      profile_part: null,
       versions,
     };
   }
@@ -553,6 +626,8 @@ export function useComposer(clientId: string | undefined) {
     reorder,
     setOwnMedia,
     setPlatform,
+    setProfilePlatform,
+    setProfilePart,
     select,
     itemsFor,
     selectedTarget,

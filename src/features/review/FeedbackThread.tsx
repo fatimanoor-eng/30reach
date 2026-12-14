@@ -1,10 +1,12 @@
 // Review Part 2 (22a "Feedback"): a post's comments, oldest first, each with its pin number. Resolved ones fold
 // away under "Resolved (N)", greyed. The same list on the client's link and in the team's composer (where each
 // comment can be resolved or reopened).
+// Round B2 (14 Dec): on a post with several platforms, each comment says which one it was left on ("on Instagram").
 import { ChevronDown, Check, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "../../components/Avatar";
 import { initialsFor } from "../../lib/auth/domain";
+import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 import { authorLabel, shortAgo } from "./review-share";
 
 export type ThreadComment = {
@@ -14,6 +16,8 @@ export type ThreadComment = {
   body: string;
   slide: number;
   pin_x: number | null;
+  /** Round B2: the platform it was left on (null: the whole post). */
+  platform?: ReviewPlatform | null;
   resolved_at: string | null;
   created_at: string;
 };
@@ -25,6 +29,7 @@ export function FeedbackThread({
   onPick,
   onResolve,
   many,
+  platforms = false,
 }: {
   comments: ThreadComment[];
   /** comment id → pin number */
@@ -36,6 +41,8 @@ export function FeedbackThread({
   onResolve?: (c: ThreadComment, resolved: boolean) => void;
   /** More than one slide: say which slide a pin is on. */
   many?: boolean;
+  /** The post has several platforms: say which one each comment is on. */
+  platforms?: boolean;
 }) {
   const [showResolved, setShowResolved] = useState(false);
   // "20 min" stays right while the page is open.
@@ -63,6 +70,7 @@ export function FeedbackThread({
               onPick={onPick}
               onResolve={onResolve}
               many={many}
+              platforms={platforms}
               now={now}
             />
           ))}
@@ -92,6 +100,7 @@ export function FeedbackThread({
                   n={pins.get(c.id)}
                   onResolve={onResolve}
                   many={many}
+                  platforms={platforms}
                   now={now}
                 />
               ))}
@@ -110,6 +119,7 @@ function CommentItem({
   onPick,
   onResolve,
   many,
+  platforms,
   now,
 }: {
   c: ThreadComment;
@@ -118,6 +128,7 @@ function CommentItem({
   onPick?: (c: ThreadComment) => void;
   onResolve?: (c: ThreadComment, resolved: boolean) => void;
   many?: boolean;
+  platforms?: boolean;
   now: number;
 }) {
   return (
@@ -146,6 +157,9 @@ function CommentItem({
             </button>
           )}
           {n != null && many && <span className="text-muted">slide {c.slide + 1}</span>}
+          {platforms && c.platform && (
+            <span className="text-muted">on {REVIEW_PLATFORM_NAME[c.platform]}</span>
+          )}
         </p>
         <p className="mt-1 text-body-sm break-words whitespace-pre-line">{c.body}</p>
         {onResolve && (

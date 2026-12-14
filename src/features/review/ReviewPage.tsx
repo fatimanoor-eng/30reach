@@ -10,8 +10,10 @@
 // Round B1 (14 Dec, 24c): a version per platform. The preview's tab is the version being edited, with the client's
 // status; pasted images go to that version's media. Saving says which versions go back to the client as "To review",
 // and asks first when one of them was approved.
+// Round B2 (14 Dec): "new?kind=profile" starts a profile setup item: its own editor (ProfileComposer) and the page
+// preview (ProfilePreview). Feedback shows the pins and decisions of the platform the preview shows.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BackLink } from "../../components/BackLink";
 import { Button } from "../../components/Button";
@@ -39,6 +41,8 @@ import { unreadCount } from "./review-share";
 import { TeamFeedback } from "./TeamFeedback";
 import { domainOf, normalizeUrl } from "./review-formats";
 import { etToIso } from "./review-rules";
+import { ProfileComposer } from "./ProfileComposer";
+import { ProfilePreview } from "./ProfilePreview";
 import { ReviewPreview } from "./ReviewPreview";
 import { type ComposerItem, useComposer } from "./use-composer";
 import { approvedConfirm, pendingResets, resetLine } from "./version-rules";
@@ -68,6 +72,8 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const routeLink = drafts ? null : (params.linkId ?? null);
   const wanted = params.postId ?? "new";
   const isNewRoute = wanted === "new";
+  const [search] = useSearchParams();
+  const newKind = search.get("kind") === "profile" ? "profile" : "post";
   const [drawerOpen, setDrawerOpen] = useState(false);
   /** Leaving a post with unsaved changes: what to do once they agree. */
   const [pending, setPending] = useState<(() => void) | null>(null);
@@ -82,11 +88,11 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const pendingFiles = useRef<{ postId: string; key: unknown; files: File[] } | null>(null);
   useEffect(() => {
     if (!isNewRoute || !clientId) return;
-    const postId = load(null, routeLink);
+    const postId = load(null, routeLink, newKind);
     const key = (location.state as { files?: unknown } | null)?.files;
     const files = peekFiles(key);
     pendingFiles.current = files.length ? { postId, key, files } : null;
-  }, [isNewRoute, routeLink, location.key, clientId, load, location.state]);
+  }, [isNewRoute, routeLink, location.key, clientId, load, location.state, newKind]);
   // A post id: open it (on arrival, the back button, or from All posts); unknown → back to the link.
   useEffect(() => {
     if (isNewRoute || !posts.data || wanted === state.postId) return;
@@ -239,7 +245,11 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
       />
       <PageHeader
         title={linkName(state.linkId)}
-        crumbs={["Review", linkName(state.linkId), state.isNew ? "New post" : "Edit post"]}
+        crumbs={[
+          "Review",
+          linkName(state.linkId),
+          `${state.isNew ? "New" : "Edit"} ${state.kind === "profile" ? "profile setup" : "post"}`,
+        ]}
         description={DESCRIPTION}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -289,55 +299,82 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
       </>
     );
 
-  const savedMedia = (savedPost?.media ?? []).map((m) => ({
+  // The pins are on the saved media of the platform the preview shows: its own, else the main media.
+  const feedbackPlatform =
+    state.selected && savedPost?.platforms.includes(state.selected)
+      ? state.selected
+      : (savedPost?.platforms[0] ?? null);
+  const savedVersion = savedPost?.versions.find((v) => v.platform === feedbackPlatform);
+  const savedMedia = (savedVersion?.media ?? savedPost?.media ?? []).map((m) => ({
     ...m,
     key: m.path,
     url: urls.data?.get(m.path) ?? null,
   }));
+  const profile = state.kind === "profile";
   const postComments = savedPost ? (commentsByPost.get(savedPost.id) ?? []) : [];
 
   return (
     <IdentityContext.Provider value={identity}>
       {header}
-      <div className="grid items-stretch gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)]">
-        <Composer
-          composer={composer}
-          clientId={clientId}
-          links={links.data ?? []}
-          urls={urls.data}
-          statuses={statuses}
-          resetNote={resetNote}
-          onSave={requestSave}
-          onError={(messages) => showError(messages.join(" "))}
-        />
-        <div className="flex min-w-0 flex-col gap-6">
-          <ReviewPreview
-            // A new or opened post starts on its first platform's feed, the same way every time.
-            key={state.postId}
-            platforms={composer.platforms}
-            platform={state.selected}
-            onPlatform={composer.select}
-            statuses={statuses}
-            formats={composer.formats}
-            caption={state.caption}
-            captions={state.captions}
-            media={media}
-            own={ownPreview}
-            others={others}
-            goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
-            poll={state.poll}
-            thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
-            link={
-              normalizeUrl(state.link.input)
-                ? (state.link.card ?? {
-                    url: normalizeUrl(state.link.input)!,
-                    domain: domainOf(normalizeUrl(state.link.input)!),
-                    title: null,
-                    image: null,
-                  })
-                : null
-            }
+      <div className="grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)]">
+        {profile ? (
+          <ProfileComposer
+            composer={composer}
+            clientId={clientId}
+            links={links.data ?? []}
+            urls={urls.data}
+            onSave={requestSave}
+            onError={(messages) => showError(messages.join(" "))}
           />
+        ) : (
+          <Composer
+            composer={composer}
+            clientId={clientId}
+            links={links.data ?? []}
+            urls={urls.data}
+            statuses={statuses}
+            resetNote={resetNote}
+            onSave={requestSave}
+            onError={(messages) => showError(messages.join(" "))}
+          />
+        )}
+        <div className="flex min-w-0 flex-col gap-6">
+          {profile ? (
+            <ProfilePreview
+              platform={composer.platforms[0] ?? "linkedin"}
+              part={state.profilePart ?? "banner"}
+              image={media[0] ?? null}
+              bio={state.caption}
+            />
+          ) : (
+            <ReviewPreview
+              // A new or opened post starts on its first platform's feed, the same way every time.
+              key={state.postId}
+              platforms={composer.platforms}
+              platform={state.selected}
+              onPlatform={composer.select}
+              statuses={statuses}
+              formats={composer.formats}
+              caption={state.caption}
+              captions={state.captions}
+              media={media}
+              own={ownPreview}
+              others={others}
+              goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
+              poll={state.poll}
+              thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
+              link={
+                normalizeUrl(state.link.input)
+                  ? (state.link.card ?? {
+                      url: normalizeUrl(state.link.input)!,
+                      domain: domainOf(normalizeUrl(state.link.input)!),
+                      title: null,
+                      image: null,
+                    })
+                  : null
+              }
+            />
+          )}
           {savedPost && (savedPost.status === "in_review" || postComments.length > 0) && (
             <TeamFeedback
               key={`feedback-${savedPost.id}`}
@@ -345,6 +382,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               post={savedPost}
               comments={postComments}
               media={savedMedia}
+              platform={feedbackPlatform}
             />
           )}
         </div>

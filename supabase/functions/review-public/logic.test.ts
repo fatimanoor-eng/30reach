@@ -69,6 +69,7 @@ describe("review-public requests", () => {
       body: "Could it say “appetite”?",
       slide: 2,
       pin: { x: 41.23, y: 12 },
+      platform: null,
       trap: false,
     });
     const plain = parseRequest({
@@ -109,7 +110,14 @@ describe("review-public requests", () => {
   });
 
   it("approves without a note, asks for changes only with one", () => {
-    const base = { action: "decide", token: TOKEN, post_id: POST, name: "Doug" };
+    const base = {
+      action: "decide",
+      token: TOKEN,
+      post_id: POST,
+      name: "Doug",
+      platform: "instagram",
+      seen: { instagram: "2026-12-14T10:00:00.123456+00:00" },
+    };
     expect(parseRequest({ ...base, decision: "approved" })).toMatchObject({
       decision: "approved",
       note: "",
@@ -129,6 +137,45 @@ describe("review-public requests", () => {
       }),
     ).toMatchObject({ decision: "changes", note: "Say appetite", slide: 1, pin: { x: 5, y: 6 } });
     expect(parseRequest({ ...base, decision: "maybe" })).toMatchObject({ field: "decision" });
+  });
+
+  it("Round B2: a decision names its platform (or all, approving only) and what the client saw", () => {
+    const base = {
+      action: "decide",
+      token: TOKEN,
+      post_id: POST,
+      name: "Doug",
+      decision: "approved",
+    };
+    const seen = { instagram: "2026-12-14T10:00:00.123456+00:00", x: "2026-12-14T11:00:00Z" };
+    expect(parseRequest({ ...base, platform: "x", seen })).toMatchObject({
+      platform: "x",
+      seen,
+    });
+    expect(parseRequest({ ...base, platform: "all", seen })).toMatchObject({ platform: "all" });
+    expect(parseRequest({ ...base, seen })).toMatchObject({ field: "platform" });
+    expect(parseRequest({ ...base, platform: "myspace", seen })).toMatchObject({
+      field: "platform",
+    });
+    expect(
+      parseRequest({ ...base, decision: "changes", note: "Shorter", platform: "all", seen }),
+    ).toMatchObject({ field: "decision" });
+    expect(parseRequest({ ...base, platform: "x" })).toMatchObject({ field: "seen" });
+    expect(parseRequest({ ...base, platform: "x", seen: [] })).toMatchObject({ field: "seen" });
+    expect(parseRequest({ ...base, platform: "x", seen: { myspace: seen.x } })).toMatchObject({
+      field: "seen",
+    });
+    expect(parseRequest({ ...base, platform: "x", seen: { x: "yesterday" } })).toMatchObject({
+      field: "seen",
+    });
+    expect(parseRequest({ ...base, platform: "x", seen: {} })).toMatchObject({ platform: "x" });
+  });
+
+  it("Round B2: a comment may say which platform tab it was left on", () => {
+    const base = { action: "comment", token: TOKEN, post_id: POST, name: "Doug", body: "Hi" };
+    expect(parseRequest(base)).toMatchObject({ platform: null });
+    expect(parseRequest({ ...base, platform: "linkedin" })).toMatchObject({ platform: "linkedin" });
+    expect(parseRequest({ ...base, platform: "myspace" })).toMatchObject({ field: "platform" });
   });
 });
 
@@ -221,6 +268,7 @@ describe("postFromVersions (Round B1)", () => {
     decided_at: null,
     changed_after_approval: false,
     position: 0,
+    updated_at: "2026-12-14T09:00:00+00:00",
     ...over,
   });
   const img = { path: "c/p/3.jpg", type: "image" as const, width: 1, height: 1 };
@@ -254,6 +302,31 @@ describe("postFromVersions (Round B1)", () => {
       ]),
     ).toMatchObject({ client_status: "approved", decided_by_name: "Dana" });
     expect(postFromVersions([v("instagram", { status: "changes" })]).client_status).toBe("changes");
+  });
+
+  it("Round B2: each version's decision and updated_at, in the usual order", () => {
+    const out = postFromVersions([
+      v("x", { status: "changes", decided_by_name: "Doug", decided_at: "2026-12-14T10:00:00Z" }),
+      v("instagram", { status: "approved", updated_at: "2026-12-14T11:00:00+00:00" }),
+    ]);
+    expect(out.versions).toEqual([
+      {
+        platform: "instagram",
+        status: "approved",
+        decided_by_name: null,
+        decided_at: null,
+        changed_after_approval: false,
+        updated_at: "2026-12-14T11:00:00+00:00",
+      },
+      {
+        platform: "x",
+        status: "changes",
+        decided_by_name: "Doug",
+        decided_at: "2026-12-14T10:00:00Z",
+        changed_after_approval: false,
+        updated_at: "2026-12-14T09:00:00+00:00",
+      },
+    ]);
   });
 
   it("changed after approval only while still to review", () => {

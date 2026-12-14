@@ -27,7 +27,7 @@ import type { Composer as ComposerApi } from "./use-composer";
 import { VersionPanel } from "./VersionPanel";
 import { VersionsList } from "./VersionsList";
 
-const NEW_LINK = "__new";
+export const NEW_LINK = "__new";
 
 export function Composer({
   composer,
@@ -279,7 +279,7 @@ export function Composer({
   );
 }
 
-function StatusPill({
+export function StatusPill({
   status,
   savedAt,
   dirty,
@@ -315,7 +315,7 @@ function StatusPill({
 }
 
 /** A label above a 44 px field with an icon (same look as TextField / SelectField). */
-function Field({
+export function Field({
   label,
   icon,
   suffix,
@@ -344,7 +344,7 @@ function Field({
 }
 
 /** Under the buttons: the first reason, then "+N more" (tap, hover or focus it for the whole list). */
-function SaveReason({ id, reasons }: { id: string; reasons: string[] }) {
+export function SaveReason({ id, reasons }: { id: string; reasons: string[] }) {
   const more = reasons.length - 1;
   return (
     <>
@@ -378,7 +378,7 @@ function SaveReason({ id, reasons }: { id: string; reasons: string[] }) {
 }
 
 /** Every reason, one per line (inside a tooltip, so spans rather than a list). */
-function ReasonList({ reasons }: { reasons: string[] }) {
+export function ReasonList({ reasons }: { reasons: string[] }) {
   return (
     <span className="flex flex-col gap-0.5" data-testid="save-reasons">
       {reasons.map((r) => (

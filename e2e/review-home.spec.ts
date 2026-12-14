@@ -391,7 +391,9 @@ test.describe("Review links (round A)", () => {
   test("Add post: a click opens a new post; browsing opens it with the files", async ({ page }) => {
     const w = await setup(page);
     await ready(page, "/review/holiday");
+    // Round B2: Add post asks what to add (a post or a profile setup item).
     await page.getByRole("button", { name: "Add post" }).click();
+    await page.getByRole("list", { name: "Add" }).getByRole("button", { name: /^Post/ }).click();
     await expect(page).toHaveURL(/\/review\/holiday\/new$/);
     await expect(page.getByTestId("review-thumb")).toHaveCount(0);
     await page.getByRole("link", { name: "Holiday Stories" }).first().click();
@@ -405,6 +407,93 @@ test.describe("Review links (round A)", () => {
     await expect(page).toHaveURL(/\/review\/holiday\/new$/);
     await expect(page.getByTestId("review-thumb")).toHaveCount(1);
     await expect.poll(() => w.uploads.length).toBe(1);
+  });
+
+  // Round B2 (decision 6, Fatima's answer 2): a profile setup item. One platform, one part, no date.
+  test("Profile setup: a LinkedIn banner, checked and saved without a date", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/holiday");
+    await page.getByRole("button", { name: "Add post" }).click();
+    await page
+      .getByRole("list", { name: "Add" })
+      .getByRole("button", { name: /^Profile setup/ })
+      .click();
+    await expect(page).toHaveURL(/\/review\/holiday\/new\?kind=profile$/);
+    await expect(page.getByRole("heading", { name: "New profile setup" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Platform" })).toHaveValue("linkedin");
+    await expect(page.getByRole("radio", { name: "Banner" })).toBeChecked();
+    await expect(page.getByText("How the page looks on LinkedIn")).toBeVisible();
+    const add = page.getByRole("button", { name: "Add to review link" });
+    await expect(add).toBeDisabled();
+    await expect(page.getByTestId("save-reason")).toContainText("Add the banner");
+    await expect(page.getByText("Goes live", { exact: true })).toBeVisible();
+    await expect(page.getByText("When the client approves")).toBeVisible();
+
+    await page
+      .getByTestId("review-file-input")
+      .setInputFiles([
+        { name: "b.png", mimeType: "image/png", buffer: solidPng(1128, 191, [40, 60, 90]) },
+      ]);
+    await expect(page.getByTestId("profile-checks")).toContainText("Banner fits 1128 × 191");
+    await expect(page.getByTestId("new-part")).toBeVisible();
+    await expect.poll(() => w.uploads.length).toBe(1);
+    await expect(add).toBeEnabled();
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page).toHaveScreenshot("review-profile-new.png", { fullPage: true });
+
+    await page.getByRole("radio", { name: "Phone" }).click();
+    await expect(page.getByRole("figure", { name: "LinkedIn page, on a phone" })).toBeVisible();
+
+    await add.click();
+    await expect(page.getByText("Added to Holiday Stories")).toBeVisible();
+    expect(w.inserts[0]).toMatchObject({
+      kind: "profile",
+      profile_part: "banner",
+      goes_live_at: null,
+      review_link_id: "holiday",
+      status: "in_review",
+      platforms: ["linkedin"],
+      formats: { linkedin: "profile" },
+    });
+    expect(w.inserts[0].media as unknown[]).toHaveLength(1);
+    await expect(page).toHaveURL(new RegExp(`/review/holiday/${w.inserts[0].id}$`));
+    await expect(page.getByRole("heading", { name: "Edit profile setup" })).toBeVisible();
+
+    // On the link's page it says "Profile setup · LinkedIn" where a post says its date.
+    await page.getByRole("link", { name: "Holiday Stories" }).first().click();
+    await expect(page.getByText("Profile setup · LinkedIn").first()).toBeVisible();
+    await expect(page.getByText("LinkedIn banner").first()).toBeVisible();
+  });
+
+  test("Profile setup: a TikTok bio over 80 characters can't be saved", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/holiday/new?kind=profile");
+    await page.getByRole("combobox", { name: "Platform" }).selectOption("tiktok");
+    // TikTok has no banner: the part moves to the profile picture.
+    await expect(page.getByRole("radio", { name: "Banner" })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: "Profile picture" })).toBeChecked();
+    await page.getByRole("radio", { name: "Bio" }).click();
+    const bio = page.getByLabel("Bio", { exact: true });
+    await bio.fill("a".repeat(81));
+    await expect(page.getByTestId("save-reason")).toContainText(
+      "TikTok bios take up to 80 characters. This one has 81",
+    );
+    await expect(page.getByRole("button", { name: "Add to review link" })).toBeDisabled();
+    await bio.fill("Physician-led weight care, online.");
+    await expect(page.getByTestId("profile-checks")).toContainText("Bio fits (34 of 80)");
+    await expect(page.getByTestId("new-part")).toContainText("Physician-led weight care, online.");
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByText("Draft saved")).toBeVisible();
+    expect(w.inserts[0]).toMatchObject({
+      kind: "profile",
+      profile_part: "bio",
+      caption: "Physician-led weight care, online.",
+      media: [],
+      goes_live_at: null,
+      platforms: ["tiktok"],
+    });
   });
 
   test("New link opens it, with the last reviewer's name", async ({ page }) => {

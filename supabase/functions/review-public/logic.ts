@@ -1,6 +1,11 @@
 // review-public (Review Part 2, 11 Dec 2026): the checks, with no I/O, so they can be tested.
 // See index.ts for what the function does.
-import { lastDecision, postStatus, type VersionStatus } from "../_shared/review-versions.ts";
+import {
+  type DecideTarget,
+  lastDecision,
+  postStatus,
+  type VersionStatus,
+} from "../_shared/review-versions.ts";
 
 export const TOKEN_RE = /^[A-Za-z0-9_-]{43,64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,6 +18,10 @@ export const COMMENTS_PER_MINUTE = 10;
 export const MEDIA_URL_SECONDS = 3600;
 
 export type Pin = { slide: number; x: number; y: number };
+
+export const PLATFORMS = ["instagram", "facebook", "x", "linkedin", "tiktok"] as const;
+const isPlatform = (v: unknown): v is string =>
+  typeof v === "string" && (PLATFORMS as readonly string[]).includes(v);
 
 export type PublicRequest =
   | {
@@ -33,6 +42,8 @@ export type PublicRequest =
       body: string;
       slide: number;
       pin: { x: number; y: number } | null;
+      /** Round B2: the platform tab it was left on (null: none given). */
+      platform: string | null;
       /** The hidden field: a person leaves it empty. */
       trap: boolean;
     }
@@ -46,6 +57,10 @@ export type PublicRequest =
       note: string;
       slide: number;
       pin: { x: number; y: number } | null;
+      /** Round B2: one platform's version, or "all" (approving only). */
+      platform: DecideTarget;
+      /** platform → the version's updated_at the client saw (stale → 409, the page looks again). */
+      seen: Record<string, string>;
       trap: boolean;
     };
 
@@ -102,7 +117,10 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
   if (action === "comment") {
     const comment = cleanBody(body.body);
     if (!comment) return { error: "bad_request", field: "body" };
-    return { action, token, postId, name, body: comment, slide, pin, trap };
+    if (body.platform != null && !isPlatform(body.platform))
+      return { error: "bad_request", field: "platform" };
+    const platform = body.platform == null ? null : (body.platform as string);
+    return { action, token, postId, name, body: comment, slide, pin, platform, trap };
   }
 
   const decision = body.decision;
@@ -112,7 +130,27 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
   if (note === null) return { error: "bad_request", field: "note" };
   // "Ask for changes" needs a comment saying what.
   if (decision === "changes" && !note) return { error: "bad_request", field: "note" };
-  return { action, token, postId, name, decision, note, slide, pin, trap };
+  const platform = body.platform;
+  if (platform !== "all" && !isPlatform(platform))
+    return { error: "bad_request", field: "platform" };
+  // "Approve all" only approves: asking for changes is about the platform being looked at.
+  if (platform === "all" && decision === "changes")
+    return { error: "bad_request", field: "decision" };
+  const seen = cleanSeen(body.seen);
+  if (!seen) return { error: "bad_request", field: "seen" };
+  return { action, token, postId, name, decision, note, slide, pin, platform, seen, trap };
+}
+
+/** { instagram: "2026-12-14T10:00:00.123+00:00", … }: platform names to timestamps, nothing else. */
+export function cleanSeen(v: unknown): Record<string, string> | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, t] of Object.entries(v as Record<string, unknown>)) {
+    if (!isPlatform(k) || typeof t !== "string" || t.length > 40 || Number.isNaN(Date.parse(t)))
+      return null;
+    out[k] = t;
+  }
+  return out;
 }
 
 export type LinkRow = {
@@ -194,6 +232,7 @@ export type VersionRow = {
   decided_at: string | null;
   changed_after_approval: boolean;
   position: number;
+  updated_at: string;
 };
 
 const ORDER = ["instagram", "facebook", "x", "linkedin", "tiktok"];
@@ -239,5 +278,14 @@ export function postFromVersions(versions: readonly VersionRow[]) {
     changed_after_approval: sorted.some(
       (v) => v.changed_after_approval && v.status === "to_review",
     ),
+    // Round B2: each version's decision, for the status dots and "Approve Instagram".
+    versions: sorted.map((v) => ({
+      platform: v.platform,
+      status: v.status,
+      decided_by_name: v.decided_by_name,
+      decided_at: v.decided_at,
+      changed_after_approval: v.changed_after_approval,
+      updated_at: v.updated_at,
+    })),
   };
 }

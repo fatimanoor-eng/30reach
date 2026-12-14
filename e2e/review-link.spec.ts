@@ -8,6 +8,12 @@ import {
 } from "@playwright/test";
 import { deflateSync } from "node:zlib";
 import {
+  decideTargets,
+  staleVersions,
+  type VersionStatus,
+} from "../supabase/functions/_shared/review-versions";
+import { postFromVersions } from "../supabase/functions/review-public/logic";
+import {
   noSidewaysScroll,
   ready,
   signInAs,
@@ -70,11 +76,12 @@ const post = (id: string, title: string, goesLive: string, rgb: string, over: Ro
 
 const freshDb = (): Db => ({
   links: [link()],
+  // Stored as the database keeps them: a row per version (storedPost), each with its own status.
   posts: [
     post("p-1", "Hunger was never the problem", "2026-12-14T17:00:00.000Z", "blue"),
     post("p-2", "Small steps", "2026-12-16T17:00:00.000Z", "green"),
     post("p-3", "Walk it off", "2026-12-18T17:00:00.000Z", "red"),
-  ],
+  ].map(storedPost),
   comments: [],
   reads: [],
   calls: [],
@@ -98,7 +105,15 @@ async function stubMedia(target: Page | BrowserContext) {
   );
 }
 
-/** The client's side: everything goes through review-public (load / comment / decide). */
+/** A stored version's status in the stub, as the function keeps it (review_versions rows). */
+type VersionRow = Row & { platform: string; status: VersionStatus; updated_at: string };
+const versionsOf = (p: Row) => p.versions as VersionRow[];
+
+/**
+ * The client's side: everything goes through review-public (load / comment / decide). Round B2: the posts are
+ * stored as the database keeps them (storedPost: one row per version), and the answers are built and checked with
+ * the function's own rules (postFromVersions, decideTargets, staleVersions), so the stub can't drift from them.
+ */
 async function stubPublic(target: BrowserContext, db: Db) {
   await stubMedia(target);
   await target.route("**/functions/v1/review-public", (r) => {
@@ -108,6 +123,14 @@ async function stubPublic(target: BrowserContext, db: Db) {
     const ended = !l || l.revoked_at != null || Date.parse(String(l.expires_at)) <= Date.now();
     if (ended) return r.fulfill(json({ error: "link_ended" }, 404));
     const onLink = db.posts.filter((p) => p.review_link_id === l.id && p.status === "in_review");
+    const publicMedia = (list: Row[], key: string) =>
+      list.map((m, i) => ({
+        key: `${key}:${i}`,
+        type: m.type,
+        width: m.width,
+        height: m.height,
+        url: `${MEDIA}/${m.path}`,
+      }));
 
     if (body.action === "load") {
       // Round A: the first load records the open (a team preview doesn't; the stub trusts the flag).
@@ -121,21 +144,36 @@ async function stubPublic(target: BrowserContext, db: Db) {
           link: { name: l.name, expires_at: l.expires_at },
           client: {
             name: "OBU Health",
-            handles: { instagram: "obuhealth", facebook: "OBU Health" },
+            handles: { instagram: "obuhealth", facebook: "OBU Health", linkedin: "OBU Health" },
             logo: null,
             website: "obuhealth.com",
           },
-          posts: onLink.map((p) => ({
-            ...p,
-            media: (p.media as Row[]).map((m, i) => ({
-              key: `${p.id}:${i}`,
-              type: m.type,
-              width: m.width,
-              height: m.height,
-              url: `${MEDIA}/${m.path}`,
-            })),
-            comments: db.comments.filter((c) => c.post_id === p.id),
-          })),
+          posts: onLink.map((p) => {
+            const { own, thread, ...fromVersions } = postFromVersions(
+              versionsOf(p) as unknown as Parameters<typeof postFromVersions>[0],
+            );
+            return {
+              id: p.id,
+              title: p.title,
+              caption: p.caption,
+              media: publicMedia(p.media as Row[], String(p.id)),
+              goes_live_at: p.goes_live_at,
+              kind: p.kind ?? "post",
+              profile_part: p.profile_part ?? null,
+              ...fromVersions,
+              thread: thread.map((part, n) => ({
+                text: part.text,
+                media: publicMedia(part.media as unknown as Row[], `${p.id}:t${n}`),
+              })),
+              own_media: Object.fromEntries(
+                own.map((o) => [
+                  o.platform,
+                  publicMedia(o.media as unknown as Row[], `${p.id}:${o.platform}`),
+                ]),
+              ),
+              comments: db.comments.filter((c) => c.post_id === p.id),
+            };
+          }),
         }),
       );
     }
@@ -143,7 +181,9 @@ async function stubPublic(target: BrowserContext, db: Db) {
     const p = onLink.find((x) => x.id === body.post_id);
     if (!p) return r.fulfill(json({ error: "post_not_found" }, 404));
     if (body.website) return r.fulfill(json({ comment: null, post: null }));
-    const addComment = (text: string) => {
+    const versions = versionsOf(p);
+    const has = (platform: unknown) => versions.some((v) => v.platform === platform);
+    const addComment = (text: string, platform: unknown) => {
       const c = {
         id: `c-${db.comments.length + 1}`,
         post_id: p.id,
@@ -153,6 +193,8 @@ async function stubPublic(target: BrowserContext, db: Db) {
         slide: body.slide ?? 0,
         pin_x: body.pin_x ?? null,
         pin_y: body.pin_y ?? null,
+        // A platform the post doesn't have is saved as the whole post's note (as the function does).
+        platform: has(platform) ? platform : null,
         resolved_at: null,
         created_at: new Date().toISOString(),
       };
@@ -160,23 +202,39 @@ async function stubPublic(target: BrowserContext, db: Db) {
       return c;
     };
     if (body.action === "comment")
-      return r.fulfill(json({ comment: addComment(String(body.body)) }));
-    Object.assign(p, {
-      client_status: body.decision,
-      decided_by_name: body.name,
-      decided_at: new Date().toISOString(),
-      changed_after_approval: false,
-    });
+      return r.fulfill(json({ comment: addComment(String(body.body), body.platform) }));
+
+    const decision = body.decision as "approved" | "changes";
+    const targets = decideTargets(versions, String(body.platform), decision);
+    if ("error" in targets)
+      return r.fulfill(json({ error: "bad_request", field: targets.error }, 400));
+    if (
+      staleVersions(versions, targets.platforms, (body.seen ?? {}) as Record<string, string>).length
+    )
+      return r.fulfill(json({ error: "stale" }, 409));
+    const at = new Date().toISOString();
+    for (const v of versions)
+      if (targets.platforms.includes(v.platform))
+        Object.assign(v, {
+          status: decision,
+          decided_by_name: body.name,
+          decided_at: at,
+          changed_after_approval: false,
+          updated_at: at,
+        });
     const note = String(body.note ?? "").trim();
+    const comment = note ? addComment(note, body.platform === "all" ? null : body.platform) : null;
+    const {
+      client_status,
+      decided_by_name,
+      decided_at,
+      changed_after_approval,
+      versions: now,
+    } = postFromVersions(versions as unknown as Parameters<typeof postFromVersions>[0]);
     return r.fulfill(
       json({
-        post: {
-          client_status: p.client_status,
-          decided_by_name: p.decided_by_name,
-          decided_at: p.decided_at,
-          changed_after_approval: false,
-        },
-        comment: note ? addComment(note) : null,
+        post: { client_status, decided_by_name, decided_at, changed_after_approval, versions: now },
+        comment,
       }),
     );
   });
@@ -329,7 +387,7 @@ test.describe("Review link (client)", () => {
     // "Ask for changes" needs words first.
     await expect(first.getByRole("button", { name: "Ask for changes" })).toBeDisabled();
     await expect(
-      first.getByText("To ask for changes, write what should change first."),
+      first.getByText("To ask for changes on Instagram, write what should change first."),
     ).toBeVisible();
 
     // Click on the media to pin a note, write it, send: the name is asked once.
@@ -362,9 +420,10 @@ test.describe("Review link (client)", () => {
     expect(Number(call.pin_y)).toBeCloseTo(50, 0);
     expect(call.website).toBe("");
 
-    // Approve: a toast, then on to the next post still waiting.
-    await first.getByRole("button", { name: /^Approve( this post)?$/ }).click();
-    await expect(client.getByText("Approved. On to the next one.")).toBeVisible();
+    // Round B2: "Approve Instagram" is for the tab on screen; "or approve all 2 platforms at once" does both.
+    await expect(first.getByRole("button", { name: "Approve Instagram" })).toBeVisible();
+    await first.getByRole("button", { name: "approve all 2 platforms at once" }).click();
+    await expect(client.getByText("Every platform approved. On to the next one.")).toBeVisible();
     if (isWide(client)) {
       await expect(
         client
@@ -379,18 +438,33 @@ test.describe("Review link (client)", () => {
         "1",
       );
     } else {
-      await expect(first.getByRole("button", { name: "Approved", exact: true })).toBeDisabled();
+      await expect(
+        first.getByRole("button", { name: "Instagram approved", exact: true }),
+      ).toBeDisabled();
       await expect(client.getByRole("region", { name: "Small steps" })).toBeInViewport();
     }
-    expect(db.posts[0]).toMatchObject({ client_status: "approved", decided_by_name: "Dana" });
+    expect(versionsOf(db.posts[0]).map((v) => [v.platform, v.status, v.decided_by_name])).toEqual([
+      ["instagram", "approved", "Dana"],
+      ["facebook", "approved", "Dana"],
+    ]);
 
-    // Asking for changes on the next one sends the note with it; no second name prompt.
+    // Asking for changes on the next one is for its Instagram, with the note; then on to its Facebook. No second
+    // name prompt.
     const second = postArea(client, "Small steps");
     await second.getByLabel("Leave a comment").fill("Swap the photo for a warmer one");
     await second.getByRole("button", { name: "Ask for changes" }).click();
-    await expect(client.getByText("Changes asked. On to the next one.")).toBeVisible();
+    await expect(client.getByText("Changes asked on Instagram. On to Facebook.")).toBeVisible();
     await expect(dialog).toBeHidden();
-    expect(db.posts[1]).toMatchObject({ client_status: "changes", decided_by_name: "Dana" });
+    await expect(second.getByRole("radio", { name: "Facebook, to review" })).toBeChecked();
+    await expect(second.getByRole("radio", { name: "Instagram, changes asked" })).toBeVisible();
+    expect(versionsOf(db.posts[1]).map((v) => [v.platform, v.status])).toEqual([
+      ["instagram", "changes"],
+      ["facebook", "to_review"],
+    ]);
+    expect(db.comments.at(-1)).toMatchObject({
+      body: "Swap the photo for a warmer one",
+      platform: "instagram",
+    });
 
     // Team: the link's cards show the client's answers and what's new. They opened it before giving a name.
     await page.reload();
@@ -409,7 +483,11 @@ test.describe("Review link (client)", () => {
     await page.getByRole("link", { name: "Hunger was never the problem" }).click();
     const feedback = page.getByRole("region", { name: "Feedback" });
     await expect(feedback.getByTestId("client-status")).toHaveText("Approved");
-    await expect(feedback.getByText(/Approved by Dana/)).toBeVisible();
+    // One decision per platform.
+    const decisions = feedback.getByTestId("version-decision");
+    await expect(decisions).toHaveCount(2);
+    await expect(decisions.nth(0)).toContainText(/Instagram\s*Approved by Dana/);
+    await expect(decisions.nth(1)).toContainText(/Facebook\s*Approved by Dana/);
     await expect(feedback.getByRole("button", { name: "Pin 1", exact: true })).toBeVisible();
     await expect(feedback.getByTestId("comment")).toContainText("Can the headline be bigger here?");
     await expect.poll(() => db.reads.map((r) => r.post_id)).toContain("p-1");
@@ -444,6 +522,123 @@ test.describe("Review link (client)", () => {
     await expect(again.getByRole("list", { name: "Resolved comments" })).toContainText(
       "Can the headline be bigger here?",
     );
+    await client.context().close();
+  });
+
+  // Round B2: a decision is for the version the client saw. A team save in between → "have another look".
+  test("the team changes Facebook while the client looks: deciding asks for another look", async ({
+    browser,
+  }, info) => {
+    const db = freshDb();
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    const first = postArea(client, "Hunger was never the problem");
+    await first.getByRole("radio", { name: "Facebook, to review" }).click();
+    await expect(first.getByRole("button", { name: "Approve Facebook" })).toBeVisible();
+    if (isWide(client))
+      await expect(first.getByRole("heading", { name: /Feedback · Facebook/ })).toBeVisible();
+
+    // The team saves a new Facebook caption (the database moves its updated_at).
+    const facebook = versionsOf(db.posts[0]).find((v) => v.platform === "facebook")!;
+    Object.assign(facebook, {
+      caption: "A new Facebook caption",
+      updated_at: new Date().toISOString(),
+    });
+
+    await first.getByRole("button", { name: "Approve Facebook" }).click();
+    const dialog = client.getByRole("dialog", { name: "What’s your name?" });
+    if (await dialog.isVisible()) {
+      await dialog.getByLabel("Your name").fill("Dana");
+      await dialog.getByRole("button", { name: "Continue" }).click();
+    }
+    await expect(
+      client.getByText("This post just changed. Have another look before you decide."),
+    ).toBeVisible();
+    expect(facebook.status).toBe("to_review");
+    // The page has the new version now: deciding again goes through.
+    await expect(first.getByText("A new Facebook caption").first()).toBeVisible();
+    await first.getByRole("button", { name: "Approve Facebook" }).click();
+    await expect(client.getByText("Facebook approved. On to Instagram.")).toBeVisible();
+    expect(facebook).toMatchObject({ status: "approved", decided_by_name: "Dana" });
+    expect(versionsOf(db.posts[0]).find((v) => v.platform === "instagram")!.status).toBe(
+      "to_review",
+    );
+    await client.context().close();
+  });
+
+  // Round B2 (Figma 23e): a profile setup item, on the platform's page; approving it says which part.
+  test("a LinkedIn banner: the page view, then Approve the banner", async ({ browser }, info) => {
+    const db = freshDb();
+    db.posts.push({
+      id: "p-4",
+      client_id: CLIENT,
+      review_link_id: "link-4",
+      title: null,
+      caption: "",
+      media: [{ path: `${CLIENT}/p-4/blue.png`, type: "image", width: 1128, height: 191 }],
+      goes_live_at: null,
+      status: "in_review",
+      kind: "profile",
+      profile_part: "banner",
+      created_at: "2026-12-09T12:00:00Z",
+      updated_at: "2026-12-09T12:00:00Z",
+      versions: [
+        {
+          platform: "linkedin",
+          format: "profile",
+          caption: null,
+          media: null,
+          poll: null,
+          thread: [],
+          link: null,
+          status: "to_review",
+          decided_by_name: null,
+          decided_at: null,
+          changed_after_approval: false,
+          position: 3,
+          updated_at: "2026-12-09T12:00:00Z",
+        },
+      ],
+    });
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    if (isWide(client))
+      await client
+        .getByRole("navigation", { name: "Posts" })
+        .getByRole("button", { name: /LinkedIn banner/ })
+        .click();
+    const item = postArea(client, "LinkedIn banner");
+    await expect(item.getByText("Profile setup · LinkedIn").first()).toBeVisible();
+    await expect(item.getByTestId("new-part")).toBeVisible();
+    // One platform: no tabs, no "approve all".
+    await expect(item.getByRole("radio", { name: /LinkedIn,/ })).toHaveCount(0);
+    await expect(item.getByRole("button", { name: /approve all/ })).toHaveCount(0);
+    await expect(item.getByRole("button", { name: "Approve the banner" })).toBeVisible();
+    if (isWide(client)) {
+      await expect(item.getByRole("radio", { name: "Desktop" })).toBeChecked();
+      await expect(client).toHaveScreenshot("client-profile.png");
+      await item.getByRole("radio", { name: "Phone" }).click();
+      await expect(item.getByRole("figure", { name: "LinkedIn page, on a phone" })).toBeVisible();
+    } else {
+      await item.scrollIntoViewIfNeeded();
+      await noSidewaysScroll(client);
+      if (isPhone(client)) await tapTargetsOk(client);
+      await expect(item).toHaveScreenshot("client-profile.png");
+    }
+
+    await item.getByRole("button", { name: "Approve the banner" }).click();
+    const dialog = client.getByRole("dialog", { name: "What’s your name?" });
+    await dialog.getByLabel("Your name").fill("Dana");
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(client.getByText("Approved. On to the next one.")).toBeVisible();
+    expect(versionsOf(db.posts[3])[0]).toMatchObject({
+      status: "approved",
+      decided_by_name: "Dana",
+    });
+    expect(db.calls.find((c) => c.action === "decide")).toMatchObject({
+      platform: "linkedin",
+      decision: "approved",
+    });
     await client.context().close();
   });
 

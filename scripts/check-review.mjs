@@ -15,6 +15,11 @@
  * and versions on the first client, runs the edits, and deletes everything it made, also when a check fails:
  *
  *   SUPABASE_SERVICE_ROLE_KEY=… node --env-file=.env.local scripts/check-review.mjs
+ *
+ * Round B2 (14 Dec 2026): with the service role it also checks the profile setup rules
+ * (20261227180000_review_profile.sql): no date and at most one image on a profile item, no media on a bio, no banner
+ * on Instagram or TikTok, one platform and the 'profile' format only on profile items, a change of part sends the
+ * version back to "To review", and a comment's platform is one of the five. Same clean-up as above.
  */
 
 const URL_ = process.env.VITE_SUPABASE_URL;
@@ -196,6 +201,8 @@ if (!SERVICE) {
 } else {
   console.log("\nVersions go back to “To review” (service role, throwaway rows):\n");
   await checkTriggers();
+  console.log("\nProfile setup items and comment platforms (service role, throwaway rows):\n");
+  await checkProfile();
 }
 
 async function admin(method, path, body, prefer = "return=representation") {
@@ -214,7 +221,10 @@ async function admin(method, path, body, prefer = "return=representation") {
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok)
-    throw new Error(`${method} ${path.split("?")[0]}: HTTP ${res.status} ${short(data)}`);
+    // The message first: it names the constraint or the trigger's error (details can be the whole row).
+    throw new Error(
+      `${method} ${path.split("?")[0]}: HTTP ${res.status} ${data?.message ?? short(data)}`,
+    );
   return data;
 }
 
@@ -368,10 +378,172 @@ async function checkTriggers() {
   }
 }
 
+async function checkProfile() {
+  const img = (n, type = "image") => ({ path: `check/${n}.jpg`, type, width: 1128, height: 191 });
+  const linkId = crypto.randomUUID();
+  const made = [];
+  let linkMade = false;
+  /** The write must be refused, with this error in the answer. */
+  const refusedWith = async (label, write, want) => {
+    try {
+      await write();
+      report(false, label, "ACCEPTED — the database should have refused it");
+    } catch (e) {
+      const ok = e.message.includes(want);
+      report(ok, label, ok ? `refused (${want})` : e.message);
+    }
+  };
+  const accepted = async (label, write) => {
+    try {
+      await write();
+      report(true, label, "accepted");
+    } catch (e) {
+      report(false, label, e.message);
+    }
+  };
+  try {
+    const [client] = await admin("GET", "clients?select=id&order=created_at&limit=1");
+    if (!client) return report("warn", "profile items", "skipped — no client to attach to");
+    await admin("POST", "review_links", {
+      id: linkId,
+      client_id: client.id,
+      name: `check-review B2 ${new Date().toISOString()}`,
+    });
+    linkMade = true;
+    const newPost = (over) => {
+      const id = crypto.randomUUID();
+      made.push(id);
+      return admin("POST", "review_posts", {
+        id,
+        client_id: client.id,
+        review_link_id: linkId,
+        caption: "",
+        media: [],
+        goes_live_at: null,
+        kind: "profile",
+        profile_part: "banner",
+        ...over,
+      }).then(() => id);
+    };
+    const version = (postId, platform, format = "profile") =>
+      admin("POST", "review_versions", { post_id: postId, platform, format, position: 0 });
+
+    await refusedWith(
+      "profile item with a date",
+      () => newPost({ media: [img(1)], goes_live_at: "2026-12-28T17:00:00Z" }),
+      "review_posts_profile_content_check",
+    );
+    await refusedWith(
+      "profile item with 2 images",
+      () => newPost({ media: [img(1), img(2)] }),
+      "review_posts_profile_content_check",
+    );
+    await refusedWith(
+      "profile item with a video",
+      () => newPost({ media: [img(1, "video")] }),
+      "review_posts_profile_content_check",
+    );
+    await refusedWith(
+      "bio with an image",
+      () => newPost({ profile_part: "bio", caption: "Hi", media: [img(1)] }),
+      "review_posts_profile_content_check",
+    );
+    await refusedWith(
+      "post with a profile part",
+      () => newPost({ kind: "post", profile_part: "banner" }),
+      "review_posts_kind_profile_part_check",
+    );
+
+    const banner = await newPost({ media: [img(1)] });
+    report(true, "LinkedIn banner item", "accepted (no date, one image)");
+    await refusedWith(
+      "banner on Instagram",
+      () => version(banner, "instagram"),
+      "profile_part_platform",
+    );
+    await refusedWith(
+      "profile item, post format",
+      () => version(banner, "linkedin", "images"),
+      "profile_format",
+    );
+    await accepted("LinkedIn version", () => version(banner, "linkedin"));
+    await refusedWith(
+      "a second platform",
+      () => version(banner, "facebook"),
+      "profile_one_platform",
+    );
+
+    // A change of part sends the approved version back, marked "changed after approval".
+    await admin("PATCH", `review_versions?post_id=eq.${banner}`, { status: "approved" });
+    await admin("PATCH", `review_posts?id=eq.${banner}`, { profile_part: "avatar" });
+    const [after] = await admin(
+      "GET",
+      `review_versions?post_id=eq.${banner}&select=status,changed_after_approval`,
+    );
+    report(
+      after?.status === "to_review" && after.changed_after_approval === true,
+      "part changed: back to To review",
+      `status ${after?.status}, changed_after_approval ${after?.changed_after_approval}`,
+    );
+
+    const avatar = await newPost({ profile_part: "avatar", media: [img(2)] });
+    await accepted("Instagram profile picture", () => version(avatar, "instagram"));
+    await refusedWith(
+      "Instagram picture → banner",
+      () => admin("PATCH", `review_posts?id=eq.${avatar}`, { profile_part: "banner" }),
+      "profile_part_platform",
+    );
+
+    const post = await newPost({ kind: "post", profile_part: null, caption: "A post" });
+    await refusedWith(
+      "post with the profile format",
+      () => version(post, "instagram"),
+      "profile_format",
+    );
+
+    const comment = (platform) =>
+      admin("POST", "review_comments", {
+        post_id: post,
+        author_name: "Check",
+        author_kind: "team",
+        body: "check-review",
+        platform,
+      });
+    await refusedWith(
+      "comment on 'myspace'",
+      () => comment("myspace"),
+      "review_comments_platform_check",
+    );
+    await accepted("comment on Instagram", () => comment("instagram"));
+    await accepted("comment on the whole post", () => comment(null));
+  } catch (err) {
+    report(false, "profile items", err.message);
+  } finally {
+    // Versions and comments go with their post; the link last.
+    await Promise.allSettled(
+      made.map((id) => admin("DELETE", `review_posts?id=eq.${id}`, undefined, "return=minimal")),
+    );
+    if (linkMade)
+      await admin("DELETE", `review_links?id=eq.${linkId}`, undefined, "return=minimal").catch(
+        (e) => report(false, "clean up", `${e.message} — delete review_links ${linkId} by hand`),
+      );
+    const left = made.length
+      ? await admin("GET", `review_posts?id=in.(${made.join(",")})&select=id`).catch(() => null)
+      : [];
+    report(
+      Array.isArray(left) && left.length === 0,
+      "clean up",
+      Array.isArray(left) && left.length === 0
+        ? "throwaway link, items, versions and comments deleted"
+        : `delete review_links ${linkId} and its posts by hand`,
+    );
+  }
+}
+
 console.log(
   failures
     ? `\n✗ ${failures} check(s) failed.`
     : "\n✓ Review is closed to anonymous requests" +
-        (SERVICE ? ", and the triggers match versionsReset." : "."),
+        (SERVICE ? ", the triggers match versionsReset, and profile items follow the rules." : "."),
 );
 process.exit(failures ? 1 : 0);

@@ -4,7 +4,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { callFunction } from "../../../lib/pulls/api";
+import type { VersionStatus } from "../../../../supabase/functions/_shared/review-versions";
 import type { PreviewMedia } from "../identity";
+import type { PostKind, ProfilePart } from "../profile-rules";
 import type { Captions, Formats, LinkCard, Poll } from "../review-formats";
 import type { ReviewPlatform } from "../review-rules";
 import type { ClientStatus } from "../review-share";
@@ -18,8 +20,21 @@ export type PublicComment = {
   slide: number;
   pin_x: number | null;
   pin_y: number | null;
+  /** Round B2: the platform tab it was left on (null: older notes, on the whole post). */
+  platform?: ReviewPlatform | null;
   resolved_at: string | null;
   created_at: string;
+};
+
+/** Round B2: one platform's decision (23d's status dots, "Approve Instagram"). */
+export type PublicVersion = {
+  platform: ReviewPlatform;
+  status: VersionStatus;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  changed_after_approval: boolean;
+  /** Sent back with a decision: if it changed since, the page looks again (409 stale). */
+  updated_at: string;
 };
 
 export type PublicPost = {
@@ -40,6 +55,10 @@ export type PublicPost = {
   decided_by_name: string | null;
   decided_at: string | null;
   changed_after_approval: boolean;
+  /** Round B2: a post, or a profile setup item (one platform, one part). */
+  kind?: PostKind;
+  profile_part?: ProfilePart | null;
+  versions: PublicVersion[];
   comments: PublicComment[];
 };
 
@@ -64,6 +83,13 @@ export class LinkEnded extends Error {
 /** What went wrong, in words the client can act on. */
 export class PublicError extends Error {}
 
+/** Round B2: the team changed the post (or it was decided elsewhere) since the page loaded. */
+export class Stale extends PublicError {
+  constructor() {
+    super("This post just changed. Have another look before you decide.");
+  }
+}
+
 const REFRESH_MS = 50 * 60_000;
 export const publicKey = (token: string) => ["review_public", token] as const;
 
@@ -81,6 +107,7 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
   if (code === "link_ended") throw new LinkEnded();
   if (code === "slow_down")
     throw new PublicError("That’s a lot of comments at once. Wait a minute, then send it again.");
+  if (code === "stale") throw new Stale();
   if (code === "post_not_found")
     throw new PublicError("This post isn’t on the link any more. Reload the page.");
   if (res.status === 0) throw new PublicError("Couldn’t reach the server. Check the connection.");
@@ -110,7 +137,11 @@ export function usePublicReview(
       });
       return {
         ...data,
-        posts: data.posts.map((p) => ({ ...p, comments: p.comments.map(tidy) })),
+        posts: data.posts.map((p) => ({
+          ...p,
+          versions: p.versions ?? [],
+          comments: p.comments.map(tidy),
+        })),
       };
     },
     // Signed URLs last an hour: load again before they run out (quietly; the page keeps what it shows).
@@ -142,6 +173,8 @@ export function useComment(token: string) {
       name: string;
       body: string;
       spot: Spot;
+      /** The platform tab it's left on. */
+      platform: ReviewPlatform | null;
       website: string;
     }) => {
       const res = await call<{ comment: PublicComment | null }>({
@@ -151,6 +184,7 @@ export function useComment(token: string) {
         name: v.name,
         body: v.body,
         website: v.website,
+        ...(v.platform ? { platform: v.platform } : {}),
         ...pinFields(v.spot),
       });
       return { postId: v.postId, comment: res.comment ? tidy(res.comment) : null };
@@ -161,34 +195,43 @@ export function useComment(token: string) {
   });
 }
 
+/**
+ * Round B2: decide on one platform's version, or approve all of them. `seen` comes from the versions on screen
+ * (their updated_at): if one changed since, the function answers "stale" and the page loads again.
+ */
 export function useDecide(token: string) {
   const patch = usePatchPost(token);
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (v: {
-      postId: string;
+      post: PublicPost;
       name: string;
       decision: "approved" | "changes";
+      platform: ReviewPlatform | "all";
       note: string;
       spot: Spot;
       website: string;
     }) => {
+      const seen = Object.fromEntries(v.post.versions.map((x) => [x.platform, x.updated_at]));
       const res = await call<{
         post: Pick<
           PublicPost,
-          "client_status" | "decided_by_name" | "decided_at" | "changed_after_approval"
+          "client_status" | "decided_by_name" | "decided_at" | "changed_after_approval" | "versions"
         > | null;
         comment: PublicComment | null;
       }>({
         action: "decide",
         token,
-        post_id: v.postId,
+        post_id: v.post.id,
         name: v.name,
         decision: v.decision,
+        platform: v.platform,
+        seen,
         note: v.note,
         website: v.website,
         ...pinFields(v.spot),
       });
-      return { postId: v.postId, ...res };
+      return { postId: v.post.id, ...res };
     },
     onSuccess: ({ postId, post, comment }) =>
       patch(postId, (p) => ({
@@ -196,5 +239,10 @@ export function useDecide(token: string) {
         ...(post ?? {}),
         comments: comment ? [...p.comments, tidy(comment)] : p.comments,
       })),
+    // Stale: what's on screen is out of date; show the team's latest before the client decides again.
+    onError: (error) => {
+      if (error instanceof Stale)
+        void queryClient.invalidateQueries({ queryKey: publicKey(token) });
+    },
   });
 }

@@ -6,6 +6,8 @@
 //   centred at ~560 px on a tablet.
 // The client's name is asked once (the first comment or decision) and kept in this browser. Media are signed
 // URLs that last an hour: the page loads again every 50 minutes, and at once when a file fails to load.
+// Round B2 (14 Dec 2026): decisions are per platform; after one, the page goes to the post's next platform still to
+// review, else the next post. Profile setup items ("Profile setup · LinkedIn") sit in the list with the posts.
 import { Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
@@ -22,17 +24,18 @@ import { initialsFor } from "../../../lib/auth/domain";
 import { MQ_DESKTOP_UP, useMediaQuery } from "../../../lib/useMediaQuery";
 import { type IdentityFor, IdentityContext, identityFrom, type PreviewMedia } from "../identity";
 import { PLATFORM_LOGO } from "../PlatformChips";
-import { REVIEW_PLATFORM_NAME } from "../review-rules";
+import { profileLine } from "../profile-rules";
+import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "../review-rules";
 import {
   approvedProgress,
   cleanName,
   NAME_KEY,
-  nextWaiting,
   postsLine,
   postTitle,
   validUntil,
   weekdayDay,
 } from "../review-share";
+import { decidedToast, type NextStep, nextStep, withDecision } from "./decide-rules";
 import { MediaView } from "../PhoneFrame";
 import { PostReview, StatusPill } from "./PostReview";
 import { LinkEnded, type PublicPost, type PublicReview, usePublicReview } from "./public-api";
@@ -126,23 +129,29 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
     [name],
   );
 
+  // The profile grid shows the link's other posts (not its profile setup items).
   const others = (post: PublicPost): PreviewMedia[] =>
-    posts.filter((p) => p.id !== post.id && p.media[0]).map((p) => ({ ...p.media[0], key: p.id }));
+    posts
+      .filter((p) => p.id !== post.id && p.kind !== "profile" && p.media[0])
+      .map((p) => ({ ...p.media[0], key: p.id }));
 
-  const onDecided = (post: PublicPost, decision: "approved" | "changes") => {
-    // The cache already has the new status; find the next one still waiting from the fresh list.
-    const fresh = posts.map((p) =>
-      p.id === post.id ? { ...p, client_status: decision as PublicPost["client_status"] } : p,
-    );
-    const next = nextWaiting(fresh, post.id);
+  const onDecided = (
+    post: PublicPost,
+    decided: ReviewPlatform | "all",
+    decision: "approved" | "changes",
+  ): NextStep => {
+    const fresh = posts.map((p) => (p.id === post.id ? withDecision(p, decided, decision) : p));
+    const next = nextStep(fresh, post.id, decided);
     toast.show({
-      title:
-        decision === "approved"
-          ? `Approved${next ? ". On to the next one." : ". That’s every post."}`
-          : `Changes asked${next ? ". On to the next one." : "."}`,
+      title: decidedToast(
+        decision,
+        decided,
+        next,
+        post.platforms.length === 1 || post.kind === "profile",
+      ),
       pose: "success",
     });
-    if (!next) return;
+    if (next?.to !== "post") return next;
     if (wide) setSelected(next.id);
     else
       requestAnimationFrame(() =>
@@ -153,6 +162,7 @@ function Loaded({ token, data }: { token: string; data: PublicReview }) {
           block: "start",
         }),
       );
+    return next;
   };
 
   const header = (
@@ -407,8 +417,12 @@ function PostRow({
         {cover && cover.type !== "pdf" && <MediaView media={cover} className="size-full" />}
       </span>
       <span className="min-w-0 flex-1">
-        {post.goes_live_at && (
-          <span className="block text-small text-muted">{weekdayDay(post.goes_live_at)}</span>
+        {post.kind === "profile" ? (
+          <span className="block text-small text-muted">{profileLine(post.platforms[0])}</span>
+        ) : (
+          post.goes_live_at && (
+            <span className="block text-small text-muted">{weekdayDay(post.goes_live_at)}</span>
+          )
         )}
         <span className="mt-0.5 line-clamp-2 block text-body-sm font-medium">
           {postTitle(post)}

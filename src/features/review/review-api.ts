@@ -7,6 +7,8 @@
 // with its format, own caption / media (null = the main ones), poll, thread, link and the client's decision. A post
 // and its versions are saved together by save_review_post(). The post's platforms, formats, captions and status
 // are worked out from its versions (withVersions), so the screens that only show them didn't change.
+// Round B2 (14 Dec, 20261227180000_review_profile.sql): profile setup items (kind "profile": one platform, one part,
+// format "profile", no date) and the platform a comment was left on.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import {
@@ -14,6 +16,7 @@ import {
   postStatus,
   type VersionStatus,
 } from "../../../supabase/functions/_shared/review-versions";
+import type { PostKind, ProfilePart } from "./profile-rules";
 import type { Captions, FormatId, Formats, LinkCard, Poll, ThreadPart } from "./review-formats";
 import type { ClientStatus } from "./review-share";
 import { type ReviewMedia, REVIEW_PLATFORMS, type ReviewPlatform } from "./review-rules";
@@ -42,7 +45,8 @@ export type { ClientStatus, VersionStatus };
 /** One platform's version of a post (Round B1). */
 export type ReviewVersion = {
   platform: ReviewPlatform;
-  format: FormatId;
+  /** "profile" for a profile setup item's one version. */
+  format: FormatId | "profile";
   /** null = the main caption. */
   caption: string | null;
   /** null = the main media ("Main media"); a list = "Its own media". */
@@ -70,8 +74,8 @@ type PostRow = {
   status: ReviewStatus;
   /** Part 2: shown to the client in the list (empty = the caption's first line). */
   title: string | null;
-  kind: "post" | "profile";
-  profile_part: "banner" | "avatar" | "bio" | null;
+  kind: PostKind;
+  profile_part: ProfilePart | null;
   created_at: string;
   updated_at: string;
   versions: ReviewVersion[];
@@ -117,7 +121,7 @@ export function withVersions(row: PostRow): ReviewPost {
   const formats: Formats = {};
   const captions: Captions = {};
   for (const v of versions) {
-    formats[v.platform] = v.format;
+    if (v.format !== "profile") formats[v.platform] = v.format;
     if (v.caption !== null) captions[v.platform] = v.caption;
   }
   const decided = lastDecision(versions);
@@ -221,7 +225,15 @@ export type VersionDraft = Pick<
 
 export type PostDraft = Pick<
   ReviewPost,
-  "id" | "review_link_id" | "caption" | "media" | "goes_live_at" | "status" | "title"
+  | "id"
+  | "review_link_id"
+  | "caption"
+  | "media"
+  | "goes_live_at"
+  | "status"
+  | "title"
+  | "kind"
+  | "profile_part"
 > & { versions: VersionDraft[] };
 
 /**
@@ -441,11 +453,13 @@ export type ReviewComment = {
   slide: number;
   pin_x: number | null;
   pin_y: number | null;
+  /** Round B2: the platform it was left on (null: the whole post). */
+  platform: ReviewPlatform | null;
   resolved_at: string | null;
   created_at: string;
 };
 const COMMENT_COLUMNS =
-  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, resolved_at, created_at";
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, platform, resolved_at, created_at";
 
 export const reviewCommentsKey = (clientId: string | undefined) =>
   ["review_comments", clientId] as const;
@@ -476,7 +490,13 @@ export function useReviewComments(clientId: string | undefined) {
 export function useAddTeamComment(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (c: { post_id: string; author_name: string; body: string }) => {
+    mutationFn: async (c: {
+      post_id: string;
+      author_name: string;
+      body: string;
+      /** The platform the team is looking at (Round B2). */
+      platform: ReviewPlatform | null;
+    }) => {
       const { data, error } = await supabase
         .from("review_comments")
         .insert({ ...c, author_kind: "team" })

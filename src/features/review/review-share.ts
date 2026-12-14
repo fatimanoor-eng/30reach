@@ -1,19 +1,21 @@
 // Review Part 2 (Figma 22a / 22b / 22c, 11 Dec 2026): the rules for the client's review link and the team's
 // side of it: titles, statuses, progress, unread counts, pin numbers, the link's state, short times.
-import { etDay, etToIso, firstLine, isoToEt } from "./review-rules";
+import { itemTitle } from "./profile-rules";
+import { etDay, etToIso, isoToEt } from "./review-rules";
 
 export type ClientStatus = "waiting" | "approved" | "changes";
 
 export const TITLE_MAX = 80;
 
-/** The post's title, else its caption's first line cut at ~60 characters. */
-export function postTitle(post: { title: string | null; caption: string }): string {
-  const own = post.title?.trim();
-  return own || firstLine(post.caption, 60);
-}
+/**
+ * The post's title, else its caption's first line cut at ~60 characters. Round B2: a profile setup item without a
+ * title is "LinkedIn banner", "Instagram profile picture" (profile-rules.ts).
+ */
+export const postTitle = itemTitle;
 
 export const STATUS_LABEL: Record<ClientStatus, string> = {
-  waiting: "Waiting",
+  // Round B2 (23d): the client sees the same words as the team ("To review").
+  waiting: "To review",
   approved: "Approved",
   changes: "Changes asked",
 };

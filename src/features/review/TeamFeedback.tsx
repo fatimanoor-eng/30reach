@@ -1,6 +1,8 @@
 // Review page, Part 2 (11 Dec): the open post's Feedback, under the preview. What the client decided (or
 // "Changed after approval"), the post's media with the client's pins, the thread (resolve / reopen each
 // comment), and a reply from the team.
+// Round B2 (14 Dec): the client decides per platform, so it lists each platform's decision; the pins are the ones
+// left on the platform the preview shows (on its own media when it has some), and each comment says its platform.
 import { useState } from "react";
 import { Button } from "../../components/Button";
 import { useToast } from "../../components/toast-context";
@@ -14,7 +16,9 @@ import {
   useAddTeamComment,
   useResolveComment,
 } from "./review-api";
+import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 import { pinNumbers, shortAgo, STATUS_LABEL, STATUS_PILL } from "./review-share";
+import { VERSION_STATUS_DOT, VERSION_STATUS_LABEL } from "./version-rules";
 import { slidesOf } from "./views/shape";
 
 export function TeamFeedback({
@@ -22,12 +26,15 @@ export function TeamFeedback({
   post,
   comments,
   media,
+  platform,
 }: {
   clientId: string;
   post: ReviewPost;
   comments: ReviewComment[];
-  /** The saved post's media (the pins are on these). */
+  /** The saved media of the platform the preview shows (its own, else the main media): the pins are on these. */
   media: PreviewMedia[];
+  /** The platform the preview shows (null: none on yet). */
+  platform: ReviewPlatform | null;
 }) {
   const toast = useToast();
   const me = useCurrentUser();
@@ -36,8 +43,10 @@ export function TeamFeedback({
   const [text, setText] = useState("");
   const [slide, setSlide] = useState(0);
   const [active, setActive] = useState<string | null>(null);
-  const numbers = pinNumbers(comments);
-  const pins: MediaPin[] = comments
+  // Pins left on this platform (or on the whole post, older notes).
+  const here = comments.filter((c) => !c.platform || c.platform === platform);
+  const numbers = pinNumbers(here);
+  const pins: MediaPin[] = here
     .filter((c) => !c.resolved_at && c.pin_x != null && c.pin_y != null)
     .map((c) => ({ id: c.id, n: numbers.get(c.id)!, slide: c.slide, x: c.pin_x!, y: c.pin_y! }));
   const body = text.trim();
@@ -46,7 +55,12 @@ export function TeamFeedback({
   const send = () => {
     if (!body || reply.isPending) return;
     reply.mutate(
-      { post_id: post.id, author_name: me.name || "Breakthirty", body },
+      {
+        post_id: post.id,
+        author_name: me.name || "Breakthirty",
+        body,
+        platform: post.platforms.length > 1 ? platform : null,
+      },
       { onSuccess: () => setText(""), onError: fail },
     );
   };
@@ -67,9 +81,32 @@ export function TeamFeedback({
           {STATUS_LABEL[post.client_status]}
         </span>
       </div>
-      {post.changed_after_approval && post.client_status === "waiting" ? (
+      {post.versions.length > 1 ? (
+        <ul aria-label="Decisions" className="flex flex-col gap-1.5">
+          {post.versions.map((v) => (
+            <li
+              key={v.platform}
+              data-testid="version-decision"
+              className="flex flex-wrap items-center gap-x-2 text-small"
+            >
+              <span
+                aria-hidden="true"
+                className={`size-1.5 rounded-full ${VERSION_STATUS_DOT[v.status]}`}
+              />
+              <span className="font-medium">{REVIEW_PLATFORM_NAME[v.platform]}</span>
+              <span className="text-muted-strong">
+                {v.changed_after_approval && v.status === "to_review"
+                  ? "Changed after approval, to review again"
+                  : v.status !== "to_review" && v.decided_by_name
+                    ? `${VERSION_STATUS_LABEL[v.status]} by ${v.decided_by_name}${v.decided_at ? ` · ${shortAgo(v.decided_at)}` : ""}`
+                    : VERSION_STATUS_LABEL[v.status]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : post.changed_after_approval && post.client_status === "waiting" ? (
         <p className="rounded-control bg-tint-you px-3 py-2 text-small text-ink">
-          Changed after approval. The client sees it as waiting again.
+          Changed after approval. The client sees it as to review again.
         </p>
       ) : post.client_status !== "waiting" && post.decided_by_name ? (
         <p className="text-small text-muted-strong">
@@ -97,6 +134,7 @@ export function TeamFeedback({
 
       <FeedbackThread
         comments={comments}
+        platforms={post.versions.length > 1}
         pins={numbers}
         active={active}
         many={slidesOf(media).length > 1}

@@ -31,6 +31,8 @@ export type PostContent<M = unknown> = {
   caption: string;
   media: M[];
   goes_live_at: string | null;
+  /** Round B2: a profile item's part (banner / avatar / bio); null for posts. */
+  profile_part?: string | null;
 };
 
 /** What the client sees for a version: its own caption and media, else the post's main ones. */
@@ -103,6 +105,7 @@ export function versionsReset(
   const mediaChanged = !sameJson(before.post.media, after.post.media);
   const allChanged =
     (before.post.title ?? null) !== (after.post.title ?? null) ||
+    (before.post.profile_part ?? null) !== (after.post.profile_part ?? null) ||
     !sameInstant(before.post.goes_live_at, after.post.goes_live_at);
   const out: string[] = [];
   for (const old of before.versions) {
@@ -124,6 +127,44 @@ export function versionsReset(
 function sameInstant(a: string | null, b: string | null): boolean {
   if (!a || !b) return !a && !b;
   return Date.parse(a) === Date.parse(b);
+}
+
+// ───────────────────────────────────────────── Round B2 (14 Dec 2026): the client decides per platform
+
+/** The client's decision: one platform's version, or "all" (approving only: Fatima's answer 1, 14 Dec). */
+export type DecideTarget = string | "all";
+
+/**
+ * Which versions a decision changes, or an error: a platform the post doesn't have; "all" with "changes" (asking
+ * for changes is always about the platform being looked at). "all" = the versions not approved yet.
+ */
+export function decideTargets<V extends { platform: string; status: VersionStatus }>(
+  versions: readonly V[],
+  target: DecideTarget,
+  decision: "approved" | "changes",
+): { platforms: string[] } | { error: "platform" | "decision" } {
+  if (target === "all") {
+    if (decision !== "approved") return { error: "decision" };
+    return { platforms: approveAll(versions) };
+  }
+  if (!versions.some((v) => v.platform === target)) return { error: "platform" };
+  return { platforms: [target] };
+}
+
+/**
+ * The versions that changed since the client loaded the page: `seen` is platform → the updated_at they saw. A
+ * missing or different time is stale (the team edited it, or another decision came in), so the client looks again
+ * instead of deciding on something they haven't seen.
+ */
+export function staleVersions<V extends { platform: string; updated_at: string }>(
+  versions: readonly V[],
+  platforms: readonly string[],
+  seen: Readonly<Record<string, string>>,
+): string[] {
+  return platforms.filter((p) => {
+    const v = versions.find((x) => x.platform === p);
+    return !v || !seen[p] || !sameInstant(seen[p], v.updated_at);
+  });
 }
 
 /** "Approve all": the versions it changes (the ones not approved yet). */

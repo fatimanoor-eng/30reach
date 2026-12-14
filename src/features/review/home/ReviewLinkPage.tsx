@@ -186,7 +186,10 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
           />
         ))}
         <AddPostTile
-          onNew={() => newPost()}
+          // A profile setup item: /new?kind=profile (no files).
+          onNew={(kind) =>
+            kind === "profile" ? navigate(path(`${base}/new?kind=profile`)) : newPost()
+          }
           onFiles={newPost}
           className={posts.length ? "" : "min-h-60"}
         />

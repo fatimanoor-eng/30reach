@@ -17,6 +17,7 @@ import { type DragEvent, useRef, useState } from "react";
 import { MAX_IMAGES, mediaSummary } from "./review-rules";
 import type { Composer as ComposerApi, ComposerItem, MediaTarget } from "./use-composer";
 
+const SINGLE_ACCEPT = "image/png,image/jpeg,image/webp";
 const ACCEPT =
   "image/png,image/jpeg,image/webp,video/mp4,video/quicktime,.mov,application/pdf,.pdf";
 
@@ -27,6 +28,7 @@ export function MediaPicker({
   label = "Media",
   urls,
   onError,
+  single = false,
 }: {
   composer: ComposerApi;
   /** The list it edits: the main media or a version's own. */
@@ -35,6 +37,8 @@ export function MediaPicker({
   label?: string;
   urls: Map<string, string> | undefined;
   onError: (messages: string[]) => void;
+  /** Round B2: a profile item's one photo (images only, a new one replaces it; no order, no cover). */
+  single?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -63,7 +67,7 @@ export function MediaPicker({
     const to = items.findIndex((i) => i.key === hit.id);
     if (from !== -1 && to !== -1) composer.reorder(from, to, target);
   };
-  const full = items.length >= MAX_IMAGES || (!!items[0] && items[0].type !== "image");
+  const full = single || items.length >= MAX_IMAGES || (!!items[0] && items[0].type !== "image");
 
   return (
     <div>
@@ -76,8 +80,8 @@ export function MediaPicker({
       <input
         ref={input}
         type="file"
-        accept={ACCEPT}
-        multiple
+        accept={single ? SINGLE_ACCEPT : ACCEPT}
+        multiple={!single}
         className="sr-only"
         tabIndex={-1}
         aria-hidden="true"
@@ -108,11 +112,13 @@ export function MediaPicker({
         </span>
         <span className="min-w-0">
           <span className="block text-body-sm">
-            Drop images, a video or a PDF, or{" "}
+            {single ? "Drop a photo, or " : "Drop images, a video or a PDF, or "}
             <span className="font-medium underline underline-offset-2">browse</span>
           </span>
           <span className="block text-small text-muted">
-            PNG, JPG, MP4 up to 50 MB, PDF up to 20 MB. Several images make a carousel.
+            {single
+              ? "PNG or JPG up to 50 MB. A new one replaces it."
+              : "PNG, JPG, MP4 up to 50 MB, PDF up to 20 MB. Several images make a carousel."}
           </span>
         </span>
       </button>
@@ -134,6 +140,7 @@ export function MediaPicker({
                   item={item}
                   index={i}
                   url={item.localUrl ?? urls?.get(item.path) ?? null}
+                  cover={!single}
                   onRemove={() => composer.removeItem(item.path, target)}
                 />
               ))}
@@ -189,11 +196,13 @@ function Thumb({
   item,
   index,
   url,
+  cover,
   onRemove,
 }: {
   item: ComposerItem;
   index: number;
   url: string | null;
+  cover: boolean;
   onRemove: () => void;
 }) {
   const {
@@ -206,7 +215,7 @@ function Thumb({
     id: item.key,
   });
   const { setNodeRef: dropRef, isOver } = useDroppable({ id: item.key });
-  const name = `${item.type === "video" ? "Video" : item.type === "pdf" ? "Document" : `Image ${index + 1}`}${index === 0 && item.type === "image" ? ", cover" : ""}`;
+  const name = `${item.type === "video" ? "Video" : item.type === "pdf" ? "Document" : `Image ${index + 1}`}${cover && index === 0 && item.type === "image" ? ", cover" : ""}`;
   const style = transform
     ? { transform: `translate(${transform.x}px, ${transform.y}px)`, zIndex: 10 }
     : undefined;
@@ -249,10 +258,12 @@ function Thumb({
             <img src={url} alt="" draggable={false} className="size-full object-cover" />
           ))
         )}
-        <span className="absolute top-1 left-1 inline-flex size-5 items-center justify-center rounded-xs bg-surface font-mono text-label text-ink">
-          {index + 1}
-        </span>
-        {index === 0 && item.type === "image" && (
+        {cover && (
+          <span className="absolute top-1 left-1 inline-flex size-5 items-center justify-center rounded-xs bg-surface font-mono text-label text-ink">
+            {index + 1}
+          </span>
+        )}
+        {cover && index === 0 && item.type === "image" && (
           <span className="absolute bottom-1 left-1 rounded-xs bg-ink px-1.5 text-small text-white">
             Cover
           </span>
