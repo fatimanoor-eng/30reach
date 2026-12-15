@@ -8,9 +8,11 @@ import {
   internalState,
   notSentYet,
   placeLine,
+  lookName,
+  lookOf,
+  ordinal,
   railGroups,
-  roundHeading,
-  roundLabel,
+  roundName,
   sendSummary,
   sendTitle,
   type RoundLike,
@@ -41,6 +43,8 @@ function note(over: Partial<ReviewComment> = {}): ReviewComment {
     round_id: "r1",
     parent_id: null,
     hidden_from_client: false,
+    mentions: [],
+    edited_at: null,
     resolved_at: null,
     created_by: "ryan-uid",
     created_at: `2026-12-15T10:${String(seq).padStart(2, "0")}:00Z`,
@@ -49,11 +53,40 @@ function note(over: Partial<ReviewComment> = {}): ReviewComment {
 }
 
 describe("round labels", () => {
-  it("names the round and who it's with", () => {
-    expect(roundLabel(R1)).toBe("Round 1 · Internal");
-    expect(roundLabel(R2)).toBe("Round 2 · With the client");
-    expect(roundHeading(R1)).toBe("Internal · Round 1");
-    expect(roundHeading(R3)).toBe("Client · Round 3");
+  it("names the round in plain words, with the reviewer (Polish round)", () => {
+    expect(roundName(R1, "Doug")).toBe("Internal review");
+    expect(roundName(R2, "Doug")).toBe("With Doug");
+    expect(roundName(R3, "Doug")).toBe("With Doug · 2nd look");
+    expect(roundName({ id: "r4", number: 4, kind: "client" }, "Doug")).toBe("With Doug · 3rd look");
+    expect(roundName({ id: "r5", number: 5, kind: "client" }, "Doug")).toBe("With Doug · 4th look");
+    expect(roundName(R2, null)).toBe("With the client");
+    expect(roundName(R2, "  ")).toBe("With the client");
+  });
+
+  it("counts looks from the first client round", () => {
+    expect(lookOf(R1)).toBe(1);
+    expect(lookOf(R2)).toBe(1);
+    expect(lookOf(R3)).toBe(2);
+    expect(lookName(2)).toBe("First look");
+    expect(lookName(3)).toBe("2nd look");
+    expect(lookName(4)).toBe("3rd look");
+  });
+
+  it("writes ordinals", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal)).toEqual([
+      "1st",
+      "2nd",
+      "3rd",
+      "4th",
+      "11th",
+      "12th",
+      "13th",
+      "21st",
+      "22nd",
+      "23rd",
+      "101st",
+      "111th",
+    ]);
   });
 
   it("finds the link's current round", () => {
@@ -250,11 +283,12 @@ describe("the notes rail (24c)", () => {
       currentRoundId: "r3",
       platform: "instagram",
       me: ME,
+      reviewer: "Doug",
     });
     expect(groups.map((g) => g.heading)).toEqual([
-      "Client · Round 3",
-      "Client · Round 2",
-      "Internal · Round 1",
+      "With Doug · 2nd look",
+      "With Doug",
+      "Internal review",
     ]);
     expect(groups[0].current).toBe(true);
     expect(groups[0].notes.map((n) => [n.note.id, n.number])).toEqual([
@@ -301,7 +335,7 @@ describe("the notes rail (24c)", () => {
       platform: null,
       me: ME,
     });
-    expect(g.heading).toBe("Internal · Draft");
+    expect(g.heading).toBe("Internal review");
     expect(g.summary).toMatch(/hidden from client$/);
   });
 

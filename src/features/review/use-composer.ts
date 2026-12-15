@@ -3,9 +3,11 @@
 // file is never overwritten; files taken out of a post are removed after the next successful save.
 // Round 2 (11 Dec): a format per platform (picked from the media, changeable), per-platform captions, a poll,
 // X thread parts (each with its own media, stored in the same folder) and a link card.
-// Round B1 (14 Dec, 24c): a version per platform. Each version uses the main media or its own ("Its own media" starts
-// as a copy of the main list; files are shared by path, so a file is only removed when nothing uses it). The
-// version being edited (`selected`) is the one the panel and the preview show, and where pasted images go.
+// Round B1 (14 Dec, 24c): a version per platform. Each version uses the main media or its own (files are shared by
+// path, so a file is only removed when nothing uses it). The version being edited (`selected`) is the one the panel
+// and the preview show, and where pasted images go.
+// Polish round (16 Dec): "Its own media" starts empty, with "Copy main media" (it started as a copy, so Facebook's own
+// media showed Instagram's photos). A new post starts with no platform ticked. TikTok has a sound line.
 // Round B2 (14 Dec): a profile setup item (kind "profile"): one platform, no date.
 // Overnight 1.1 (15 Dec): it holds every part at once: the banner and profile picture are one image each in the main
 // media (tagged with `part`; a new one replaces it), the bio is the main caption.
@@ -96,6 +98,8 @@ export type ComposerState = {
   /** X thread, parts 2 and on. */
   thread: ComposerPart[];
   link: LinkState;
+  /** Polish round: TikTok's sound line ("" = "original sound · {name}"). */
+  sound: string;
   /** "2026-12-28T12:00" in ET, or "". */
   goesLive: string;
   linkId: string | null;
@@ -114,19 +118,21 @@ const newPart = (): ComposerPart => ({ key: crypto.randomUUID(), text: "", items
 const blank = (kind: PostKind = "post"): ComposerState => ({
   postId: crypto.randomUUID(),
   kind,
-  // A new profile item starts on LinkedIn (23e); the team picks the platform.
+  // A new profile item starts on LinkedIn (23e); the team picks the platform. Polish round: a new post starts with
+  // none ticked (it was Instagram), so nothing goes somewhere by accident.
   isNew: true,
   items: [],
   own: {},
-  selected: kind === "profile" ? "linkedin" : "instagram",
+  selected: kind === "profile" ? "linkedin" : null,
   title: "",
   caption: "",
-  platforms: [kind === "profile" ? "linkedin" : "instagram"],
+  platforms: kind === "profile" ? ["linkedin"] : [],
   formats: {},
   captions: {},
   poll: null,
   thread: [],
   link: blankLink(),
+  sound: "",
   goesLive: "",
   linkId: null,
   status: null,
@@ -156,6 +162,7 @@ const fromPost = (post: ReviewPost): ComposerState => ({
     items: p.media.map(toItem),
   })),
   link: post.link ? { input: post.link.url, card: post.link, loading: false } : blankLink(),
+  sound: post.versions.find((v) => v.platform === "tiktok")?.sound ?? "",
   goesLive: post.goes_live_at ? isoToEt(post.goes_live_at) : "",
   linkId: post.review_link_id,
   status: post.status,
@@ -375,12 +382,12 @@ export function useComposer(clientId: string | undefined) {
     [update],
   );
 
-  /** "Main media" / "Its own media" for a version. Its own starts as a copy of the main media. */
+  /** "Main media" / "Its own media" for a version. Its own starts empty (Polish round; "Copy main media" fills it). */
   const setOwnMedia = useCallback(
     (platform: ReviewPlatform, on: boolean) =>
       update((s) => {
         const own = { ...s.own };
-        if (on) own[platform] = own[platform] ?? s.items.map((i) => ({ ...i }));
+        if (on) own[platform] = own[platform] ?? [];
         else delete own[platform];
         const next = { ...s, own };
         for (const i of allItems(s))
@@ -390,6 +397,20 @@ export function useComposer(clientId: string | undefined) {
       }),
     [update],
   );
+
+  /** "Copy main media": the version's own media gets the main media's files (shared by path), after what it has. */
+  const copyMainMedia = useCallback(
+    (platform: ReviewPlatform) =>
+      update((s) => {
+        const mine = s.own[platform] ?? [];
+        const add = s.items.filter((i) => !i.error && !mine.some((m) => m.path === i.path));
+        return { ...s, own: { ...s.own, [platform]: [...mine, ...add.map((i) => ({ ...i }))] } };
+      }),
+    [update],
+  );
+
+  /** Polish round: TikTok's sound line. */
+  const setSound = useCallback((sound: string) => update((s) => ({ ...s, sound })), [update]);
 
   /** Turn a version on (it becomes the one edited) or off. */
   const setPlatform = useCallback(
@@ -559,6 +580,7 @@ export function useComposer(clientId: string | undefined) {
           poll: null,
           thread: [],
           link: null,
+          sound: null,
           position: REVIEW_PLATFORMS.indexOf(p),
         })),
       };
@@ -578,6 +600,8 @@ export function useComposer(clientId: string | undefined) {
               ? state.thread.map((part) => ({ text: part.text, media: stored(part.items) }))
               : [],
           link: format === "link" ? link : null,
+          sound:
+            p === "tiktok" ? state.sound.trim().replace(/\s+/g, " ").slice(0, 150) || null : null,
           position: REVIEW_PLATFORMS.indexOf(p),
         };
       });
@@ -641,6 +665,8 @@ export function useComposer(clientId: string | undefined) {
     removeItem,
     reorder,
     setOwnMedia,
+    copyMainMedia,
+    setSound,
     setPlatform,
     setProfilePlatform,
     select,

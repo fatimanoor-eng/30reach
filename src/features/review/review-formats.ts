@@ -111,13 +111,14 @@ export function normalizePlatforms(
 /**
  * Overnight 1.3 (15 Dec 2026): after media is added, if none of the ticked platforms can take it (a PDF on a post
  * ticked for Instagram), tick the ones that can instead (LinkedIn). Otherwise the ticks stay as they are.
+ * Polish round (16 Dec): with none ticked yet (a new post), none gets ticked: the team picks.
  */
 export function platformsAfterAdd(
   platforms: readonly ReviewPlatform[],
   media: readonly MediaLike[],
   own: OwnMedia = {},
 ): ReviewPlatform[] {
-  if (normalizePlatforms(platforms, media, own).length) return [...platforms];
+  if (!platforms.length || normalizePlatforms(platforms, media, own).length) return [...platforms];
   const usable = REVIEW_PLATFORMS.filter((p) => !platformBlocked(p, mediaFor(p, media, own)));
   return usable.length && usable.length < REVIEW_PLATFORMS.length ? usable : [...platforms];
 }
@@ -634,11 +635,17 @@ export function saveBlockers(input: {
   const draft: string[] = [];
   if (input.uploading) draft.push("Wait for uploads to finish");
   if (input.failed) draft.push("Remove the files that didn’t upload");
+  // Polish round (16 Dec): nothing is ticked on a new post; every save needs at least one platform.
+  if (!input.ticked.length) draft.push("Pick at least one platform");
   if (!input.hasContent) draft.push("Add media or write a caption");
 
   const add = [...draft];
   const { platforms, media, own } = input.format;
-  if (input.hasContent && !platforms.length) {
+  // Polish round: "Its own media" turned on and left empty (it starts empty now).
+  for (const p of input.ticked)
+    if (own?.[p] && own[p].length === 0)
+      add.push(`Add ${REVIEW_PLATFORM_NAME[p]}’s own media, or switch it to Main media`);
+  if (input.hasContent && input.ticked.length && !platforms.length) {
     // Nothing left that can take it: say what the ticked ones are missing, else ask for one.
     const why = input.ticked
       .map((p) => platformBlocked(p, mediaFor(p, media, own ?? {})))

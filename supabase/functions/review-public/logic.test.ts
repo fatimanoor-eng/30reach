@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   byGoLive,
+  canChangeNote,
+  keyHash,
+  markMine,
   cleanBox,
   clientNotes,
   cleanName,
@@ -28,6 +31,7 @@ describe("review-public requests", () => {
       opened: false,
       name: null,
       preview: false,
+      noteKey: null,
     });
     for (const token of ["", "short", "a".repeat(42), `${"a".repeat(42)}!`, 12, null])
       expect(parseRequest({ action: "load", token })).toEqual({
@@ -60,7 +64,14 @@ describe("review-public requests", () => {
   it("reads the opened mark, the name and the preview flag on load", () => {
     expect(
       parseRequest({ action: "load", token: TOKEN, opened: true, name: "  Doug ", preview: true }),
-    ).toEqual({ action: "load", token: TOKEN, opened: true, name: "Doug", preview: true });
+    ).toEqual({
+      action: "load",
+      token: TOKEN,
+      opened: true,
+      name: "Doug",
+      preview: true,
+      noteKey: null,
+    });
     // Only a real `true` counts; a bad or too long name is dropped, not an error.
     expect(
       parseRequest({
@@ -70,7 +81,14 @@ describe("review-public requests", () => {
         name: "x".repeat(61),
         preview: 1,
       }),
-    ).toEqual({ action: "load", token: TOKEN, opened: false, name: null, preview: false });
+    ).toEqual({
+      action: "load",
+      token: TOKEN,
+      opened: false,
+      name: null,
+      preview: false,
+      noteKey: null,
+    });
   });
 
   it("reads a comment, with or without a pin", () => {
@@ -97,6 +115,7 @@ describe("review-public requests", () => {
       view: null,
       platform: null,
       trap: false,
+      noteKey: null,
     });
     const plain = parseRequest({
       action: "comment",
@@ -503,5 +522,146 @@ describe("Round C: the client writes only while the link is with them", () => {
     const note = { id: "n", round_id: "r1", parent_id: null, hidden_from_client: false };
     expect(clientNotes([note], [R1], "r1")).toEqual([]);
     expect(withClient([R1], "r1")).toBe(false);
+  });
+});
+
+describe("Polish round: the client's own notes", () => {
+  const KEY = "k".repeat(43);
+  const NOTE = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
+  it("reads a device key on load, comment and decide; a bad one is dropped", () => {
+    expect(parseRequest({ action: "load", token: TOKEN, note_key: KEY })).toMatchObject({
+      noteKey: KEY,
+    });
+    for (const bad of ["short", "k".repeat(65), `${"k".repeat(40)}!!!`, 5, null])
+      expect(parseRequest({ action: "load", token: TOKEN, note_key: bad })).toMatchObject({
+        noteKey: null,
+      });
+    expect(
+      parseRequest({
+        action: "comment",
+        token: TOKEN,
+        post_id: POST,
+        name: "D",
+        body: "Hi",
+        note_key: KEY,
+      }),
+    ).toMatchObject({ noteKey: KEY });
+    expect(
+      parseRequest({
+        action: "decide",
+        token: TOKEN,
+        post_id: POST,
+        name: "D",
+        decision: "approved",
+        platform: "instagram",
+        seen: { instagram: "2026-12-16T09:00:00+00:00" },
+        note_key: KEY,
+      }),
+    ).toMatchObject({ noteKey: KEY });
+  });
+
+  it("edit_note needs the note, the key and the new words", () => {
+    expect(
+      parseRequest({
+        action: "edit_note",
+        token: TOKEN,
+        note_id: NOTE,
+        note_key: KEY,
+        body: " New ",
+      }),
+    ).toEqual({ action: "edit_note", token: TOKEN, noteId: NOTE, noteKey: KEY, body: "New" });
+    expect(
+      parseRequest({
+        action: "edit_note",
+        token: TOKEN,
+        note_id: "nope",
+        note_key: KEY,
+        body: "x",
+      }),
+    ).toEqual({ error: "bad_request", field: "note_id" });
+    expect(
+      parseRequest({
+        action: "edit_note",
+        token: TOKEN,
+        note_id: NOTE,
+        note_key: "short",
+        body: "x",
+      }),
+    ).toEqual({ error: "bad_request", field: "note_key" });
+    expect(
+      parseRequest({ action: "edit_note", token: TOKEN, note_id: NOTE, note_key: KEY, body: "  " }),
+    ).toEqual({ error: "bad_request", field: "body" });
+  });
+
+  it("delete_note needs the note and the key", () => {
+    expect(
+      parseRequest({ action: "delete_note", token: TOKEN, note_id: NOTE, note_key: KEY }),
+    ).toEqual({ action: "delete_note", token: TOKEN, noteId: NOTE, noteKey: KEY, body: "" });
+    expect(parseRequest({ action: "delete_note", token: TOKEN, note_id: NOTE })).toEqual({
+      error: "bad_request",
+      field: "note_key",
+    });
+  });
+
+  it("hashes the key to 64 hex characters, the same each time", async () => {
+    const a = await keyHash(KEY);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(await keyHash(KEY)).toBe(a);
+    expect(await keyHash("j".repeat(43))).not.toBe(a);
+  });
+
+  it("never sends the hash; marks the device's own notes", () => {
+    const note = { id: "n", body: "Hi", client_key_hash: "abc" };
+    expect(markMine(note, "abc")).toEqual({ id: "n", body: "Hi", mine: true });
+    expect(markMine(note, "other")).toEqual({ id: "n", body: "Hi", mine: false });
+    expect(markMine(note, null)).toEqual({ id: "n", body: "Hi", mine: false });
+    expect(markMine({ id: "t", client_key_hash: null }, null)).toEqual({ id: "t", mine: false });
+  });
+
+  it("only its own open note, in this round, until the team replies", () => {
+    const mine = {
+      author_kind: "client" as const,
+      client_key_hash: "h",
+      round_id: "r2",
+      parent_id: null,
+      resolved_at: null,
+    };
+    expect(canChangeNote(mine, "h", "r2", [])).toBe("ok");
+    expect(canChangeNote(mine, "h", "r2", [{ author_kind: "client" }])).toBe("ok");
+    expect(canChangeNote(mine, "other", "r2", [])).toBe("not_yours");
+    expect(canChangeNote({ ...mine, client_key_hash: null }, "h", "r2", [])).toBe("not_yours");
+    expect(canChangeNote({ ...mine, author_kind: "team" }, "h", "r2", [])).toBe("not_yours");
+    expect(canChangeNote({ ...mine, parent_id: "p" }, "h", "r2", [])).toBe("not_yours");
+    expect(canChangeNote(mine, "h", "r3", [])).toBe("locked");
+    expect(canChangeNote(mine, "h", null, [])).toBe("locked");
+    expect(canChangeNote({ ...mine, resolved_at: "2026-12-16T09:00:00Z" }, "h", "r2", [])).toBe(
+      "locked",
+    );
+    expect(canChangeNote(mine, "h", "r2", [{ author_kind: "team" }])).toBe("locked");
+  });
+
+  it("TikTok's sound comes from its version", () => {
+    const row = (platform: string, sound: string | null): VersionRow =>
+      ({
+        platform,
+        format: "video",
+        caption: null,
+        media: null,
+        poll: null,
+        thread: [],
+        link: null,
+        sound,
+        status: "to_review",
+        decided_by_name: null,
+        decided_at: null,
+        changed_after_approval: false,
+        position: 0,
+        updated_at: "2026-12-16T09:00:00+00:00",
+      }) as VersionRow;
+    expect(postFromVersions([row("instagram", null), row("tiktok", "Song A")]).sound).toBe(
+      "Song A",
+    );
+    expect(postFromVersions([row("instagram", null)]).sound).toBeNull();
   });
 });

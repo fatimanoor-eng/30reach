@@ -6,7 +6,7 @@
 //   Right   "Private link · until 8 Jan" and the reviewer's initials and name.
 // Phones (23j): the logos centred with the initials on the right, then a row with prev / "Post 1 of 4 · 1 approved"
 // and the segments / next.
-import { ChevronLeft, ChevronRight, Link2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleHelp, Link2 } from "lucide-react";
 import { Avatar } from "../../../components/Avatar";
 import { BreakthirtyWordmark } from "../../../components/BreakthirtyWordmark";
 import { initialsFor } from "../../../lib/auth/domain";
@@ -100,6 +100,7 @@ export function ClientTopBar({
   expiresAt,
   you,
   phone,
+  onHelp,
 }: {
   client: Brand | null;
   progress: Progress | null;
@@ -107,13 +108,30 @@ export function ClientTopBar({
   /** The reviewer's name (typed on this device, else the one the team set). */
   you: string | null;
   phone: boolean;
+  /** Polish round: "?" plays the guided tour again. */
+  onHelp?: () => void;
 }) {
+  const help = onHelp && (
+    <button
+      type="button"
+      onClick={onHelp}
+      aria-label="Show how this page works"
+      title="How this page works"
+      data-testid="tour-replay"
+      className={`inline-flex shrink-0 items-center justify-center rounded-control text-muted-strong hover:bg-soft hover:text-ink ${
+        phone ? "size-11" : "size-9"
+      }`}
+    >
+      <CircleHelp size={18} aria-hidden="true" />
+    </button>
+  );
   const avatar = you ? <Avatar initials={initialsFor(you, "")} tone="brand" size="md" /> : null;
 
   if (phone)
     return (
       <header className="sticky top-0 z-20 border-b border-line bg-surface">
         <div className="relative flex h-14 items-center justify-center px-4">
+          {help && <span className="absolute left-1.5">{help}</span>}
           <BrandPair client={client} small />
           {avatar && (
             <span className="absolute right-4">
@@ -156,6 +174,7 @@ export function ClientTopBar({
         <span />
       )}
       <div className="flex items-center justify-end gap-4">
+        {help}
         {expiresAt && (
           <span className="flex items-center gap-1.5 text-small text-muted">
             <Link2 size={14} aria-hidden="true" />

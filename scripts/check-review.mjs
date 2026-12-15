@@ -28,6 +28,11 @@
  * the known ones; the send functions refuse anyone not on the team; moving a post clears sent_at and moves its notes
  * to the new link's Round 1; deleting a link keeps its posts' notes. Same clean-up as above.
  *
+ * Polish round (16 Dec 2026, 20261227230000_review_polish.sql): anonymous callers can't call delete_review_link().
+ * With the service role: a change of a version's sound sends an approval back to "To review"; a blank or too long
+ * sound is refused; a team note that @mentions someone gives them one in-app notification (never its author), a
+ * client note none; delete_review_link() is refused off the team. Same clean-up as above.
+ *
  * Round D (15 Dec 2026, 20261227200000_client_bio.sql): with the service role, clients.bio takes 150 characters and
  * refuses 151 or a blank one (clients_bio_check). It writes to the first client and puts its own bio back after.
  */
@@ -142,10 +147,11 @@ report(
     : `HTTP ${stampLinks.status} — ROWS CHANGED: ${short(stampLinks.body)}`,
 );
 
-// Round C: the send functions are the team's only.
+// Round C: the send functions are the team's only (Polish round: and deleting a link).
 for (const [fn, args] of [
   ["send_review_round", { p_link: NO_SUCH_ID, p_message: "anon check" }],
   ["send_review_update", { p_link: NO_SUCH_ID }],
+  ["delete_review_link", { p_link: NO_SUCH_ID }],
 ]) {
   const res = await call("POST", `/rest/v1/rpc/${fn}`, {
     headers: { "Content-Type": "application/json" },
@@ -233,6 +239,118 @@ if (!SERVICE) {
   await checkRounds();
   console.log("\nThe client's bio (service role, put back after):\n");
   await checkBio();
+  console.log("\n@mentions in Review notes (service role, throwaway rows):\n");
+  await checkMentions();
+}
+
+/** Polish round: a team note's @mentions become in-app notifications; delete_review_link() is the team's. */
+async function checkMentions() {
+  const linkId = crypto.randomUUID();
+  const postId = crypto.randomUUID();
+  let linkMade = false;
+  const noteIds = [];
+  const refusedWith = async (label, write, want) => {
+    try {
+      await write();
+      report(false, label, "ACCEPTED — the database should have refused it");
+    } catch (e) {
+      const ok = e.message.includes(want);
+      report(ok, label, ok ? `refused (${want})` : e.message);
+    }
+  };
+  try {
+    const [client] = await admin("GET", "clients?select=id&order=created_at&limit=1");
+    const people = await admin(
+      "GET",
+      "profiles?select=id&disabled_at=is.null&order=created_at&limit=2",
+    );
+    if (!client || people.length < 2)
+      return report("warn", "mentions", "skipped — needs a client and two active people");
+    const [author, other] = people;
+    await admin("POST", "review_links", {
+      id: linkId,
+      client_id: client.id,
+      name: `check-review M ${new Date().toISOString()}`,
+    });
+    linkMade = true;
+    await admin("POST", "review_posts", {
+      id: postId,
+      client_id: client.id,
+      review_link_id: linkId,
+      title: "Mention check",
+      caption: "check-review M",
+    });
+    const [team] = await admin("POST", "review_comments", {
+      post_id: postId,
+      author_name: "Check",
+      author_kind: "team",
+      body: "Have a look @Someone",
+      created_by: author.id,
+      mentions: [other.id, author.id],
+    });
+    noteIds.push(team.id);
+    const got = await admin(
+      "GET",
+      `notifications?dedupe_key=eq.mention:${team.id}&select=recipient_id,type,link,title`,
+    );
+    const toOther = got.filter((n) => n.recipient_id === other.id);
+    report(
+      toOther.length === 1 &&
+        toOther[0].type === "mention" &&
+        toOther[0].link === `/review/${linkId}/${postId}` &&
+        toOther[0].title === "Mention check",
+      "a mention notifies the person",
+      `${toOther.length} notification(s)${toOther[0] ? `, ${toOther[0].type}, ${toOther[0].link === `/review/${linkId}/${postId}` ? "opens the post" : "WRONG LINK"}` : ""}`,
+    );
+    report(
+      !got.some((n) => n.recipient_id === author.id),
+      "never the note's author",
+      got.some((n) => n.recipient_id === author.id) ? "AUTHOR NOTIFIED" : "not notified",
+    );
+    const clientNote = await admin("POST", "review_comments", {
+      post_id: postId,
+      author_name: "Client",
+      author_kind: "client",
+      body: "client",
+      mentions: [other.id],
+    });
+    noteIds.push(clientNote[0].id);
+    const none = await admin(
+      "GET",
+      `notifications?dedupe_key=eq.mention:${clientNote[0].id}&select=id`,
+    );
+    report(none.length === 0, "a client note notifies no one", `${none.length} notification(s)`);
+    await refusedWith(
+      "delete_review_link() off the team",
+      () => admin("POST", "rpc/delete_review_link", { p_link: linkId }),
+      "not_team",
+    );
+  } catch (err) {
+    report(false, "mentions", err.message);
+  } finally {
+    for (const id of noteIds)
+      await admin(
+        "DELETE",
+        `notifications?dedupe_key=eq.mention:${id}`,
+        undefined,
+        "return=minimal",
+      ).catch(() => undefined);
+    await admin("DELETE", `review_posts?id=eq.${postId}`, undefined, "return=minimal").catch(
+      () => undefined,
+    );
+    if (linkMade)
+      await admin("DELETE", `review_links?id=eq.${linkId}`, undefined, "return=minimal").catch(
+        (e) => report(false, "clean up", `${e.message} — delete review_links ${linkId} by hand`),
+      );
+    const left = await admin("GET", `review_links?id=eq.${linkId}&select=id`).catch(() => null);
+    report(
+      Array.isArray(left) && left.length === 0,
+      "clean up",
+      Array.isArray(left) && left.length === 0
+        ? "throwaway link, post, notes and notifications deleted"
+        : `delete review_links ${linkId} by hand`,
+    );
+  }
 }
 
 /** Round D: clients.bio takes 1–150 characters or null; a longer or blank one is refused. */
@@ -420,6 +538,20 @@ async function checkTriggers() {
     await check("back to the main caption", editVersion("facebook", { caption: null }), [
       "facebook",
     ]);
+    // Polish round: the sound line is the version's own content too.
+    await check("a version's sound", editVersion("facebook", { sound: "original sound" }), [
+      "facebook",
+    ]);
+    for (const [label, sound] of [
+      ["a blank sound", "   "],
+      ["a sound over 150 characters", "s".repeat(151)],
+    ]) {
+      const refused = await editVersion("facebook", { sound })().then(
+        () => false,
+        () => true,
+      );
+      report(refused, `${label} is refused`, refused ? "refused" : "SAVED");
+    }
   } catch (err) {
     report(false, "versions triggers", err.message);
   } finally {

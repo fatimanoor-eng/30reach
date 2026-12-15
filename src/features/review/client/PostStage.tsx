@@ -23,7 +23,7 @@ import { partImage } from "../profile-rules";
 import { type PageView, ProfilePage } from "../views/profile-page";
 import { tabLabel } from "./decide-rules";
 import { postMeta, TONE_BG, TONE_WORD, toneOf, viewText } from "./page-rules";
-import { DecisionButtons, PostPhone, StatusPill } from "./parts";
+import { DecisionButtons, PostPhone, ProfileNoteHint, StatusPill } from "./parts";
 import type { PublicPost, PublicVersion } from "./public-api";
 import type { PostReviewState } from "./use-post-review";
 
@@ -36,15 +36,35 @@ export function PostRail({
   currentId: string;
   onPick: (id: string) => void;
 }) {
+  // Polish round (16 Dec 2026): the rail scrolls, so anything outside it is clipped. It pads 12 px on every
+  // side (the ring, the number badge and the status dot fit inside), and the hover label is drawn fixed.
+  const [tip, setTip] = useState<{ i: number; top: number; left: number } | null>(null);
+  const showTip = (i: number, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setTip({ i, top: r.top + r.height / 2, left: r.right + 12 });
+  };
+  const tipPost = tip ? posts[tip.i] : null;
   return (
-    <nav aria-label="Posts" className="flex min-h-0 flex-col overflow-y-auto pt-1">
-      <ol className="flex flex-col gap-3">
+    <nav
+      aria-label="Posts"
+      data-testid="post-rail"
+      onScroll={() => setTip(null)}
+      className="-mt-1 flex min-h-0 flex-col overflow-y-auto px-3 py-2"
+    >
+      <ol className="flex flex-col gap-3.5">
         {posts.map((post, i) => {
           const current = post.id === currentId;
           const cover = (post.own_media?.[post.platforms[0]] ?? post.media)[0];
           const label = `Post ${i + 1}: ${postTitle(post)} · ${TONE_WORD[post.client_status]}`;
           return (
-            <li key={post.id} className="group relative">
+            <li
+              key={post.id}
+              className="relative"
+              onMouseEnter={(e) => showTip(i, e.currentTarget)}
+              onMouseLeave={() => setTip(null)}
+              onFocus={(e) => showTip(i, e.currentTarget)}
+              onBlur={() => setTip(null)}
+            >
               <button
                 type="button"
                 onClick={() => onPick(post.id)}
@@ -72,18 +92,22 @@ export function PostRail({
                   className={`absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-bg ${TONE_BG[toneOf(post, current)]}`}
                 />
               </button>
-              {/* Hover / focus: the title and status (the button's name says the same). */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-full z-20 ml-3 hidden w-max max-w-60 -translate-y-1/2 rounded-control bg-ink px-2.5 py-1.5 text-small text-white shadow-lg group-focus-within:block group-hover:block"
-              >
-                <span className="block font-medium">{postTitle(post)}</span>
-                <span className="text-white/75">{TONE_WORD[post.client_status]}</span>
-              </span>
             </li>
           );
         })}
       </ol>
+      {/* Hover / focus: the title and status (the button's name says the same). */}
+      {tip && tipPost && (
+        <span
+          aria-hidden="true"
+          data-testid="rail-tip"
+          style={{ top: tip.top, left: tip.left }}
+          className="pointer-events-none fixed z-30 w-max max-w-60 -translate-y-1/2 rounded-control bg-ink px-2.5 py-1.5 text-small text-white shadow-lg"
+        >
+          <span className="block font-medium">{postTitle(tipPost)}</span>
+          <span className="text-white/75">{TONE_WORD[tipPost.client_status]}</span>
+        </span>
+      )}
     </nav>
   );
 }
@@ -194,6 +218,7 @@ export function PostStage({
   const grid = useProfileGrid();
   const format = s.shown.formats[s.platform] ?? null;
   const views = previewViews(s.platform, format).map((v) => v.view);
+  const noteView = views.find((v) => v !== "profile");
   const [pageView, setPageView] = useState<PageView>("desktop");
 
   return (
@@ -220,7 +245,9 @@ export function PostStage({
 
       <div className="mt-5 flex shrink-0 flex-wrap items-center justify-between gap-3">
         {post.platforms.length > 1 && !profile ? (
-          <PlatformTabs versions={post.versions} value={s.platform} onChange={s.pickPlatform} />
+          <div data-tour="platforms" className="min-w-0">
+            <PlatformTabs versions={post.versions} value={s.platform} onChange={s.pickPlatform} />
+          </div>
         ) : (
           <span />
         )}
@@ -251,6 +278,7 @@ export function PostStage({
         <ProfileItem post={post} platform={s.platform} view={pageView} />
       ) : (
         <div
+          data-tour="open"
           className="mt-5 grid min-h-0 flex-1 gap-6"
           style={{ gridTemplateColumns: `repeat(${views.length}, minmax(0, 1fr))` }}
         >
@@ -261,6 +289,12 @@ export function PostStage({
               <div key={view} className="flex min-h-0 min-w-0 flex-col items-center">
                 <p className="text-body-sm font-medium">{text.title}</p>
                 <p className="text-center text-small text-muted">{sub}</p>
+                {view === "profile" && noteView && s.shown.media.length > 0 && (
+                  <ProfileNoteHint
+                    target={viewText(s.platform, format, noteView).title}
+                    onSwitch={() => onOpen(noteView)}
+                  />
+                )}
                 {/* Round F: the switch over the profile; the same room over the others keeps the phones level. */}
                 {grid?.afterLabel && (
                   <div className="mt-2 flex h-11 items-center">
@@ -269,6 +303,7 @@ export function PostStage({
                 )}
                 <div
                   data-testid={`stage-${view}`}
+                  data-tour={view === noteView ? "phone" : undefined}
                   className="group [container-type:size] relative mt-3 flex min-h-0 w-full flex-1 cursor-zoom-in justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/65))]"
                   onClick={(e) => {
                     // The post's own buttons (slides, the pin layer) do their own thing.
@@ -277,6 +312,15 @@ export function PostStage({
                   }}
                 >
                   <PostPhone s={s} view={view} drawable onPlaced={() => onOpen(view)} />
+                  {view !== "profile" && s.shown.media.length > 0 && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="note-hover-hint"
+                      className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink/80 px-3 py-1.5 text-small whitespace-nowrap text-white opacity-0 transition-opacity group-hover:opacity-100 motion-reduce:transition-none"
+                    >
+                      Click to add a note
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpen(view)}

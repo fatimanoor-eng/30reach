@@ -215,3 +215,53 @@ export function introLength(count: number): string {
   const minutes = Math.max(1, Math.round(count * 1.25));
   return `${count} ${count === 1 ? "post" : "posts"} · about ${minutes} min`;
 }
+
+/** Polish round (16 Dec 2026): the guided tour shows once per link on this device, after the intro. */
+export const tourKey = (token: string) => `30reach.review.tour.${token.slice(0, 16)}`;
+
+export function tourSeen(token: string): boolean {
+  try {
+    return window.localStorage.getItem(tourKey(token)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markTourSeen(token: string) {
+  try {
+    window.localStorage.setItem(tourKey(token), "1");
+  } catch {
+    // Private browsing: the tour shows again next time.
+  }
+}
+
+type Box = { top: number; left: number; width: number; height: number };
+
+/**
+ * Where the tour's card goes for a highlighted element: below it when it fits, else above, else over its
+ * bottom edge (a tall element), and always inside the screen with a 12 px margin.
+ */
+export function placeTourCard(
+  target: Box,
+  card: { width: number; height: number },
+  screen: { width: number; height: number },
+  gap = 12,
+): { top: number; left: number; side: "below" | "above" | "over" } {
+  const m = 12;
+  const left = Math.min(
+    Math.max(m, target.left + target.width / 2 - card.width / 2),
+    Math.max(m, screen.width - card.width - m),
+  );
+  const below = target.top + target.height + gap;
+  if (below + card.height <= screen.height - m) return { top: below, left, side: "below" };
+  const above = target.top - gap - card.height;
+  if (above >= m) return { top: above, left, side: "above" };
+  return {
+    top: Math.max(
+      m,
+      Math.min(screen.height - card.height - m, target.top + target.height - card.height - gap),
+    ),
+    left,
+    side: "over",
+  };
+}

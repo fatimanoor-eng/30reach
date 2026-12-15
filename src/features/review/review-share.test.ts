@@ -9,6 +9,7 @@ import {
   pinNumbers,
   postsLine,
   postTitle,
+  seenStamp,
   shortAgo,
   unreadCount,
   weekdayDay,
@@ -128,5 +129,29 @@ describe("review link: dates and state", () => {
   it("tidies a typed name", () => {
     expect(cleanName("  Doug   O ")).toBe("Doug O");
     expect(cleanName("x".repeat(70))).toHaveLength(60);
+  });
+});
+
+describe("seenStamp", () => {
+  const now = Date.parse("2026-12-15T09:00:00Z");
+  it("is now when every comment is older", () => {
+    expect(seenStamp(now, [{ created_at: "2026-12-14T09:00:00Z" }])).toBe(
+      "2026-12-15T09:00:00.000Z",
+    );
+    expect(seenStamp(now, [])).toBe("2026-12-15T09:00:00.000Z");
+  });
+  it("is the newest comment when the server's clock runs ahead, so it reads as seen", () => {
+    const comments = [
+      { created_at: "2026-12-15T09:00:04Z" },
+      { created_at: "2026-12-15T08:00:00Z" },
+    ];
+    const at = seenStamp(now, comments);
+    expect(at).toBe("2026-12-15T09:00:04.000Z");
+    expect(
+      unreadCount(
+        comments.map((c) => ({ ...c, author_kind: "client" as const })),
+        at,
+      ),
+    ).toBe(0);
   });
 });

@@ -14,7 +14,14 @@ import {
   type VersionStatus,
   versionsReset,
 } from "../supabase/functions/_shared/review-versions";
-import { clientNotes, postFromVersions } from "../supabase/functions/review-public/logic";
+import {
+  canChangeNote,
+  clientNotes,
+  keyHash,
+  markMine,
+  NOTE_KEY_RE,
+  postFromVersions,
+} from "../supabase/functions/review-public/logic";
 import { NEW_LINK_CONTACTS } from "../src/lib/agency";
 import {
   noSidewaysScroll,
@@ -134,9 +141,14 @@ const versionsOf = (p: Row) => p.versions as VersionRow[];
  */
 async function stubPublic(target: BrowserContext, db: Db) {
   await stubMedia(target);
-  await target.route("**/functions/v1/review-public", (r) => {
+  await target.route("**/functions/v1/review-public", async (r) => {
     const body = r.request().postDataJSON() as Row;
     db.calls.push(body);
+    // Polish round: the device's key, hashed as the function does (`mine`, and who may change a note).
+    const myHash =
+      typeof body.note_key === "string" && NOTE_KEY_RE.test(body.note_key)
+        ? await keyHash(body.note_key)
+        : null;
     const l = db.links.find((x) => x.share_token === body.token);
     const ended = !l || l.revoked_at != null || Date.parse(String(l.expires_at)) <= Date.now();
     // Round E: an ended link still says its name and the client's logos (load only); an unknown token says nothing.
@@ -170,10 +182,11 @@ async function stubPublic(target: BrowserContext, db: Db) {
             round_id: (c.round_id as string | null | undefined) ?? `${l.id}:r2`,
             parent_id: (c.parent_id as string | null | undefined) ?? null,
             hidden_from_client: c.hidden_from_client === true,
+            client_key_hash: (c.client_key_hash as string | null | undefined) ?? null,
           })),
         roundsOf([l]) as { id: string; number: number; kind: "internal" | "client" }[],
         current,
-      );
+      ).map((c) => markMine(c, myHash));
     const publicMedia = (list: Row[], key: string) =>
       list.map((m, i) => ({
         key: `${key}:${i}`,
@@ -252,6 +265,35 @@ async function stubPublic(target: BrowserContext, db: Db) {
       );
     }
 
+    // Polish round: the client edits or deletes their own note (the function's rule, canChangeNote).
+    if (body.action === "edit_note" || body.action === "delete_note") {
+      const note = db.comments.find((c) => c.id === body.note_id);
+      if (!note || !onLink.some((x) => x.id === note.post_id))
+        return r.fulfill(json({ error: "note_not_found" }, 404));
+      const may = canChangeNote(
+        {
+          author_kind: note.author_kind as "team" | "client",
+          client_key_hash: (note.client_key_hash as string | null | undefined) ?? null,
+          round_id: (note.round_id as string | null | undefined) ?? `${l.id}:r2`,
+          parent_id: (note.parent_id as string | null | undefined) ?? null,
+          resolved_at: (note.resolved_at as string | null | undefined) ?? null,
+        },
+        myHash ?? "",
+        current,
+        db.comments
+          .filter((c) => c.parent_id === note.id)
+          .map((c) => ({ author_kind: c.author_kind as "team" | "client" })),
+      );
+      if (may === "not_yours") return r.fulfill(json({ error: "not_yours" }, 403));
+      if (may === "locked") return r.fulfill(json({ error: "locked" }, 409));
+      if (body.action === "delete_note") {
+        db.comments = db.comments.filter((c) => c.id !== note.id && c.parent_id !== note.id);
+        return r.fulfill(json({ deleted: note.id }));
+      }
+      Object.assign(note, { body: String(body.body).trim(), edited_at: new Date().toISOString() });
+      return r.fulfill(json({ comment: visible(note.post_id).find((x) => x.id === note.id) }));
+    }
+
     const p = onLink.find((x) => x.id === body.post_id);
     if (!p) return r.fulfill(json({ error: "post_not_found" }, 404));
     if (body.website) return r.fulfill(json({ comment: null, post: null }));
@@ -275,6 +317,7 @@ async function stubPublic(target: BrowserContext, db: Db) {
         parent_id: null,
         round_id: current,
         hidden_from_client: false,
+        client_key_hash: myHash,
         resolved_at: null,
         created_at: new Date().toISOString(),
       };
@@ -445,7 +488,12 @@ async function stubTeam(page: Page, db: Db) {
 }
 
 /** A signed-out browser at this project's size, the way the client opens the link. */
-async function clientPage(browser: Browser, info: TestInfo, db: Db): Promise<Page> {
+async function clientPage(
+  browser: Browser,
+  info: TestInfo,
+  db: Db,
+  { tour = false }: { tour?: boolean } = {},
+): Promise<Page> {
   const { viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, baseURL } = info.project.use;
   const context = await browser.newContext({
     viewport,
@@ -456,6 +504,15 @@ async function clientPage(browser: Browser, info: TestInfo, db: Db): Promise<Pag
     baseURL,
   });
   await stubPublic(context, db);
+  // Polish round: the guided tour shows once after the intro. The other tests start as someone who has seen it
+  // (its own test passes `tour: true`).
+  if (!tour)
+    await context.addInitScript(() => {
+      const get = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key: string) {
+        return key.startsWith("30reach.review.tour.") ? "1" : get.call(this, key);
+      };
+    });
   return context.newPage();
 }
 
@@ -584,7 +641,7 @@ test.describe("Review link (client)", () => {
       await expect(big.getByTestId("draft-pin")).toBeVisible();
       const pop = big.getByRole("form", { name: "New note" });
       await expect(pop).toContainText("1New note here");
-      noteText = pop.getByRole("textbox", { name: "New note" });
+      noteText = pop.getByLabel("New note", { exact: true });
       await expect(noteText).toBeFocused();
       await noteText.fill("Can the headline be bigger here?");
       await expect(client).toHaveScreenshot("client-gallery.png");
@@ -696,6 +753,8 @@ test.describe("Review link (client)", () => {
     ).toBeVisible();
     await expect(feedback.getByRole("button", { name: "Show pin 1" })).toBeVisible();
     await expect(feedback.getByTestId("comment")).toContainText("Can the headline be bigger here?");
+    // Polish round: one line until opened.
+    await feedback.getByTestId("note-toggle").click();
     await expect(feedback.getByTestId("comment")).toContainText("Pin · slide 1 · Feed");
     await expect.poll(() => db.reads.map((r) => r.post_id)).toContain("p-1");
 
@@ -1100,7 +1159,7 @@ test.describe("Review rounds (round C)", () => {
 
     // 24b / 24d: Round 1 · Internal, "Not sent to Doug yet", Ready or open notes on each card, no Copy link.
     await ready(page, "/review/link-4");
-    await expect(page.getByTestId("round-pill")).toHaveText("Round 1 · Internal");
+    await expect(page.getByTestId("round-pill")).toHaveText("Internal review");
     await expect(page.getByTestId("not-sent")).toHaveText("Not sent to Doug yet");
     await expect(page.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
     await expect(card(page, "Hunger was never the problem").getByTestId("card-status")).toHaveText(
@@ -1132,12 +1191,12 @@ test.describe("Review rounds (round C)", () => {
     if (isPhone(page)) await tapTargetsOk(page);
     await expect(page).toHaveScreenshot("send-dialog.png");
     await dialog.getByRole("button", { name: "Copy link and message" }).click();
-    await expect(page.getByText("Round 2 started. Link and message copied.")).toBeVisible();
+    await expect(page.getByText("Sent to Doug. Link and message copied.")).toBeVisible();
     expect(db.sends).toEqual([{ p_link: "link-4", p_message: message }]);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
       new RegExp(`^${message.replace(/[.?]/g, "\\$&")}\\n\\nhttp.*/r/${TOKEN}$`),
     );
-    await expect(page.getByTestId("round-pill")).toHaveText("Round 2 · With the client");
+    await expect(page.getByTestId("round-pill")).toHaveText("With Doug");
     await expect(page.getByRole("button", { name: "Copy link", exact: true })).toBeVisible();
     await expect(page.getByTestId("not-sent")).toHaveCount(0);
     await expect(card(page, "Small steps").getByTestId("card-status")).toHaveText("To review");
@@ -1234,7 +1293,7 @@ test.describe("Review rounds (round C)", () => {
     await expect(client.getByText("wait for legal")).toHaveCount(0);
     await expect(client.getByText("check the claim")).toHaveCount(0);
     await notes.getByRole("button", { name: "Earlier rounds (1)" }).click();
-    const earlier = notes.getByRole("region", { name: "Round 2" });
+    const earlier = notes.getByRole("region", { name: "First look" });
     await expect(earlier).toContainText("Could the logo be smaller?");
     await expect(earlier.getByTestId("reply")).toContainText("Done, it’s smaller now.");
     await expect(earlier.getByRole("button", { name: /Resolve|Reopen/ })).toHaveCount(0);
@@ -1244,19 +1303,23 @@ test.describe("Review rounds (round C)", () => {
     // 24c: the team's rail. Round 3 first; earlier rounds collapsed with what's in them.
     await ready(page, "/review/link-4/p-1");
     const rail = page.getByRole("region", { name: "Notes" });
-    await expect(page.getByTestId("round-pill")).toHaveText("Round 3 · With the client");
+    await expect(page.getByTestId("round-pill")).toHaveText("With Doug · 2nd look");
     await expect(rail.getByTestId("open-notes")).toHaveText("2 open");
-    await expect(rail.getByTestId("note-group").first()).toContainText(/client · round 3/i);
-    await expect(rail.getByRole("button", { name: /client · round 2/i })).toHaveAttribute(
+    await expect(rail.getByTestId("note-group").first()).toContainText(/with doug · 2nd look/i);
+    await expect(rail.getByRole("button", { name: /^With Doug(?! · 2nd)/ })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
     await expect(
       rail.getByRole("button", {
-        name: /internal · round 1\s*Ryan · 1 resolved · hidden from client/i,
+        name: /internal review\s*Ryan · 1 resolved · hidden from client/i,
       }),
     ).toBeVisible();
     const n4 = rail.getByTestId("comment").filter({ hasText: "Remove this line" });
+    // Polish round: one line until opened.
+    await expect(n4.getByTestId("note-line")).toContainText("Remove this line");
+    await expect(n4).not.toContainText("Box · slide 1");
+    await n4.getByTestId("note-toggle").click();
     await expect(n4).toContainText("Box · slide 1");
     await expect(rail.getByTestId("comment").filter({ hasText: "wait for legal" })).toContainText(
       "Hidden from Doug",
@@ -1325,7 +1388,7 @@ test.describe("Review rounds (round C)", () => {
     expect(db.sends).toEqual([{ p_link: "link-4" }]);
     await expect(banner).toHaveCount(0);
     await expect(card(page, "Walk it off").getByTestId("card-status")).toHaveText("To review");
-    await expect(page.getByTestId("round-pill")).toHaveText("Round 2 · With the client");
+    await expect(page.getByTestId("round-pill")).toHaveText("With Doug");
 
     const after = await loadAnswer(client, () => client.reload());
     expect(after.posts.map((p) => p.id)).toEqual(["p-1", "p-2", "p-3"]);
@@ -1339,16 +1402,17 @@ test.describe("Review rounds (round C)", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await ready(page, "/review/link-4");
     await page.getByRole("button", { name: "Link settings" }).click();
-    await page.getByRole("button", { name: "Send again · starts Round 3" }).click();
+    await page.getByRole("button", { name: "Send again for a 2nd look" }).click();
     const dialog = page.getByRole("dialog", { name: "Send OBU · Week 4 to Doug again?" });
-    await expect(dialog).toContainText("with the notes from earlier rounds");
+    await expect(dialog).toContainText("This starts Doug’s 2nd look");
+    await expect(dialog).toContainText("with the notes from earlier looks");
     await dialog.getByRole("button", { name: "Just copy the link" }).click();
-    await expect(page.getByText("Round 3 started. Link copied.")).toBeVisible();
+    await expect(page.getByText("Sent to Doug for a 2nd look. Link copied.")).toBeVisible();
     expect(db.sends).toEqual([{ p_link: "link-4", p_message: "" }]);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
       new RegExp(`^http.*/r/${TOKEN}$`),
     );
-    await expect(page.getByTestId("round-pill")).toHaveText("Round 3 · With the client");
+    await expect(page.getByTestId("round-pill")).toHaveText("With Doug · 2nd look");
   });
 
   test("notes on the media: drag a box (tap a pin on phones), or Enter and the arrow keys", async ({
@@ -1380,8 +1444,8 @@ test.describe("Review rounds (round C)", () => {
     // 23f: the note, numbered; in a client round it can stay hidden from Doug.
     const pop = preview.getByRole("form", { name: /New note/ });
     await expect(pop).toContainText(phone ? "1New note here" : "1New note on this area");
-    await expect(pop.getByRole("textbox", { name: "New note" })).toBeFocused();
-    await pop.getByRole("textbox", { name: "New note" }).fill("Can the bowl be a bit brighter?");
+    await expect(pop.getByLabel("New note", { exact: true })).toBeFocused();
+    await pop.getByLabel("New note", { exact: true }).fill("Can the bowl be a bit brighter?");
     await noSidewaysScroll(page);
     await expect(page).toHaveScreenshot("box-note.png");
     await pop.getByLabel("Hide from Doug").check();
@@ -1407,6 +1471,8 @@ test.describe("Review rounds (round C)", () => {
     await expect(
       preview.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }),
     ).toBeVisible();
+    // Polish round: one line until opened.
+    await rail.getByTestId("note-toggle").click();
     await expect(rail.getByTestId("comment")).toContainText(
       phone ? "Pin · slide 1 · Feed" : "Box · slide 1 · Feed",
     );
@@ -1440,7 +1506,7 @@ test.describe("Review rounds (round C)", () => {
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("ArrowUp");
-      await pop.getByRole("textbox", { name: "New note" }).fill("A pin from the keyboard");
+      await pop.getByLabel("New note", { exact: true }).fill("A pin from the keyboard");
       await pop.getByRole("button", { name: "Add note" }).click();
       await expect.poll(() => db.comments.length).toBe(2);
       expect(db.comments[1]).toMatchObject({ pin_x: 54, pin_y: 48, box_w: null, view: "opened" });
@@ -1484,7 +1550,7 @@ test.describe("Review rounds (round C)", () => {
       await expect(pop).toHaveCount(0);
       await expect(big).toBeVisible();
       await drag(target);
-      await pop.getByRole("textbox", { name: "New note" }).fill("Brighter, please");
+      await pop.getByLabel("New note", { exact: true }).fill("Brighter, please");
       await pop.getByRole("button", { name: "Add note" }).click();
       await ask.getByLabel("Your name").fill("Doug");
       await ask.getByRole("button", { name: "Continue" }).click();
@@ -1786,6 +1852,8 @@ test.describe("A real week (overnight walkthrough)", () => {
       await page.getByRole("button", { name: "Add post" }).click();
       await page.getByRole("list", { name: "Add" }).getByRole("button", { name: /^Post/ }).click();
       await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
+      // Polish round: nothing is ticked on a new post; each of these starts on Instagram.
+      await turnOn("Instagram");
     };
     const input = () => page.getByTestId("review-file-input");
     const versions = () => page.getByRole("list", { name: "Versions" });
@@ -1882,7 +1950,7 @@ test.describe("A real week (overnight walkthrough)", () => {
     await expect(send).toBeVisible();
     await shot(page, "10-send");
     await send.getByRole("button", { name: "Just copy the link" }).click();
-    await expect(page.getByText("Round 2 started. Link copied.")).toBeVisible();
+    await expect(page.getByText("Sent to Doug. Link copied.")).toBeVisible();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
 
     // The client: approves the carousel, a box note and changes on the photo's Instagram, approves the rest.
@@ -1935,7 +2003,7 @@ test.describe("A real week (overnight walkthrough)", () => {
       const big = client.getByRole("dialog", { name: /^Instagram, / });
       await drag(big.getByRole("button", { name: "Leave a note on the post" }));
       const pop = big.getByRole("form", { name: "New note" });
-      await pop.getByRole("textbox", { name: "New note" }).fill("This corner is too dark");
+      await pop.getByLabel("New note", { exact: true }).fill("This corner is too dark");
       await pop.getByRole("button", { name: "Add note" }).click();
       await giveName();
       await expect(big.getByRole("button", { name: "Box 1", exact: true })).toBeVisible();
@@ -2279,5 +2347,341 @@ test.describe("Real profile grid (Round F)", () => {
     await expect(grid.getByTestId("grid-tile").first().locator("img")).toBeVisible();
     await grid.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await expect(preview.locator("figure").first()).toHaveScreenshot("team-grid-after.png");
+  });
+});
+
+test.describe("Polish round (client)", () => {
+  /** The client's notes: the panel on a computer, the "N notes" sheet on tablets and phones. */
+  const openNotes = async (client: Page) => {
+    if (isWide(client)) return notesOn(client, "Instagram");
+    await postArea(client)
+      .getByRole("button", { name: /\d+ notes?/ })
+      .click();
+    return client.getByRole("dialog", { name: /Notes/ });
+  };
+
+  test("the guided tour: after the intro, Next / Back / Skip, once per link, ? plays it again", async ({
+    browser,
+  }, info) => {
+    const db = freshDb();
+    const client = await clientPage(browser, info, db, { tour: true });
+    await openAsClient(client);
+    const tour = client.getByTestId("guided-tour");
+    const card = tour.getByRole("dialog");
+    await expect(card).toBeVisible();
+    // The platform tabs first (the post has Instagram and Facebook), pointed at on the page.
+    await expect(card).toContainText(/^1 of [34]/);
+    await expect(card.getByRole("heading")).toHaveText("One tab per platform");
+    await expect(tour.getByTestId("tour-spotlight")).toBeVisible();
+    await expect(card).toBeFocused();
+    await card.getByRole("button", { name: "Next" }).click();
+    await expect(card.getByRole("heading")).toHaveText("Leave a note on the post");
+    await expect(card).toContainText(
+      isWide(client) ? "Click a spot, or drag a box" : "Tap a spot on the post",
+    );
+    await expect(client).toHaveScreenshot("client-tour.png");
+    await card.getByRole("button", { name: "Back" }).click();
+    await expect(card.getByRole("heading")).toHaveText("One tab per platform");
+    // To the end: Approve / Ask for changes, then Done.
+    for (let i = 0; i < 5 && !(await card.getByRole("button", { name: "Done" }).isVisible()); i++)
+      await card.getByRole("button", { name: "Next" }).click();
+    await expect(card.getByRole("heading")).toHaveText("Approve or ask for changes");
+    await card.getByRole("button", { name: "Done" }).click();
+    await expect(tour).toHaveCount(0);
+
+    // Once per link on this device.
+    await client.reload();
+    await client.locator("h1").first().waitFor();
+    await client.waitForTimeout(300);
+    await expect(tour).toHaveCount(0);
+
+    // "?" in the top bar plays it again; Esc (or Skip) ends it.
+    await client.getByTestId("tour-replay").click();
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("heading")).toHaveText("One tab per platform");
+    await client.keyboard.press("Escape");
+    await expect(tour).toHaveCount(0);
+    await client.getByTestId("tour-replay").click();
+    await card.getByRole("button", { name: "Skip" }).click();
+    await expect(tour).toHaveCount(0);
+    if (isPhone(client)) await tapTargetsOk(client);
+    await client.context().close();
+  });
+
+  test("the client edits and deletes their own notes, until the team replies", async ({
+    browser,
+  }, info) => {
+    const KEY = "k".repeat(43);
+    const mine = await keyHash(KEY);
+    const db = freshDb();
+    const note = (id: string, body: string, over: Row = {}): Row => ({
+      id,
+      post_id: "p-1",
+      author_name: "Doug",
+      author_kind: "client",
+      body,
+      slide: 0,
+      pin_x: null,
+      pin_y: null,
+      platform: "instagram",
+      round_id: "link-4:r2",
+      parent_id: null,
+      hidden_from_client: false,
+      client_key_hash: mine,
+      resolved_at: null,
+      created_at: "2026-12-15T10:00:00Z",
+      ...over,
+    });
+    db.comments = [
+      note("c-1", "Make the logo smaller"),
+      note("c-2", "Never mind this one"),
+      note("c-3", "From another browser", { client_key_hash: "0".repeat(64) }),
+      note("c-4", "Answered already"),
+      {
+        ...note("c-5", "We’ll fix it.", { parent_id: "c-4" }),
+        author_kind: "team",
+        author_name: "Ryan",
+        client_key_hash: null,
+      },
+    ];
+    const client = await clientPage(browser, info, db);
+    await client.addInitScript((key) => localStorage.setItem("review_note_key", key), KEY);
+    await openAsClient(client);
+    const notes = await openNotes(client);
+    const item = (text: string) => notes.getByTestId("comment").filter({ hasText: text });
+    // Only this browser's notes, with no reply from the team, can change.
+    await expect(item("Make the logo smaller").getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(item("From another browser").getByRole("button", { name: "Edit" })).toHaveCount(0);
+    await expect(item("Answered already").getByRole("button", { name: "Edit" })).toHaveCount(0);
+    expect(db.calls.find((c) => c.action === "load")?.note_key).toBe(KEY);
+
+    // Edit: Enter saves, "(edited)" shows.
+    await item("Make the logo smaller").getByRole("button", { name: "Edit" }).click();
+    const box = notes.getByLabel("Change your note");
+    await expect(box).toBeFocused();
+    await box.fill("Make the logo a bit smaller");
+    await box.press("Enter");
+    await expect(item("Make the logo a bit smaller")).toContainText("(edited)");
+    expect(db.comments.find((c) => c.id === "c-1")).toMatchObject({
+      body: "Make the logo a bit smaller",
+    });
+    // Esc cancels an edit.
+    await item("Make the logo a bit smaller").getByRole("button", { name: "Edit" }).click();
+    await notes.getByLabel("Change your note").fill("Something else");
+    await notes.getByLabel("Change your note").press("Escape");
+    await expect(item("Make the logo a bit smaller")).toBeVisible();
+
+    // Delete asks first, in our own dialog.
+    await item("Never mind this one").getByRole("button", { name: "Delete" }).click();
+    const confirm = client.getByRole("dialog", { name: "Delete this note?" });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole("button", { name: "Delete note" }).click();
+    await expect(notes.getByText("Never mind this one")).toHaveCount(0);
+    expect(db.comments.some((c) => c.id === "c-2")).toBe(false);
+
+    // The team replies meanwhile: the function says locked, the page loads again and the buttons go.
+    db.comments.push({
+      ...note("c-6", "Done.", { parent_id: "c-1" }),
+      author_kind: "team",
+      author_name: "Ryan",
+      client_key_hash: null,
+    });
+    await item("Make the logo a bit smaller").getByRole("button", { name: "Edit" }).click();
+    await notes.getByLabel("Change your note").fill("Too late");
+    await notes.getByRole("button", { name: "Save" }).click();
+    await expect(
+      client.getByText("The team has replied to this note or closed it, so it can’t change now."),
+    ).toBeVisible();
+    await expect(
+      item("Make the logo a bit smaller").getByRole("button", { name: "Edit" }),
+    ).toHaveCount(0);
+    await client.context().close();
+  });
+
+  test("where notes go: a hover hint on the phones, and on the profile a link to the feed", async ({
+    browser,
+  }, info) => {
+    const db = freshDb();
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    const area = postArea(client);
+    if (isWide(client)) {
+      const feed = area.getByTestId("stage-feed");
+      const hint = feed.getByTestId("note-hover-hint");
+      await expect(hint).toHaveCSS("opacity", "0");
+      await feed.hover();
+      await expect(hint).toHaveCSS("opacity", "1");
+      await expect(hint).toHaveText("Click to add a note");
+      await expect(area.getByTestId("stage-profile").getByTestId("note-hover-hint")).toHaveCount(0);
+      // The profile says where notes go; its link opens the feed big.
+      await area.getByTestId("profile-note-hint").getByRole("button").click();
+      const gallery = client
+        .getByRole("dialog")
+        .filter({ has: client.getByRole("radiogroup", { name: "View" }) });
+      await expect(gallery.getByRole("radio", { name: "In the feed" })).toBeChecked();
+      // In the gallery, the profile view says it too, and switches back.
+      await gallery.getByRole("radio", { name: /profile/i }).click();
+      await gallery.getByTestId("profile-note-hint").getByRole("button").click();
+      await expect(gallery.getByRole("radio", { name: "In the feed" })).toBeChecked();
+    } else {
+      await area.getByRole("radio", { name: /Profile/ }).click();
+      const hint = area.getByTestId("profile-note-hint");
+      await expect(hint).toContainText("Notes go on the feed or opened view.");
+      await hint.getByRole("button").click();
+      await expect(area.getByRole("radio", { name: "Feed" })).toBeChecked();
+      await expect(area.getByTestId("profile-note-hint")).toHaveCount(0);
+    }
+    await client.context().close();
+  });
+
+  test("the post rail: outlines, numbers and dots are whole", async ({ browser }, info) => {
+    test.skip(info.project.name !== "desktop-1440", "the rail is on computers only");
+    const db = freshDb();
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    const rail = client.getByTestId("post-rail");
+    // Nothing sticks out of the scrolling rail (which would be clipped).
+    const clipped = await rail.evaluate((nav) => {
+      const box = nav.getBoundingClientRect();
+      return [...nav.querySelectorAll("li button, li button span")]
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          // The current post's ring sits 4 px outside its button; the number badge has no ring.
+          const ring = el.tagName === "BUTTON" ? 4 : 0;
+          return r.left - ring < box.left || r.right + ring > box.right || r.top - ring < box.top;
+        })
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return `${el.tagName} ${el.className} ${r.left - box.left},${box.right - r.right},${r.top - box.top}`;
+        });
+    });
+    expect(clipped).toEqual([]);
+    await rail.getByRole("button").nth(1).hover();
+    await expect(client.getByTestId("rail-tip")).toContainText("Small steps");
+    await expect(rail).toHaveScreenshot("client-rail.png");
+  });
+});
+
+test.describe("Polish round (team notes)", () => {
+  test("the notes rail: one line each until opened, Expand all / Collapse all, and @mentions", async ({
+    page,
+  }) => {
+    const db = freshDb();
+    db.links = [link({ reviewer_name: "Doug" })];
+    const n = (id: string, body: string, over: Row = {}): Row => ({
+      id,
+      post_id: "p-1",
+      author_name: "Doug",
+      author_kind: "client",
+      body,
+      slide: 0,
+      pin_x: 20,
+      pin_y: 30,
+      box_w: null,
+      box_h: null,
+      view: "feed",
+      platform: "instagram",
+      round_id: "link-4:r2",
+      parent_id: null,
+      hidden_from_client: false,
+      mentions: [],
+      resolved_at: null,
+      created_at: "2026-12-15T10:00:00Z",
+      ...over,
+    });
+    db.comments = [
+      n("n-1", "Could the logo be a little smaller? It fights with the headline right now."),
+      n("n-2", "Love the colours", { pin_x: 60, pin_y: 60 }),
+      n("n-3", "Old one, done", { resolved_at: "2026-12-15T11:00:00Z" }),
+    ];
+    await stubTeam(page, db);
+    await page.route("**/rest/v1/rpc/team_members", (r) =>
+      r.fulfill(
+        json([
+          {
+            id: ME,
+            email: "fatima.noor@breakthirty.com",
+            full_name: "Fatima Noor",
+            role: "admin",
+            disabled_at: null,
+            last_sign_in_at: null,
+            created_at: "2026-11-01T00:00:00Z",
+          },
+          {
+            id: "00000000-0000-4000-8000-000000000002",
+            email: "sam@breakthirty.com",
+            full_name: "Sam Rivers",
+            role: "member",
+            disabled_at: null,
+            last_sign_in_at: null,
+            created_at: "2026-11-01T00:00:00Z",
+          },
+        ]),
+      ),
+    );
+    await ready(page, "/review/link-4/p-1");
+    const rail = page.getByRole("region", { name: "Notes" });
+    const item = (text: string) => rail.getByTestId("comment").filter({ hasText: text });
+    // One line each; the buttons show once a note is opened.
+    await expect(item("Could the logo")).toBeVisible();
+    await expect(item("Could the logo").getByRole("button", { name: "Resolve" })).toHaveCount(0);
+    await expect(item("Could the logo").getByTestId("note-line").locator("span").first()).toHaveCSS(
+      "white-space",
+      "nowrap",
+    );
+    // Resolved ones start folded.
+    await expect(rail.getByRole("button", { name: "Resolved (1)" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await item("Could the logo").getByTestId("note-line").click();
+    await expect(item("Could the logo").getByRole("button", { name: "Resolve" })).toBeVisible();
+    await expect(item("Could the logo").getByTestId("note-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    // Expand all opens every note and the resolved ones; Collapse all folds them again.
+    await rail.getByRole("button", { name: "Collapse all" }).click();
+    await expect(item("Could the logo").getByRole("button", { name: "Resolve" })).toHaveCount(0);
+    await rail.getByRole("button", { name: "Expand all" }).click();
+    await expect(item("Love the colours").getByRole("button", { name: "Resolve" })).toBeVisible();
+    await expect(rail.getByRole("button", { name: "Resolved (1)" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(item("Old one, done").getByRole("button", { name: "Reopen" })).toBeVisible();
+    await expect(page).toHaveScreenshot("notes-rail-expanded.png");
+    await rail.getByRole("button", { name: "Collapse all" }).click();
+    await expect(rail.getByRole("button", { name: "Expand all" })).toBeVisible();
+
+    // Picking a pin on the phone opens its note.
+    await page
+      .getByRole("region", { name: "Preview" })
+      .getByRole("button", { name: "Pin 2" })
+      .first()
+      .click();
+    await expect(item("Love the colours").getByRole("button", { name: "Resolve" })).toBeVisible();
+
+    // @ lists the team (not me); Enter picks; the note goes with the mention.
+    const box = rail.getByLabel("Reply to Doug");
+    await box.fill("Thanks @");
+    await box.press("End");
+    await box.pressSequentially("Sa");
+    const list = page.getByTestId("mention-list");
+    await expect(list.getByRole("option")).toHaveText([/Sam/]);
+    await expect(list).not.toContainText("Fatima");
+    await box.press("Enter");
+    await expect(box).toHaveValue("Thanks @Sam ");
+    await box.pressSequentially("can you look?");
+    await box.press("Enter");
+    await expect.poll(() => db.comments.at(-1)?.body).toBe("Thanks @Sam can you look?");
+    expect(db.comments.at(-1)?.mentions).toEqual(["00000000-0000-4000-8000-000000000002"]);
+    await expect(box).toHaveValue("");
+    // Deleting the name drops the mention.
+    await box.fill("no one here");
+    await box.press("Enter");
+    await expect.poll(() => db.comments.at(-1)?.body).toBe("no one here");
+    expect(db.comments.at(-1)?.mentions ?? []).toEqual([]);
   });
 });

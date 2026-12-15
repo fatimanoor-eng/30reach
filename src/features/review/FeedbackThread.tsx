@@ -4,12 +4,17 @@
 // Round B2 (14 Dec): on a post with several platforms, each comment says which one it was left on ("on Instagram").
 // Round C (15 Dec): replies (the team's, one level) show under their note; notes from earlier client rounds sit under
 // "Earlier rounds", collapsed and read-only (the client's page; the team has the notes rail).
-import { ChevronDown, Check, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+// Polish round (16 Dec 2026): on the client's page, Edit and Delete on their own notes in this round, until the
+// team replies ("edited" after a change). Delete asks first, in our own dialog.
+import { ChevronDown, Check, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { Avatar } from "../../components/Avatar";
+import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { initialsFor } from "../../lib/auth/domain";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 import { authorLabel, shortAgo } from "./review-share";
+import { lookName } from "./round-rules";
 
 export type ThreadComment = {
   id: string;
@@ -26,9 +31,19 @@ export type ThreadComment = {
   round?: number;
   resolved_at: string | null;
   created_at: string;
+  /** Polish round: when its words last changed. */
+  edited_at?: string | null;
 };
 
-export function FeedbackThread({
+/** The client's own notes (Polish round): which can change, and how. */
+export type OwnNotes<C extends ThreadComment = ThreadComment> = {
+  canChange: (c: C) => boolean;
+  edit: (c: C, body: string) => Promise<void>;
+  remove: (c: C) => Promise<void>;
+  busy: boolean;
+};
+
+export function FeedbackThread<C extends ThreadComment = ThreadComment>({
   comments,
   earlier = [],
   pins,
@@ -37,23 +52,27 @@ export function FeedbackThread({
   onResolve,
   many,
   platforms = false,
+  own,
 }: {
-  comments: ThreadComment[];
+  comments: C[];
   /** Round C: notes (and replies) from earlier rounds: collapsed, read-only. */
-  earlier?: ThreadComment[];
+  earlier?: C[];
   /** comment id → pin number */
   pins: Map<string, number>;
   active?: string | null;
   /** A pinned comment was picked: show its pin. */
-  onPick?: (c: ThreadComment) => void;
+  onPick?: (c: C) => void;
   /** Team only. */
-  onResolve?: (c: ThreadComment, resolved: boolean) => void;
+  onResolve?: (c: C, resolved: boolean) => void;
   /** More than one slide: say which slide a pin is on. */
   many?: boolean;
   /** The post has several platforms: say which one each comment is on. */
   platforms?: boolean;
+  /** The client's page: Edit and Delete on their own notes. */
+  own?: OwnNotes<C>;
 }) {
   const [showResolved, setShowResolved] = useState(false);
+  const [deleting, setDeleting] = useState<C | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
   // "20 min" stays right while the page is open.
   const [now, setNow] = useState(() => Date.now());
@@ -62,8 +81,7 @@ export function FeedbackThread({
     return () => clearInterval(t);
   }, []);
   const tops = comments.filter((c) => !c.parent_id);
-  const repliesTo = (c: ThreadComment) =>
-    [...comments, ...earlier].filter((r) => r.parent_id === c.id);
+  const repliesTo = (c: C) => [...comments, ...earlier].filter((r) => r.parent_id === c.id);
   const open = tops.filter((c) => !c.resolved_at);
   const resolved = tops.filter((c) => c.resolved_at);
   // Earlier rounds, newest first.
@@ -91,9 +109,30 @@ export function FeedbackThread({
               many={many}
               platforms={platforms}
               now={now}
+              own={own}
+              onDelete={setDeleting}
             />
           ))}
         </ul>
+      )}
+      {own && (
+        <ConfirmDialog
+          open={!!deleting}
+          onClose={() => {
+            if (!own.busy) setDeleting(null);
+          }}
+          title="Delete this note?"
+          description="It goes for good, and the team won’t see it."
+          confirmLabel="Delete note"
+          busy={own.busy}
+          onConfirm={() => {
+            if (!deleting) return;
+            own.remove(deleting).then(
+              () => setDeleting(null),
+              () => setDeleting(null),
+            );
+          }}
+        />
       )}
       {resolved.length > 0 && (
         <div>
@@ -146,9 +185,9 @@ export function FeedbackThread({
           {showEarlier && (
             <div className="mt-2 flex flex-col gap-3">
               {earlierRounds.map((n) => (
-                <section key={n} aria-label={`Round ${n}`} className="flex flex-col gap-2">
+                <section key={n} aria-label={lookName(n)} className="flex flex-col gap-2">
                   <h3 className="font-mono text-small text-muted-strong uppercase">
-                    Round {n} · Read only
+                    {lookName(n)} · Read only
                   </h3>
                   <ul className="flex flex-col gap-4 opacity-70">
                     {earlierTops
@@ -175,7 +214,7 @@ export function FeedbackThread({
   );
 }
 
-function CommentItem({
+function CommentItem<C extends ThreadComment>({
   c,
   replies = [],
   n,
@@ -185,17 +224,36 @@ function CommentItem({
   many,
   platforms,
   now,
+  own,
+  onDelete,
 }: {
-  c: ThreadComment;
-  replies?: ThreadComment[];
+  c: C;
+  replies?: C[];
   n: number | undefined;
   active?: boolean;
-  onPick?: (c: ThreadComment) => void;
-  onResolve?: (c: ThreadComment, resolved: boolean) => void;
+  onPick?: (c: C) => void;
+  onResolve?: (c: C, resolved: boolean) => void;
   many?: boolean;
   platforms?: boolean;
   now: number;
+  own?: OwnNotes<C>;
+  onDelete?: (c: C) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(c.body);
+  const id = useId();
+  const mayChange = !!own?.canChange(c);
+  const save = () => {
+    if (!own || !text.trim() || own.busy) return;
+    if (text.trim() === c.body) {
+      setEditing(false);
+      return;
+    }
+    own.edit(c, text).then(
+      () => setEditing(false),
+      () => undefined,
+    );
+  };
   return (
     <li data-testid="comment" className="flex gap-2.5">
       <Avatar
@@ -226,7 +284,87 @@ function CommentItem({
             <span className="text-muted">on {REVIEW_PLATFORM_NAME[c.platform]}</span>
           )}
         </p>
-        <p className="mt-1 text-body-sm break-words whitespace-pre-line">{c.body}</p>
+        {editing ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                // Only the edit closes: not the notes sheet or dialog around it (a native <dialog> closes
+                // on Esc's default action, so stopping the bubble alone isn't enough).
+                e.preventDefault();
+                e.stopPropagation();
+                setText(c.body);
+                setEditing(false);
+              }
+            }}
+            className="mt-1.5 flex flex-col gap-2"
+          >
+            <label htmlFor={`${id}-edit`} className="sr-only">
+              Change your note
+            </label>
+            <textarea
+              id={`${id}-edit`}
+              autoFocus
+              rows={2}
+              value={text}
+              maxLength={2000}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  save();
+                }
+              }}
+              className="[field-sizing:content] max-h-40 min-h-11 resize-none rounded-control border border-line bg-surface px-3 py-2.5 text-body-sm outline-none focus:border-ink"
+            />
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setText(c.body);
+                  setEditing(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!text.trim() || !!own?.busy}>
+                Save
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <p className="mt-1 text-body-sm break-words whitespace-pre-line">
+            {c.body}
+            {c.edited_at && <span className="ml-1.5 text-small text-muted">(edited)</span>}
+          </p>
+        )}
+        {mayChange && !editing && (
+          <p className="-ml-1 flex items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setText(c.body);
+                setEditing(true);
+              }}
+              className="inline-flex min-h-11 items-center gap-1 px-1 text-small font-medium text-muted hover:text-ink md:min-h-8"
+            >
+              <Pencil size={13} aria-hidden="true" />
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete?.(c)}
+              className="inline-flex min-h-11 items-center gap-1 px-1 text-small font-medium text-muted hover:text-spark md:min-h-8"
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              Delete
+            </button>
+          </p>
+        )}
         {replies.length > 0 && (
           <ul aria-label="Replies" className="mt-2 flex flex-col gap-2 border-l-2 border-line pl-3">
             {replies.map((r) => (

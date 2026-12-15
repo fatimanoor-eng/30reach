@@ -60,6 +60,7 @@ export function PostPhone({
         poll={post.poll}
         thread={post.thread}
         link={post.link}
+        sound={post.sound ?? null}
         view={view}
       />
     </PinLayerContext.Provider>
@@ -131,13 +132,13 @@ export function DecisionButtons({
   );
   if (stacked)
     return (
-      <div className="flex flex-col gap-2.5">
+      <div data-tour="decide" className="flex flex-col gap-2.5">
         {approve}
         {ask}
       </div>
     );
   return (
-    <div className="flex shrink-0 flex-col items-end gap-2">
+    <div data-tour="decide" className="flex shrink-0 flex-col items-end gap-2">
       <div className="flex gap-2.5">
         {ask}
         {approve}
@@ -240,6 +241,7 @@ export function NotesPanel({
             pins={s.numbers}
             active={s.active}
             many={s.many}
+            own={s.own}
             onPick={(c) => {
               s.setSlide(c.slide);
               s.setActive(c.id);
@@ -361,5 +363,45 @@ export function NoteBox({
         </label>
       </div>
     </form>
+  );
+}
+
+/**
+ * Polish round (16 Dec 2026): on the profile view, where notes can't go, a line saying where they do and a
+ * button that switches to that view. `dark`: on the gallery's dark backdrop.
+ */
+export function ProfileNoteHint({
+  target,
+  onSwitch,
+  dark = false,
+  className = "",
+}: {
+  /** The view the button switches to, e.g. "In the feed". */
+  target: string;
+  onSwitch: () => void;
+  dark?: boolean;
+  className?: string;
+}) {
+  return (
+    <p
+      data-testid="profile-note-hint"
+      className={`flex flex-wrap items-center justify-center gap-x-1.5 text-center text-small ${
+        dark ? "text-white/85" : "text-muted-strong"
+      } ${className}`}
+    >
+      Notes go on the feed or opened view.
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSwitch();
+        }}
+        className={`-my-2 inline-flex min-h-11 items-center font-medium underline underline-offset-2 md:min-h-8 ${
+          dark ? "text-white" : "text-ink"
+        }`}
+      >
+        Go to “{target}”
+      </button>
+    </p>
   );
 }

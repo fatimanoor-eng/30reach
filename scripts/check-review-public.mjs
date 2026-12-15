@@ -35,6 +35,11 @@
  * Round E (15 Dec 2026): load also sends link.reviewer_name and client.wordmark; the throwaway Round C link is then
  * revoked, and load must answer 404 link_ended with only the link's name and the client's brand (no posts), while a
  * comment on it is refused with no name.
+ *
+ * Polish round (16 Dec 2026): edit_note / delete_note with a made-up token answer 404, a malformed key 400. With the
+ * service role, on a throwaway link with the client: a note left with a device key comes back `mine` for that key only
+ * (and never with its hash); another key may not edit it (403 not_yours); its own key edits it (edited_at set) and
+ * deletes another; once the team replies, it is locked (409).
  */
 const URL_ = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -166,6 +171,32 @@ report(
   profileBad.status === 404 && profileBad.body?.error === "link_ended",
   "profile with a made-up token",
   `HTTP ${profileBad.status} ${short(profileBad.body)}`,
+);
+
+// Polish round: the client's own notes, with a made-up token or a malformed key.
+const NOTE_KEY_A = "a".repeat(22) + "B".repeat(21);
+const editBad = await publicFn({
+  action: "edit_note",
+  token: madeUp,
+  note_id: NO_SUCH_ID,
+  note_key: NOTE_KEY_A,
+  body: "x",
+});
+report(
+  editBad.status === 404,
+  "edit_note with a made-up token",
+  `HTTP ${editBad.status} ${short(editBad.body)}`,
+);
+const deleteBadKey = await publicFn({
+  action: "delete_note",
+  token: madeUp,
+  note_id: NO_SUCH_ID,
+  note_key: "short",
+});
+report(
+  deleteBadKey.status === 400,
+  "delete_note with a malformed key",
+  `HTTP ${deleteBadKey.status} ${short(deleteBadKey.body)}`,
 );
 
 const ids = async (token, label) => {
@@ -607,11 +638,155 @@ async function checkRounds() {
   }
 }
 
+async function checkOwnNotes() {
+  const linkId = crypto.randomUUID();
+  const postId = crypto.randomUUID();
+  const KEY_B = "c".repeat(43);
+  let linkMade = false;
+  try {
+    const [client] = await admin("GET", "clients?select=id&order=created_at&limit=1");
+    if (!client) return report("warn", "own notes", "skipped — no client");
+    const [link] = await admin("POST", "review_links", {
+      id: linkId,
+      client_id: client.id,
+      name: `check-review-public P ${new Date().toISOString()}`,
+    });
+    linkMade = true;
+    const token = link.share_token;
+    TOKENS.push(token);
+    await admin("POST", "review_posts", {
+      id: postId,
+      client_id: client.id,
+      review_link_id: linkId,
+      caption: "check-review-public P",
+      media: [{ path: "check/1.jpg", type: "image", width: 1080, height: 1350 }],
+      status: "in_review",
+      sent_at: new Date().toISOString(),
+    });
+    const [r2] = await admin("POST", "review_rounds", {
+      link_id: linkId,
+      client_id: client.id,
+      number: 2,
+      kind: "client",
+    });
+    await admin("PATCH", `review_links?id=eq.${linkId}`, { current_round_id: r2.id });
+
+    const leave = (body) =>
+      publicFn({
+        action: "comment",
+        token,
+        post_id: postId,
+        name: "Check",
+        body,
+        note_key: NOTE_KEY_A,
+      });
+    const first = await leave("first");
+    const second = await leave("second");
+    const firstId = first.body?.comment?.id;
+    const secondId = second.body?.comment?.id;
+    report(
+      first.status === 200 && !!firstId && first.body.comment.mine === true,
+      "a note left with a key is mine",
+      `HTTP ${first.status} ${short(first.body)}`,
+    );
+    const asA = await publicFn({ action: "load", token, note_key: NOTE_KEY_A });
+    const asB = await publicFn({ action: "load", token, note_key: KEY_B });
+    const notesOf = (res) => res.body?.posts?.[0]?.comments ?? [];
+    report(
+      notesOf(asA).every((c) => c.mine === true) &&
+        notesOf(asB).every((c) => c.mine === false) &&
+        !/client_key_hash/.test(JSON.stringify(asA.body)),
+      "mine only for its own key, never the hash",
+      `as A: ${notesOf(asA)
+        .map((c) => c.mine)
+        .join(",")}; as B: ${notesOf(asB)
+        .map((c) => c.mine)
+        .join(",")}`,
+    );
+    const stranger = await publicFn({
+      action: "edit_note",
+      token,
+      note_id: firstId,
+      note_key: KEY_B,
+      body: "not mine",
+    });
+    report(
+      stranger.status === 403 && stranger.body?.error === "not_yours",
+      "another key may not edit it",
+      `HTTP ${stranger.status} ${short(stranger.body)}`,
+    );
+    const edited = await publicFn({
+      action: "edit_note",
+      token,
+      note_id: firstId,
+      note_key: NOTE_KEY_A,
+      body: "first, changed",
+    });
+    report(
+      edited.status === 200 &&
+        edited.body?.comment?.body === "first, changed" &&
+        !!edited.body?.comment?.edited_at,
+      "its own key edits it",
+      `HTTP ${edited.status} ${short(edited.body)}`,
+    );
+    const deleted = await publicFn({
+      action: "delete_note",
+      token,
+      note_id: secondId,
+      note_key: NOTE_KEY_A,
+    });
+    const gone = await admin("GET", `review_comments?id=eq.${secondId}&select=id`);
+    report(
+      deleted.status === 200 && Array.isArray(gone) && gone.length === 0,
+      "its own key deletes another",
+      `HTTP ${deleted.status}; ${Array.isArray(gone) && gone.length === 0 ? "gone" : "STILL THERE"}`,
+    );
+    await admin("POST", "review_comments", {
+      post_id: postId,
+      author_name: "Check",
+      author_kind: "team",
+      body: "reply",
+      parent_id: firstId,
+      round_id: r2.id,
+    });
+    const locked = await publicFn({
+      action: "edit_note",
+      token,
+      note_id: firstId,
+      note_key: NOTE_KEY_A,
+      body: "too late",
+    });
+    report(
+      locked.status === 409 && locked.body?.error === "locked",
+      "locked once the team replies",
+      `HTTP ${locked.status} ${short(locked.body)}`,
+    );
+  } finally {
+    await admin("DELETE", `review_posts?id=eq.${postId}`, undefined, "return=minimal").catch(
+      () => undefined,
+    );
+    if (linkMade)
+      await admin("DELETE", `review_links?id=eq.${linkId}`, undefined, "return=minimal").catch(
+        (e) => report(false, "clean up", `${e.message} — delete review_links ${linkId} by hand`),
+      );
+    const left = await admin("GET", `review_links?id=eq.${linkId}&select=id`).catch(() => null);
+    report(
+      Array.isArray(left) && left.length === 0,
+      "clean up",
+      Array.isArray(left) && left.length === 0
+        ? "throwaway link, post and notes deleted"
+        : `delete review_links ${linkId} and its posts by hand`,
+    );
+  }
+}
+
 if (SERVICE) {
   console.log("\nDeciding per platform (service role, throwaway link):\n");
   await checkDecide();
   console.log("\nRounds: what the client sees (service role, throwaway link):\n");
   await checkRounds();
+  console.log("\nThe client's own notes (service role, throwaway link):\n");
+  await checkOwnNotes();
 } else console.log("! SUPABASE_SERVICE_ROLE_KEY not set: skipped the per-platform decide checks");
 
 console.log(

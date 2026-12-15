@@ -127,6 +127,10 @@ describe("which platforms can take the post", () => {
     expect(platformsAfterAdd(["instagram", "linkedin"], PDF)).toEqual(["instagram", "linkedin"]);
     expect(platformsAfterAdd(["instagram"], images(2))).toEqual(["instagram"]);
   });
+  it("platformsAfterAdd: nothing ticked stays nothing ticked (the person picks)", () => {
+    expect(platformsAfterAdd([], PDF)).toEqual([]);
+    expect(platformsAfterAdd([], images(2))).toEqual([]);
+  });
 });
 
 describe("captions per platform", () => {
@@ -453,7 +457,21 @@ describe("why the save buttons are off", () => {
     ).toEqual(["Instagram needs a photo or a video", "TikTok needs a video or photos"]);
     expect(
       saveBlockers({ ...base, ticked: [], format: { ...base.format, platforms: [] } }).add,
-    ).toEqual(["Pick a platform"]);
+    ).toEqual(["Pick at least one platform"]);
+  });
+  it("every save needs at least one platform (Polish round: none is ticked on a new post)", () => {
+    const b = saveBlockers({ ...base, ticked: [], format: { ...base.format, platforms: [] } });
+    expect(b.draft).toEqual(["Pick at least one platform"]);
+    expect(b.add).toEqual(["Pick at least one platform"]);
+  });
+  it("its own media left empty blocks sending, not a draft", () => {
+    const b = saveBlockers({
+      ...base,
+      ticked: ["instagram", "facebook"],
+      format: { ...base.format, own: { facebook: [] } },
+    });
+    expect(b.draft).toEqual([]);
+    expect(b.add).toContain("Add Facebook’s own media, or switch it to Main media");
   });
   it("a ticked platform the media rules out doesn't block when another can take it", () => {
     expect(saveBlockers({ ...base, ticked: ["instagram", "x"] }).add).toEqual([]);

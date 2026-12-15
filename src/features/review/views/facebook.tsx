@@ -322,7 +322,7 @@ export function FacebookReel({ caption, media }: ViewProps) {
   const text = caption.trim();
   return (
     <PhoneFrame label="Facebook reel, full screen" dark bleed bottom={<FbNav dark />}>
-      <Shot media={media.slice(0, 1)} className="absolute inset-0" />
+      <Shot media={media.slice(0, 1)} className="absolute inset-0" sound="top" />
       <div className="pointer-events-none absolute inset-x-0 top-11.5 z-10 flex items-center justify-between px-3 text-white drop-shadow">
         <span className="text-body-sm font-semibold">Reels</span>
         <Search size={20} aria-hidden="true" />
@@ -369,7 +369,7 @@ export function FacebookStory({ media }: ViewProps) {
   const [at, setFrame] = useSlide(media.length);
   return (
     <PhoneFrame label="Facebook story, full screen" dark bleed>
-      <Shot media={media} index={at} className="absolute inset-0" />
+      <Shot media={media} index={at} className="absolute inset-0" sound="top" />
       <div className="pointer-events-none absolute inset-x-0 top-11.5 z-10 bg-gradient-to-b from-ink/50 to-transparent pb-6 text-white">
         <StoryBars count={media.length} at={at} />
         <div className="flex items-center gap-2 px-3 pt-2">

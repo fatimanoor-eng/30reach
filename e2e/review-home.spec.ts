@@ -136,6 +136,8 @@ function world() {
     /** Overnight 1.2: deleted post ids, and the files removed from storage. */
     deleted: [] as string[],
     removed: [] as string[],
+    /** Polish round: links deleted with delete_review_link(). */
+    linkDeletes: [] as string[],
   };
 }
 type World = ReturnType<typeof world>;
@@ -165,6 +167,15 @@ async function setup(page: Page, w: World = world()) {
     return r.fulfill(json(w.links.map(storedLink)));
   });
   await stubRounds(page, () => w.links);
+  // Polish round: a link goes with its posts, in one call (the files are removed first, by the page).
+  await page.route("**/rest/v1/rpc/delete_review_link", (r) => {
+    const { p_link } = r.request().postDataJSON() as { p_link: string };
+    const gone = w.posts.filter((p) => p.review_link_id === p_link);
+    w.linkDeletes.push(p_link);
+    w.posts = w.posts.filter((p) => p.review_link_id !== p_link);
+    w.links = w.links.filter((l) => l.id !== p_link);
+    return r.fulfill(json(gone.length));
+  });
   // Round B1: saved through save_review_post(); fixtures stay readable and are served as stored (storedPost).
   await page.route("**/rest/v1/rpc/save_review_post", (r) => {
     const body = r.request().postDataJSON() as { p_post: Row; p_versions: Row[] };
@@ -403,6 +414,8 @@ test.describe("Review links (round A)", () => {
     await expect.poll(() => w.uploads.length).toBe(2);
     await expect(page.getByRole("progressbar")).toHaveCount(0);
 
+    // Polish round: a new post has no platform ticked; pick one before saving.
+    await page.getByRole("button", { name: "Turn on Instagram", exact: true }).click();
     // Saved: the address follows the post into its link.
     await page.getByRole("button", { name: "Add to review link" }).click();
     await expect(page.getByText("Added to Week 4")).toBeVisible();
@@ -636,6 +649,7 @@ test.describe("Review links (round A)", () => {
     await page.getByRole("button", { name: "Add post" }).click();
     await page.getByRole("list", { name: "Add" }).getByRole("button", { name: /^Post/ }).click();
     await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
+    await page.getByRole("button", { name: "Turn on Instagram", exact: true }).click();
     const failing = (r: Route) =>
       r.request().method() === "PUT" ? r.fulfill(json({ error: "boom" }, 500)) : r.fallback();
     await page.route("**/storage/v1/object/upload/sign/review-media/**", failing);
@@ -694,5 +708,67 @@ test.describe("Review links (round A)", () => {
     await setup(page);
     await ready(page, "/review/no-such-link");
     await expect(page.getByRole("heading", { name: "This link isn’t here" })).toBeVisible();
+  });
+});
+
+test.describe("Polish round (links)", () => {
+  test("delete a link from its row or its settings: our own confirm, with its posts", async ({
+    page,
+  }) => {
+    const w = await setup(page);
+    await ready(page, "/review");
+    await page.getByRole("button", { name: "More for “Week 4”" }).first().click();
+    await page
+      .getByRole("list", { name: "More for “Week 4”" })
+      .getByRole("button", { name: "Delete link" })
+      .click();
+    const confirm = page.getByRole("dialog", { name: "Delete “Week 4”?" });
+    await expect(confirm).toContainText("Its 4 posts go with it");
+    await expect(confirm).toContainText("The client’s link stops working.");
+    await expect(page).toHaveScreenshot("delete-link.png");
+    // Cancel keeps it.
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    expect(w.linkDeletes).toEqual([]);
+    await page.getByRole("button", { name: "More for “Week 4”" }).first().click();
+    await page
+      .getByRole("list", { name: "More for “Week 4”" })
+      .getByRole("button", { name: "Delete link" })
+      .click();
+    await confirm.getByRole("button", { name: "Delete link and 4 posts" }).click();
+    await expect(page.getByText("Deleted “Week 4”")).toBeVisible();
+    expect(w.linkDeletes).toEqual(["week-4"]);
+    // Each post's files went from storage first.
+    expect(w.removed.flat().filter((path) => path.includes("/p-")).length).toBe(4);
+    await expect(page.getByRole("link", { name: /^Week 4/ })).toHaveCount(0);
+
+    // From inside a link: Link settings › Delete link…, then back to the list.
+    await ready(page, "/review/holiday");
+    await page.getByRole("button", { name: "Link settings" }).click();
+    await page.getByRole("button", { name: "Delete link…" }).click();
+    const second = page.getByRole("dialog", { name: "Delete “Holiday Stories”?" });
+    await second.getByRole("button", { name: /^Delete link/ }).click();
+    await expect(page).toHaveURL(/\/review$/);
+    expect(w.linkDeletes).toEqual(["week-4", "holiday"]);
+  });
+
+  test("rename a link by clicking its name: Enter saves, Esc cancels", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/week-4");
+    await page.getByRole("button", { name: "Week 4, rename" }).click();
+    const name = page.getByRole("textbox", { name: "Link name" });
+    await expect(name).toBeFocused();
+    await name.fill("Something else");
+    await name.press("Escape");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Week 4");
+    expect(w.links.find((l) => l.id === "week-4")!.name).toBe("Week 4");
+
+    await page.getByRole("button", { name: "Week 4, rename" }).click();
+    await name.fill("Week 4 · New year");
+    await name.press("Enter");
+    await expect(page.getByText("Renamed to Week 4 · New year")).toBeVisible();
+    await expect.poll(() => w.links.find((l) => l.id === "week-4")!.name).toBe("Week 4 · New year");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Week 4 · New year");
+    if (isPhone(page)) await tapTargetsOk(page);
   });
 });

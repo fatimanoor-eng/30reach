@@ -8,6 +8,7 @@ import { useToast } from "../../../components/toast-context";
 import { usePopover } from "../../../lib/usePopover";
 import { type ReviewLink, useNewToken, useUpdateLink } from "../review-api";
 import { cleanName, dateFromExpiry, expiryFromDate, linkState, validUntil } from "../review-share";
+import { lookOf, ordinal } from "../round-rules";
 import { useCopyLink } from "./copy-link";
 
 const MAX_DAYS = 90;
@@ -20,10 +21,13 @@ export function LinkSettingsMenu({
   clientId,
   link,
   sendAgain,
+  onDelete,
 }: {
   clientId: string;
   link: ReviewLink;
-  /** In a client round: "Send again · starts Round N" opens the send dialog. */
+  /** Polish round: "Delete link…" (the page asks first, with how many posts go). */
+  onDelete?: () => void;
+  /** In a client round: "Send again for a 2nd look" opens the send dialog (`next`: the next round's number). */
   sendAgain?: { next: number; onClick: () => void } | null;
 }) {
   const toast = useToast();
@@ -183,7 +187,7 @@ export function LinkSettingsMenu({
                 }}
                 className="inline-flex min-h-11 items-center rounded-control px-2 text-left text-body-sm hover:bg-soft md:min-h-9"
               >
-                {`Send again · starts Round ${sendAgain.next}`}
+                {`Send again for a ${ordinal(lookOf({ number: sendAgain.next }))} look`}
               </button>
             )}
             <button
@@ -200,6 +204,18 @@ export function LinkSettingsMenu({
                 className="inline-flex min-h-11 items-center rounded-control px-2 text-left text-body-sm text-spark-text hover:bg-soft md:min-h-9"
               >
                 Revoke
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  onDelete();
+                }}
+                className="inline-flex min-h-11 items-center rounded-control px-2 text-left text-body-sm text-spark-text hover:bg-soft md:min-h-9"
+              >
+                Delete link…
               </button>
             )}
           </div>

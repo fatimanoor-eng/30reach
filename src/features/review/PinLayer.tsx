@@ -8,7 +8,7 @@
 import { Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PreviewMedia } from "./identity";
-import { MediaView } from "./PhoneFrame";
+import { MediaView, SoundToggle } from "./PhoneFrame";
 import { type MediaPin, noteLabel, PinLayerContext, ratioOf, usePinLayer } from "./pin-layer";
 import { boxBetween, nudge, percentAt, type PinSpot, round2 } from "./pin-rules";
 
@@ -239,19 +239,31 @@ export function Shot({
   index = 0,
   className = "",
   style,
+  sound = "corner",
 }: {
   /** All of the post's media (the slide count names the button). */
   media: PreviewMedia[];
   index?: number;
   className?: string;
   style?: React.CSSProperties;
+  /** Polish round: where a video's sound button goes ("top" on full-screen views). */
+  sound?: "corner" | "top";
 }) {
   const layer = usePinLayer();
   const m = media[index];
+  // Polish round (16 Dec): videos start muted; the button turns the sound on for this shot only.
+  const [muted, setMuted] = useState(true);
+  const toggle = m?.type === "video" && m.url && (
+    <SoundToggle muted={muted} onToggle={() => setMuted((v) => !v)} place={sound} />
+  );
   if (!layer || !m)
     return (
-      <div className={`overflow-hidden ${className}`} style={style}>
-        <MediaView media={m} className="size-full" />
+      <div
+        className={`${/\babsolute\b/.test(className) ? "" : "relative"} overflow-hidden ${className}`}
+        style={style}
+      >
+        <MediaView media={m} className="size-full" muted={muted} />
+        {toggle}
       </div>
     );
   const r = ratioOf(m);
@@ -268,7 +280,7 @@ export function Shot({
         <PinOverlay
           slide={index}
           label={noteLabel(index, media.length)}
-          content={<MediaView media={m} className="size-full" />}
+          content={<MediaView media={m} className="size-full" muted={muted} />}
           pins={layer.pins}
           draft={layer.draft}
           onPlace={layer.onPlace}
@@ -277,6 +289,7 @@ export function Shot({
           onPin={layer.onPin}
         />
       </div>
+      {toggle}
     </div>
   );
 }

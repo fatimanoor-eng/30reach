@@ -40,6 +40,8 @@ import {
 import { DeletePostDialog } from "../DeletePostDialog";
 import { LinkPostCard, type RoundState } from "./LinkPostCard";
 import { LinkSettingsMenu } from "./LinkSettingsMenu";
+import { LinkNameEdit } from "./LinkNameEdit";
+import { DeleteLinkDialog } from "./DeleteLinkDialog";
 import { Chip, LinkStatusPill, ProgressBar } from "./parts";
 import { useCopyLink } from "./copy-link";
 import { stashFiles, usePasteFiles } from "./paste";
@@ -61,6 +63,8 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
   const sendUpdate = useSendUpdate(data.clientId);
   const [sending, setSending] = useState<"first" | "again" | null>(null);
   const [deleting, setDeleting] = useState<ReviewPost | null>(null);
+  /** Polish round: Link settings › Delete link. */
+  const [deletingLink, setDeletingLink] = useState(false);
 
   const row = drafts ? null : (data.rows.find((r) => r.link.id === linkId) ?? null);
   const link = row?.link ?? null;
@@ -157,12 +161,15 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
       {back}
       <PageHeader
         title={link ? link.name : "Drafts"}
+        titleContent={
+          link && data.clientId ? <LinkNameEdit clientId={data.clientId} link={link} /> : undefined
+        }
         crumbs={["Review", link ? link.name : "Drafts"]}
         titleTrailing={
           link ? (
             <span className="flex flex-wrap items-center gap-2">
               <LinkStatusPill label={statusLabel(link)} ended={ended} />
-              {round && <RoundPill round={round} />}
+              {round && <RoundPill round={round} reviewer={link.reviewer_name} />}
             </span>
           ) : undefined
         }
@@ -184,6 +191,7 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
                     ? { next: round.number + 1, onClick: () => setSending("again") }
                     : null
                 }
+                onDelete={() => setDeletingLink(true)}
               />
               <a
                 href={ended ? undefined : `${reviewUrl(link.share_token)}?preview=1`}
@@ -332,6 +340,23 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
             title: post.kind === "profile" ? "Profile setup deleted" : "Post deleted",
             pose: "success",
           });
+        }}
+      />
+
+      <DeleteLinkDialog
+        link={deletingLink ? link : null}
+        postIds={
+          link
+            ? (data.posts.data ?? []).filter((x) => x.review_link_id === link.id).map((x) => x.id)
+            : []
+        }
+        sent={round?.kind === "client"}
+        clientId={data.clientId}
+        onClose={() => setDeletingLink(false)}
+        onDeleted={(gone) => {
+          setDeletingLink(false);
+          toast.show({ title: `Deleted “${gone.name}”`, pose: "success" });
+          navigate(path("/review"), { replace: true });
         }}
       />
 

@@ -27,6 +27,7 @@ import {
   X_THREAD_MAX_PARTS,
 } from "./review-formats";
 import type { Composer, ComposerItem } from "./use-composer";
+import { NativeSelect } from "../../components/NativeSelect";
 
 const ACCEPT_PART = "image/png,image/jpeg,image/webp,video/mp4,video/quicktime,.mov";
 
@@ -138,35 +139,37 @@ function PollEditor({
         {platforms.includes("x") && (
           <label className="flex flex-col gap-1.5 text-small text-muted-strong">
             Length on X
-            <select
+            <NativeSelect
               value={poll.x_days}
               onChange={(e) => set((p) => ({ ...p, x_days: Number(e.target.value) }))}
-              className={`${fieldClass} w-36`}
+              wrapClassName="w-36"
+              className={fieldClass}
             >
               {X_POLL_DAYS.map((d) => (
                 <option key={d} value={d}>
                   {d} {d === 1 ? "day" : "days"}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
         )}
         {platforms.includes("linkedin") && (
           <label className="flex flex-col gap-1.5 text-small text-muted-strong">
             Length on LinkedIn
-            <select
+            <NativeSelect
               value={poll.linkedin}
               onChange={(e) =>
                 set((p) => ({ ...p, linkedin: e.target.value as LinkedInPollLength }))
               }
-              className={`${fieldClass} w-36`}
+              wrapClassName="w-36"
+              className={fieldClass}
             >
               {LINKEDIN_POLL.map((d) => (
                 <option key={d} value={d}>
                   {LINKEDIN_POLL_LABEL[d]}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
         )}
       </div>

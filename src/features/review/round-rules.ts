@@ -21,13 +21,35 @@ export function currentRound<R extends RoundLike>(
   return rounds?.find((r) => r.id === link.current_round_id) ?? null;
 }
 
-/** "Round 1 · Internal", "Round 2 · With the client" (the round pill, 24b / 24c). */
-export const roundLabel = (round: RoundLike) =>
-  `Round ${round.number} · ${round.kind === "internal" ? "Internal" : "With the client"}`;
+/** "1st", "2nd", "3rd", "4th", "11th", "21st". */
+export function ordinal(n: number) {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th"}`;
+}
 
-/** "INTERNAL · ROUND 1", "CLIENT · ROUND 2" (the rail's group headings, shown in capitals). */
-export const roundHeading = (round: RoundLike) =>
-  `${round.kind === "internal" ? "Internal" : "Client"} · Round ${round.number}`;
+/**
+ * Polish round (16 Dec 2026): which look the client is on. Round 1 is the team's (internal), so a client round's look
+ * is its number minus one: Round 2 = the first look, Round 3 = the 2nd look.
+ */
+export const lookOf = (round: Pick<RoundLike, "number">) => Math.max(1, round.number - 1);
+
+/**
+ * A round in plain words (the round pill, the rail's group headings, the Send dialog): "Internal review",
+ * "With Doug" (the first client round), "With Doug · 2nd look", "With Doug · 3rd look".
+ */
+export function roundName(round: RoundLike, reviewer: string | null) {
+  if (round.kind === "internal") return "Internal review";
+  const who = `With ${reviewer?.trim() || "the client"}`;
+  const look = lookOf(round);
+  return look > 1 ? `${who} · ${ordinal(look)} look` : who;
+}
+
+/** The client's page, an earlier round: "First look", "2nd look". */
+export const lookName = (roundNumber: number) => {
+  const look = lookOf({ number: roundNumber });
+  return look === 1 ? "First look" : `${ordinal(look)} look`;
+};
 
 type Note = Pick<
   ReviewComment,
@@ -171,7 +193,7 @@ export function sendTitle(linkName: string, reviewer: string | null, again: bool
 
 export type RailGroup<N> = {
   round: RoundLike | null;
-  /** "Client · Round 2", or "Internal · Draft" for notes on a post in no link. */
+  /** "With Doug · 2nd look", "Internal review" (also for notes on a post in no link). */
   heading: string;
   current: boolean;
   /** Top-level notes, each with its replies and its pin's number (null: not on a spot). */
@@ -193,6 +215,8 @@ export function railGroups<N extends Note & { created_at: string }>(input: {
   currentRoundId: string | null;
   platform: ReviewPlatform | null;
   me: string | null;
+  /** The link's reviewer ("With Doug"). */
+  reviewer?: string | null;
 }): RailGroup<N>[] {
   const here = input.notes.filter((n) => !n.platform || n.platform === input.platform);
   const byRound = new Map<string | null, N[]>();
@@ -224,7 +248,7 @@ export function railGroups<N extends Note & { created_at: string }>(input: {
     ].filter(Boolean);
     groups.push({
       round,
-      heading: round ? roundHeading(round) : "Internal · Draft",
+      heading: round ? roundName(round, input.reviewer ?? null) : "Internal review",
       current: !!round && round.id === input.currentRoundId,
       notes,
       open,

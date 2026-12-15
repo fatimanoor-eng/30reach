@@ -18,7 +18,14 @@ import { REVIEW_PLATFORM_NAME } from "../review-rules";
 import { postTitle } from "../review-share";
 import { type PageView } from "../views/profile-page";
 import { postMeta } from "./page-rules";
-import { ApproveAll, DecisionButtons, NoteBox, PostPhone, StatusPill } from "./parts";
+import {
+  ApproveAll,
+  DecisionButtons,
+  NoteBox,
+  PostPhone,
+  ProfileNoteHint,
+  StatusPill,
+} from "./parts";
 import { PlatformTabs, ProfileItem } from "./PostStage";
 import type { PublicPost } from "./public-api";
 import type { PostReviewState } from "./use-post-review";
@@ -29,6 +36,7 @@ export function MobileReview({ s, post }: { s: PostReviewState; post: PublicPost
   const views = previewViews(s.platform, format).map((v) => v.view);
   const [chosen, setChosen] = useState<PreviewView>("feed");
   const view = views.includes(chosen) ? chosen : views[0];
+  const noteView = views.find((v) => v !== "profile");
   const [pageView, setPageView] = useState<PageView>("phone");
   const [sheet, setSheet] = useState<"notes" | "ask" | null>(null);
   const where = REVIEW_PLATFORM_NAME[s.platform];
@@ -52,12 +60,14 @@ export function MobileReview({ s, post }: { s: PostReviewState; post: PublicPost
           </div>
         </div>
         {several && (
-          <PlatformTabs
-            versions={post.versions}
-            value={s.platform}
-            onChange={s.pickPlatform}
-            chips
-          />
+          <div data-tour="platforms">
+            <PlatformTabs
+              versions={post.versions}
+              value={s.platform}
+              onChange={s.pickPlatform}
+              chips
+            />
+          </div>
         )}
         {profile ? (
           <>
@@ -76,20 +86,31 @@ export function MobileReview({ s, post }: { s: PostReviewState; post: PublicPost
         ) : (
           <>
             {views.length > 1 && (
-              <SegmentedControl
-                label="View"
-                value={view}
-                onChange={(v) => {
-                  s.cancelDraft();
-                  setChosen(v);
-                }}
-                fullWidth
-                options={views.map((v) => ({ value: v, label: viewLabel(v, s.platform) }))}
-              />
+              <div data-tour="open">
+                <SegmentedControl
+                  label="View"
+                  value={view}
+                  onChange={(v) => {
+                    s.cancelDraft();
+                    setChosen(v);
+                  }}
+                  fullWidth
+                  options={views.map((v) => ({ value: v, label: viewLabel(v, s.platform) }))}
+                />
+              </div>
             )}
             {view === "profile" && <GridSwitch />}
+            {view === "profile" && noteView && s.shown.media.length > 0 && (
+              <ProfileNoteHint
+                target={viewLabel(noteView, s.platform)}
+                onSwitch={() => {
+                  s.cancelDraft();
+                  setChosen(noteView);
+                }}
+              />
+            )}
             <BarePhone.Provider value>
-              <div className="mx-auto w-full max-w-105">
+              <div data-tour="phone" className="mx-auto w-full max-w-105">
                 <PostPhone s={s} view={view} drawable />
               </div>
             </BarePhone.Provider>
@@ -144,6 +165,7 @@ export function MobileReview({ s, post }: { s: PostReviewState; post: PublicPost
               pins={s.numbers}
               active={s.active}
               many={s.many}
+              own={s.own}
               onPick={(c) => {
                 s.setSlide(c.slide);
                 s.setActive(c.id);

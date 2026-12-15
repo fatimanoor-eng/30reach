@@ -13,7 +13,7 @@ import { useNativeModal } from "../../../components/useNativeModal";
 import type { PreviewView } from "../review-formats";
 import { REVIEW_PLATFORM_NAME } from "../review-rules";
 import { viewText } from "./page-rules";
-import { ApproveAll, DecisionButtons, NotesPanel, PostPhone } from "./parts";
+import { ApproveAll, DecisionButtons, NotesPanel, PostPhone, ProfileNoteHint } from "./parts";
 import type { PublicPost } from "./public-api";
 import type { PostReviewState } from "./use-post-review";
 
@@ -60,6 +60,7 @@ export function PhoneGallery({
   const [asking, setAsking] = useState(false);
   const shown = view ?? views[0];
   const at = views.indexOf(shown);
+  const noteView = views.find((v) => v !== "profile");
   const format = post.formats[s.platform] ?? null;
   const go = (step: number) => {
     const next = views[(at + step + views.length) % views.length];
@@ -141,11 +142,22 @@ export function PhoneGallery({
                 />
               )}
             </div>
-            <p className="text-small text-white/85">
-              {shown === "profile"
-                ? "Notes go on the other views · Esc to close · arrow keys switch views"
-                : "Click to pin, drag to draw a box · Esc to close · arrow keys switch views"}
-            </p>
+            {shown === "profile" && noteView ? (
+              <ProfileNoteHint
+                dark
+                target={viewText(s.platform, format, noteView).title}
+                onSwitch={() => {
+                  s.cancelDraft();
+                  onView(noteView);
+                }}
+              />
+            ) : (
+              <p className="text-small text-white/85">
+                {shown === "profile"
+                  ? "Esc to close · arrow keys switch views"
+                  : "Click to pin, drag to draw a box · Esc to close · arrow keys switch views"}
+              </p>
+            )}
           </div>
 
           <NotesPanel

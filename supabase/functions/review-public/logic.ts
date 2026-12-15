@@ -8,6 +8,8 @@ import {
 } from "../_shared/review-versions.ts";
 
 export const TOKEN_RE = /^[A-Za-z0-9_-]{43,64}$/;
+/** Polish round (16 Dec): the client's device key for their own notes (32 random bytes, base64url). */
+export const NOTE_KEY_RE = /^[A-Za-z0-9_-]{32,64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const NAME_MAX = 60;
@@ -46,6 +48,8 @@ export type PublicRequest =
       name: string | null;
       /** "Preview as client": only honoured for a signed-in team member (index.ts checks). */
       preview: boolean;
+      /** Polish round: this device's note key, so its own notes come back marked `mine` (null: none). */
+      noteKey: string | null;
     }
   | {
       /** Round F: the profile grid's data for one platform (loaded when a profile screen first opens). */
@@ -71,6 +75,24 @@ export type PublicRequest =
       platform: string | null;
       /** The hidden field: a person leaves it empty. */
       trap: boolean;
+      /** Polish round: this device's note key (null: the note can't be edited later). */
+      noteKey: string | null;
+    }
+  | {
+      /** Polish round (16 Dec): the client edits one of their own notes (`body`: the new words). */
+      action: "edit_note";
+      token: string;
+      noteId: string;
+      noteKey: string;
+      body: string;
+    }
+  | {
+      /** Polish round: the client deletes one of their own notes (`body` is empty). */
+      action: "delete_note";
+      token: string;
+      noteId: string;
+      noteKey: string;
+      body: string;
     }
   | {
       action: "decide";
@@ -89,6 +111,7 @@ export type PublicRequest =
       /** platform → the version's updated_at the client saw (stale → 409, the page looks again). */
       seen: Record<string, string>;
       trap: boolean;
+      noteKey: string | null;
     };
 
 export type BadRequest = { error: "bad_request"; field: string };
@@ -137,6 +160,9 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
   const token = text(body.token);
   if (!TOKEN_RE.test(token)) return { error: "bad_request", field: "token" };
   const action = body.action;
+  // A note key that isn't one is dropped (the note is saved, it just can't be changed later).
+  const noteKey =
+    typeof body.note_key === "string" && NOTE_KEY_RE.test(body.note_key) ? body.note_key : null;
   if (action === "load")
     return {
       action,
@@ -144,7 +170,17 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
       opened: body.opened === true,
       name: cleanName(body.name),
       preview: body.preview === true,
+      noteKey,
     };
+  if (action === "edit_note" || action === "delete_note") {
+    const noteId = text(body.note_id);
+    if (!UUID_RE.test(noteId)) return { error: "bad_request", field: "note_id" };
+    if (!noteKey) return { error: "bad_request", field: "note_key" };
+    if (action === "delete_note") return { action, token, noteId, noteKey, body: "" };
+    const edited = cleanBody(body.body);
+    if (!edited) return { error: "bad_request", field: "body" };
+    return { action, token, noteId, noteKey, body: edited };
+  }
   if (action === "profile") {
     if (!isPlatform(body.platform)) return { error: "bad_request", field: "platform" };
     return { action, token, platform: body.platform, preview: body.preview === true };
@@ -174,7 +210,20 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
     if (body.platform != null && !isPlatform(body.platform))
       return { error: "bad_request", field: "platform" };
     const platform = body.platform == null ? null : (body.platform as string);
-    return { action, token, postId, name, body: comment, slide, pin, box, view, platform, trap };
+    return {
+      action,
+      token,
+      postId,
+      name,
+      body: comment,
+      slide,
+      pin,
+      box,
+      view,
+      platform,
+      trap,
+      noteKey,
+    };
   }
 
   const decision = body.decision;
@@ -206,6 +255,7 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
     platform,
     seen,
     trap,
+    noteKey,
   };
 }
 
@@ -306,6 +356,8 @@ export type VersionRow = {
   changed_after_approval: boolean;
   position: number;
   updated_at: string;
+  /** Polish round: TikTok's sound line. */
+  sound?: string | null;
 };
 
 const ORDER = ["instagram", "facebook", "x", "linkedin", "tiktok"];
@@ -342,6 +394,8 @@ export function postFromVersions(versions: readonly VersionRow[]) {
     poll: sorted.find((v) => v.poll)?.poll ?? null,
     thread: sorted.find((v) => v.platform === "x")?.thread ?? [],
     link: sorted.find((v) => v.link)?.link ?? null,
+    // Polish round: TikTok's sound line (only TikTok has one).
+    sound: sorted.find((v) => v.platform === "tiktok")?.sound ?? null,
     own: sorted
       .filter((v) => v.media !== null)
       .map((v) => ({ platform: v.platform, media: v.media! })),
@@ -426,4 +480,48 @@ export function clientNotes<N extends NoteRow>(
         current: boolean;
       };
     });
+}
+
+// ───────────────────────────────────────────── Polish round (16 Dec 2026): the client's own notes
+
+/** sha256 of the device's note key, in hex (what review_comments.client_key_hash stores). */
+export async function keyHash(key: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A note as the client gets it: never the key's hash; `mine` when this device wrote it. */
+export function markMine<N extends { client_key_hash?: string | null }>(
+  note: N,
+  myHash: string | null,
+): Omit<N, "client_key_hash"> & { mine: boolean } {
+  const { client_key_hash, ...rest } = note;
+  return { ...rest, mine: !!myHash && client_key_hash === myHash };
+}
+
+export type OwnNote = {
+  author_kind: "team" | "client";
+  client_key_hash: string | null;
+  round_id: string | null;
+  parent_id: string | null;
+  resolved_at: string | null;
+};
+
+/**
+ * May this device edit or delete the note? Only its own client note (same key), a note (not a reply), in the round
+ * the link is in now, not resolved, and only until the team has replied to it.
+ */
+export function canChangeNote(
+  note: OwnNote,
+  myHash: string,
+  currentRoundId: string | null,
+  replies: readonly { author_kind: "team" | "client" }[],
+): "ok" | "not_yours" | "locked" {
+  if (note.author_kind !== "client" || !note.client_key_hash || note.client_key_hash !== myHash)
+    return "not_yours";
+  if (note.parent_id) return "not_yours";
+  if (!currentRoundId || note.round_id !== currentRoundId) return "locked";
+  if (note.resolved_at) return "locked";
+  if (replies.some((r) => r.author_kind === "team")) return "locked";
+  return "ok";
 }

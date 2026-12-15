@@ -37,6 +37,10 @@ export type PublicComment = {
   current?: boolean;
   resolved_at: string | null;
   created_at: string;
+  /** Polish round (16 Dec): left from this device (its key matches), so the client can edit or delete it. */
+  mine?: boolean;
+  /** Polish round: when the client last changed its words (null: never). */
+  edited_at?: string | null;
 };
 
 /** Round B2: one platform's decision (23d's status dots, "Approve Instagram"). */
@@ -62,6 +66,8 @@ export type PublicPost = {
   poll: Poll | null;
   thread: { text: string; media: PreviewMedia[] }[];
   link: LinkCard | null;
+  /** Polish round (16 Dec): TikTok's sound line (null: "original sound"). */
+  sound?: string | null;
   /** Round B1: versions with their own media (the others show `media`). */
   own_media?: Partial<Record<ReviewPlatform, PreviewMedia[]>>;
   client_status: ClientStatus;
@@ -108,6 +114,9 @@ export class LinkEnded extends Error {
 /** What went wrong, in words the client can act on. */
 export class PublicError extends Error {}
 
+/** Polish round: the note can't be changed any more (the team replied, or it isn't this device's). */
+export class NoteLocked extends PublicError {}
+
 /** Round B2: the team changed the post (or it was decided elsewhere) since the page loaded. */
 export class Stale extends PublicError {
   constructor() {
@@ -129,6 +138,32 @@ const tidy = (c: PublicComment): PublicComment => ({
   // Notes from before rounds are the current round's.
   current: c.current ?? true,
 });
+
+/**
+ * Polish round (16 Dec 2026): a random key kept on this device. Its hash goes on each note the client leaves, so
+ * they can edit or delete their own notes later from the same browser (no sign-in). Lost if storage is cleared.
+ */
+const NOTE_KEY = "review_note_key";
+export function noteKey(): string | null {
+  try {
+    const kept = localStorage.getItem(NOTE_KEY);
+    if (kept && /^[A-Za-z0-9_-]{32,64}$/.test(kept)) return kept;
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const key = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    localStorage.setItem(NOTE_KEY, key);
+    return key;
+  } catch {
+    // Private mode or storage blocked: notes still go, just not editable later.
+    return null;
+  }
+}
+const withKey = () => {
+  const key = noteKey();
+  return key ? { note_key: key } : {};
+};
 
 const OFFLINE = "You’re offline. Nothing on screen is lost: try again once you’re back online.";
 
@@ -160,6 +195,11 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
   if (code === "stale") throw new Stale();
   if (code === "post_not_found")
     throw new PublicError("This post isn’t on the link any more. Reload the page.");
+  if (code === "locked")
+    throw new NoteLocked("The team has replied to this note or closed it, so it can’t change now.");
+  if (code === "not_yours")
+    throw new NoteLocked("Only notes left from this browser can be changed here.");
+  if (code === "note_not_found") throw new NoteLocked("This note isn’t here any more.");
   if (res.status === 0) throw new PublicError("Couldn’t reach the server. Check the connection.");
   throw new PublicError("Couldn’t send it. Try again.");
 }
@@ -182,6 +222,7 @@ export function usePublicReview(
       const data = await call<PublicReview>({
         action: "load",
         token,
+        ...withKey(),
         ...(first ? { opened: true, ...(name ? { name } : {}) } : {}),
         ...(preview ? { preview: true } : {}),
       });
@@ -278,6 +319,7 @@ export function useComment(token: string) {
       const res = await call<{ comment: PublicComment | null }>({
         action: "comment",
         token,
+        ...withKey(),
         post_id: v.postId,
         name: v.name,
         body: v.body,
@@ -325,6 +367,7 @@ export function useDecide(token: string) {
       }>({
         action: "decide",
         token,
+        ...withKey(),
         post_id: v.post.id,
         name: v.name,
         decision: v.decision,
@@ -345,6 +388,70 @@ export function useDecide(token: string) {
     // Stale: what's on screen is out of date; show the team's latest before the client decides again.
     onError: (error) => {
       if (error instanceof Stale)
+        void queryClient.invalidateQueries({ queryKey: publicKey(token) });
+    },
+  });
+}
+
+/** Polish round (16 Dec 2026): the client changes the words of one of their own notes (this round, no reply yet). */
+export function useEditNote(token: string) {
+  const patch = usePatchPost(token);
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async (v: { postId: string; noteId: string; body: string }) => {
+      const key = noteKey();
+      if (!key) throw new NoteLocked("This browser can’t keep notes to change later.");
+      const res = await call<{ comment: PublicComment | null }>({
+        action: "edit_note",
+        token,
+        note_id: v.noteId,
+        note_key: key,
+        body: v.body,
+      });
+      return {
+        postId: v.postId,
+        noteId: v.noteId,
+        comment: res.comment ? tidy(res.comment) : null,
+      };
+    },
+    onSuccess: ({ postId, noteId, comment }) =>
+      patch(postId, (p) => ({
+        ...p,
+        comments: p.comments.map((c) => (c.id === noteId && comment ? comment : c)),
+      })),
+    // Locked (the team replied meanwhile): show what's there now.
+    onError: (error) => {
+      if (error instanceof NoteLocked)
+        void queryClient.invalidateQueries({ queryKey: publicKey(token) });
+    },
+  });
+}
+
+/** Polish round: the client deletes one of their own notes (this round, no reply yet). */
+export function useDeleteNote(token: string) {
+  const patch = usePatchPost(token);
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async (v: { postId: string; noteId: string }) => {
+      const key = noteKey();
+      if (!key) throw new NoteLocked("This browser can’t keep notes to change later.");
+      await call<{ deleted: string }>({
+        action: "delete_note",
+        token,
+        note_id: v.noteId,
+        note_key: key,
+      });
+      return v;
+    },
+    onSuccess: ({ postId, noteId }) =>
+      patch(postId, (p) => ({
+        ...p,
+        comments: p.comments.filter((c) => c.id !== noteId && c.parent_id !== noteId),
+      })),
+    onError: (error) => {
+      if (error instanceof NoteLocked)
         void queryClient.invalidateQueries({ queryKey: publicKey(token) });
     },
   });

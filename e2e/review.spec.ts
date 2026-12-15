@@ -261,15 +261,15 @@ test.describe("Review", () => {
     await ready(page, "/review/drafts/new");
     await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "Not saved yet" })).toBeVisible();
-    // A new post starts with Instagram on, which needs media; TikTok is off and says it needs some too. The
-    // preview says what to do.
+    // Polish round: a new post starts with no platform ticked; the main media can still come first, and the save
+    // says to pick a platform.
     await expect(phone(page)).toHaveCount(0);
     await expect(
-      page.getByText("Add a photo or video, or pick Facebook, X or LinkedIn"),
+      versionsList(page).getByRole("button", { name: "Turn on Instagram" }),
     ).toBeVisible();
-    await expect(versionRow(page, "Instagram")).toContainText("Needs a photo or a video");
-    await expect(versionRow(page, "Instagram")).toHaveAttribute("aria-current", "true");
-    await expect(page.getByText("Instagram needs a photo or a video.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Main media" })).toBeVisible();
+    await expect(page.getByTestId("review-file-input")).toBeAttached();
+    await expect(page.getByTestId("save-reason")).toContainText("Pick at least one platform");
     await expect(versionsList(page).getByRole("button", { name: "Turn on TikTok" })).toContainText(
       "Off · needs a video or photos",
     );
@@ -292,9 +292,15 @@ test.describe("Review", () => {
     const draft = page.getByRole("button", { name: "Save draft" });
     const reason = page.getByTestId("save-reason");
 
-    // Empty: both buttons are off; the line names the first reason, and the buttons point to it.
+    // Polish round: nothing ticked yet, so that's the first reason; then Instagram, as before.
     await expect(add).toBeDisabled();
     await expect(draft).toBeDisabled();
+    await expect(reason).toContainText("Pick at least one platform");
+    await expect(add).toHaveAccessibleDescription(/^Pick at least one platform/);
+    await turnOn(page, "Instagram");
+    await expect(versionRow(page, "Instagram")).toHaveAttribute("aria-current", "true");
+
+    // Empty: both buttons are off; the line names the first reason, and the buttons point to it.
     await expect(reason).toContainText("Add media or write a caption");
     await expect(add).toHaveAccessibleDescription(/^Add media or write a caption/);
 
@@ -343,6 +349,8 @@ test.describe("Review", () => {
   test("upload images, reorder, platforms, views, save to a new link", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
 
     // Upload: three images make a carousel; each goes to {client}/{post}/{n}.jpg.
     await fileInput(page).setInputFiles(IMAGES);
@@ -480,6 +488,8 @@ test.describe("Review", () => {
   test("one video: TikTok turns on; images can't be mixed in", async ({ page }) => {
     await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await fileInput(page).setInputFiles([VIDEO]);
     await expect(thumbs(page)).toHaveCount(1);
     await uploadsDone(page);
@@ -526,6 +536,8 @@ test.describe("Review", () => {
   test("a video over 50 MB is refused with the reason", async ({ page }, testInfo) => {
     await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     // Playwright can't pass a buffer over 50 MB: write a 51 MB file and pass its path.
     const big = testInfo.outputPath("long.mov");
     writeFileSync(big, Buffer.alloc(51 * 1024 * 1024));
@@ -638,15 +650,23 @@ test.describe("Review versions (round B1)", () => {
     await expect(tabs(page).getByRole("radio", { name: "Facebook, approved" })).toBeVisible();
     await expect(page.getByTestId("reset-note")).toHaveCount(0);
 
-    // X: "Its own media" starts as a copy of the main media; a pasted image goes to it, not to the others.
+    // X: "Its own media" starts empty (Polish round), with "Copy main media"; a pasted image goes to it, not to
+    // the others.
     await pick(page, "X");
     await expect(tabs(page).getByRole("radio", { name: "X, approved" })).toBeChecked();
     await page
       .getByRole("radiogroup", { name: "X uses" })
       .getByRole("radio", { name: "Its own media" })
       .click();
-    await expect(page.getByText("X’s own media")).toBeVisible();
+    await expect(page.getByText("X’s own media", { exact: true })).toBeVisible();
+    await expect(thumbs(page)).toHaveCount(0);
+    await expect(page.getByText(/^Empty: add X’s own photos or video/)).toBeVisible();
+    await expect(page.getByTestId("save-reason")).toContainText(
+      "Add X’s own media, or switch it to Main media",
+    );
+    await page.getByRole("button", { name: "Copy main media" }).click();
     await expect(thumbs(page)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Copy main media" })).toHaveCount(0);
     await page.getByRole("heading", { name: "Edit post" }).click();
     await pasteImage(page);
     await expect(thumbs(page)).toHaveCount(2);
@@ -760,6 +780,8 @@ test.describe("Review formats (round 2)", () => {
   test("Instagram Reel and Story: Feed / Full screen", async ({ page }) => {
     await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await fileInput(page).setInputFiles(IMAGES);
     await uploadsDone(page);
     await page.getByLabel("Instagram format").selectOption("story");
@@ -796,6 +818,8 @@ test.describe("Review formats (round 2)", () => {
   test("Facebook photos, Story and Reel", async ({ page }) => {
     await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await fileInput(page).setInputFiles([...IMAGES, ...IMAGES]);
     await uploadsDone(page);
     await turnOn(page, "Facebook");
@@ -825,6 +849,8 @@ test.describe("Review formats (round 2)", () => {
   test("text and link posts, each platform's own caption", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await turnOn(page, "Facebook");
     await turnOn(page, "LinkedIn");
     const long = `${"Hunger was never the problem, and the science says why. ".repeat(4)}#GLP1`;
@@ -895,6 +921,8 @@ test.describe("Review formats (round 2)", () => {
   test("a link whose page can't be read shows a plain card with the domain", async ({ page }) => {
     await setup(page, { card: "fail" });
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await turnOn(page, "X");
     await mainCaption(page).fill("Read this.");
     await page.getByLabel("X format").selectOption("link");
@@ -910,6 +938,8 @@ test.describe("Review formats (round 2)", () => {
   test("polls on X and LinkedIn", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await turnOn(page, "X");
     await turnOn(page, "LinkedIn");
     await mainCaption(page).fill("What keeps you moving?");
@@ -956,6 +986,8 @@ test.describe("Review formats (round 2)", () => {
   test("an X thread with its own media per part", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await fileInput(page).setInputFiles([...IMAGES, ...IMAGES]);
     await uploadsDone(page);
     await turnOn(page, "X");
@@ -1000,6 +1032,8 @@ test.describe("Review formats (round 2)", () => {
   test("a LinkedIn document from a PDF", async ({ page }) => {
     const stub = await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await fileInput(page).setInputFiles([pdfFile()]);
     await uploadsDone(page);
     await expect(page.getByText("PDF · 3 pages")).toBeVisible();
@@ -1030,6 +1064,8 @@ test.describe("Review formats (round 2)", () => {
   test("TikTok photo carousel", async ({ page }) => {
     await setup(page);
     await ready(page, "/review/drafts/new");
+    // Polish round: nothing is ticked on a new post; these start with Instagram on, as before.
+    await turnOn(page, "Instagram");
     await fileInput(page).setInputFiles(IMAGES);
     await uploadsDone(page);
     await turnOn(page, "TikTok");
@@ -1076,3 +1112,117 @@ function solidPng(rgb: [number, number, number], width: number, height: number):
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
+
+test.describe("Polish round (editor)", () => {
+  test("TikTok's sound line, and videos start muted with a sound button", async ({ page }) => {
+    const stub = await setup(page);
+    await ready(page, "/review/drafts/new");
+    await turnOn(page, "TikTok");
+    await fileInput(page).setInputFiles([VIDEO]);
+    await uploadsDone(page);
+    await expect(phone(page)).toHaveAttribute("aria-label", "TikTok For You");
+    // Empty: "original sound · {name}", as TikTok shows it.
+    await expect(phone(page).getByTestId("tiktok-sound")).toHaveText(/^original sound · /);
+    const sound = page.getByLabel("Sound (optional)");
+    await sound.fill("Song title · Artist name");
+    await expect(phone(page).getByTestId("tiktok-sound")).toHaveText("Song title · Artist name");
+    // Only TikTok has it.
+    await turnOn(page, "Instagram");
+    await expect(page.getByLabel("Sound (optional)")).toHaveCount(0);
+    await pick(page, "TikTok");
+
+    // The video starts muted; the button turns the sound on and off (and doesn't leave a pin).
+    const video = phone(page).locator("video");
+    expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
+    const toggle = phone(page).getByTestId("sound-toggle");
+    await expect(toggle).toHaveAccessibleName("Turn sound on");
+    await toggle.click();
+    expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(false);
+    await expect(toggle).toHaveAccessibleName("Turn sound off");
+    await toggle.click();
+    expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
+    if (isPhone(page)) await tapTargetsOk(page);
+
+    await mainCaption(page).fill("30 seconds on why we start slow.");
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect.poll(() => stub.inserts.length).toBe(1);
+    const versions = (stub.inserts[0] as { versions: { platform: string; sound: unknown }[] })
+      .versions;
+    expect(versions.find((v) => v.platform === "tiktok")?.sound).toBe("Song title · Artist name");
+    expect(versions.find((v) => v.platform === "instagram")?.sound).toBeNull();
+  });
+
+  test("Facebook's own media starts empty, with Copy main media", async ({ page }) => {
+    await setup(page);
+    await ready(page, "/review/drafts/new");
+    await turnOn(page, "Instagram");
+    await fileInput(page).setInputFiles(IMAGES.slice(0, 2));
+    await expect(thumbs(page)).toHaveCount(2);
+    await uploadsDone(page);
+    await turnOn(page, "Facebook");
+    await page
+      .getByRole("radiogroup", { name: "Facebook uses" })
+      .getByRole("radio", { name: "Its own media" })
+      .click();
+    // Empty: none of Instagram's images.
+    await expect(thumbs(page)).toHaveCount(0);
+    await expect(page.getByText(/^Empty: add Facebook’s own photos or video/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add to review link" })).toBeDisabled();
+    await page.getByRole("button", { name: "Copy main media" }).click();
+    await expect(thumbs(page)).toHaveCount(2);
+    // Instagram still has its two, as main media.
+    await pick(page, "Instagram");
+    await expect(thumbs(page)).toHaveCount(2);
+  });
+
+  test("every select has its chevron, clear of the right edge", async ({ page }) => {
+    await setup(page);
+    const check = async () => {
+      const selects = page.locator("select:visible");
+      await expect(selects.first()).toBeVisible();
+      const n = await selects.count();
+      expect(n).toBeGreaterThan(0);
+      for (let i = 0; i < n; i++) {
+        const gap = await selects.nth(i).evaluate((el) => {
+          const wrap = el.parentElement!;
+          const icon = wrap.querySelector('[data-testid="select-chevron"]');
+          if (!icon || getComputedStyle(el).appearance !== "none") return -1;
+          // The bordered box: the select itself, or the field around it.
+          let box: Element = el;
+          for (let p: Element | null = el; p; p = p.parentElement)
+            if (parseFloat(getComputedStyle(p).borderRightWidth) > 0) {
+              box = p;
+              break;
+            }
+          return box.getBoundingClientRect().right - icon.getBoundingClientRect().right;
+        });
+        expect(gap, `select ${i}: chevron ${gap} px from the right edge`).toBeGreaterThanOrEqual(8);
+        expect(gap).toBeLessThanOrEqual(16);
+      }
+    };
+    await ready(page, "/review/drafts/new");
+    await turnOn(page, "Instagram");
+    await check();
+    await ready(page, "/review/drafts/new?kind=profile");
+    await check();
+  });
+
+  test("the preview is bigger and stays in view while the page scrolls", async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-1440", "side by side on computers only");
+    await setup(page);
+    await ready(page, "/review/drafts/new");
+    await turnOn(page, "Instagram");
+    await fileInput(page).setInputFiles(IMAGES.slice(0, 2));
+    await uploadsDone(page);
+    const column = page.getByTestId("preview-column");
+    const width = await phone(page).evaluate((f) => f.getBoundingClientRect().width);
+    // Bigger than before (300 px).
+    expect(width).toBeGreaterThan(310);
+    await page.mouse.wheel(0, 900);
+    await expect
+      .poll(() => column.evaluate((c) => Math.round(c.getBoundingClientRect().top)))
+      .toBe(24);
+    const box = await column.evaluate((c) => c.getBoundingClientRect().bottom);
+    expect(box).toBeLessThanOrEqual(page.viewportSize()!.height);
+  });
+});

@@ -12,6 +12,7 @@ import {
 } from "../../components/icons/BrandIcons";
 import { FORMATS, type FormatId, formatLabel, formatNeeds, formatReason } from "./review-formats";
 import { type MediaType, REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
+import { NativeSelect } from "../../components/NativeSelect";
 
 export const PLATFORM_LOGO: Record<
   ReviewPlatform,
@@ -44,11 +45,12 @@ export function FormatSelect({
         <span className="sr-only">{REVIEW_PLATFORM_NAME[platform]} format</span>
         <span aria-hidden="true">{REVIEW_PLATFORM_NAME[platform]}</span>
       </label>
-      <select
+      <NativeSelect
         id={id}
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value as FormatId)}
-        className="min-h-11 min-w-0 cursor-pointer bg-transparent pr-2 text-small font-medium outline-none md:min-h-9"
+        chevronSize={14}
+        className="min-h-11 bg-transparent text-small font-medium outline-none md:min-h-9"
       >
         {value === null && <option value="">Pick</option>}
         {FORMATS[platform].map((f) => {
@@ -60,7 +62,7 @@ export function FormatSelect({
             </option>
           );
         })}
-      </select>
+      </NativeSelect>
     </li>
   );
 }

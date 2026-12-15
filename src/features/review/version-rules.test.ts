@@ -23,6 +23,7 @@ const version = (over: Partial<ReviewVersion>): ReviewVersion => ({
   poll: null,
   thread: [],
   link: null,
+  sound: null,
   status: "to_review",
   decided_by_name: null,
   decided_at: null,
@@ -52,7 +53,7 @@ const draft = (over: Partial<PostDraft> = {}): PostDraft => ({
   status: "in_review",
   kind: "post",
   versions: saved.versions.map(
-    ({ platform, format, caption, media, poll, thread, link, position }) => ({
+    ({ platform, format, caption, media, poll, thread, link, sound, position }) => ({
       platform,
       format,
       caption,
@@ -60,6 +61,7 @@ const draft = (over: Partial<PostDraft> = {}): PostDraft => ({
       poll,
       thread,
       link,
+      sound,
       position,
     }),
   ),

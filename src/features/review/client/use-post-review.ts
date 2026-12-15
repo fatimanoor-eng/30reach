@@ -12,7 +12,14 @@ import type { ReviewPlatform } from "../review-rules";
 import { pinNumbers } from "../review-share";
 import { slidesOf } from "../views/shape";
 import type { NoteView } from "../review-api";
-import { type PublicPost, useComment, useDecide } from "./public-api";
+import {
+  type PublicComment,
+  type PublicPost,
+  useComment,
+  useDecide,
+  useDeleteNote,
+  useEditNote,
+} from "./public-api";
 
 export type Draft = PinSpot & { view: PreviewView };
 
@@ -46,6 +53,8 @@ export function usePostReview({
   const toast = useToast();
   const comment = useComment(token);
   const decide = useDecide(token);
+  const editNote = useEditNote(token);
+  const deleteNote = useDeleteNote(token);
   const [picked, setPicked] = useState<ReviewPlatform | null>(null);
   const platform = picked && post.platforms.includes(picked) ? picked : post.platforms[0];
   const version = post.versions.find((v) => v.platform === platform) ?? null;
@@ -170,7 +179,44 @@ export function usePostReview({
       );
     });
 
+  /**
+   * Polish round (16 Dec 2026): the client can change a note they left from this browser, in this round, until
+   * the team replies or resolves it (review-public checks the same).
+   */
+  const canChange = (c: PublicComment) =>
+    !!c.mine &&
+    c.author_kind === "client" &&
+    !c.parent_id &&
+    c.current !== false &&
+    !c.resolved_at &&
+    !post.comments.some((r) => r.parent_id === c.id && r.author_kind === "team");
+  const fail = (e: Error) => toast.show({ title: e.message, pose: "error" });
+  const own = {
+    canChange,
+    busy: editNote.isPending || deleteNote.isPending,
+    edit: (c: PublicComment, body: string) =>
+      editNote
+        .mutateAsync({ postId: post.id, noteId: c.id, body: body.trim() })
+        .then(() => toast.show({ title: "Note changed" }))
+        .catch((e: Error) => {
+          fail(e);
+          throw e;
+        }),
+    remove: (c: PublicComment) =>
+      deleteNote
+        .mutateAsync({ postId: post.id, noteId: c.id })
+        .then(() => {
+          if (active === c.id) setActive(null);
+          toast.show({ title: "Note deleted" });
+        })
+        .catch((e: Error) => {
+          fail(e);
+          throw e;
+        }),
+  };
+
   return {
+    own,
     platform,
     pickPlatform,
     version,

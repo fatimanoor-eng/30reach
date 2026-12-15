@@ -50,7 +50,7 @@ import {
 } from "./review-api";
 import { RoundPill } from "./RoundPill";
 import { currentRound } from "./round-rules";
-import { unreadCount } from "./review-share";
+import { seenStamp, unreadCount } from "./review-share";
 import { NewNote, TeamFeedback } from "./TeamFeedback";
 import { useTeamNotes } from "./use-team-notes";
 import { domainOf, normalizeUrl } from "./review-formats";
@@ -156,8 +156,12 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const openUnread = savedPost ? (unread.get(savedPost.id) ?? 0) : 0;
   const { mutate: markSeen } = markRead;
   useEffect(() => {
-    if (savedPost && openUnread > 0 && reads.data) markSeen(savedPost.id);
-  }, [savedPost, openUnread, reads.data, markSeen]);
+    if (savedPost && openUnread > 0 && reads.data)
+      markSeen({
+        postId: savedPost.id,
+        seen_at: seenStamp(Date.now(), commentsByPost.get(savedPost.id) ?? []),
+      });
+  }, [savedPost, openUnread, reads.data, markSeen, commentsByPost]);
   const urls = useMediaUrls(paths);
 
   const toPreview = (items: ComposerItem[]): PreviewMedia[] =>
@@ -243,6 +247,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
     rounds: postRounds,
     roundsLoading: !!postLink && rounds.isPending,
     currentRoundId: postLink?.current_round_id ?? null,
+    reviewer: postLink?.reviewer_name ?? null,
   });
   const noteRound = postRounds.find((r) => r.id === postLink?.current_round_id) ?? null;
   const noteReviewer =
@@ -392,7 +397,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         description={DESCRIPTION}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {headerRound && <RoundPill round={headerRound} />}
+            {headerRound && <RoundPill round={headerRound} reviewer={reviewer} />}
             {savedPost && (
               <MoreMenu
                 label={`More for this ${state.kind === "profile" ? "profile setup" : "post"}`}
@@ -490,7 +495,17 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
             />
           )}
         </div>
-        <div className="flex min-w-0 flex-col gap-6">
+        {/* Polish round (16 Dec): the preview stays in view while the composer scrolls (from 1280 px, where they sit
+            side by side; with notes, from 1400 px, where the notes are a column of their own). Its grid area runs
+            the whole height, so it has room to stick. */}
+        <div
+          data-testid="preview-column"
+          className={`flex min-w-0 flex-col gap-6 ${
+            savedPost
+              ? "min-[87.5rem]:sticky min-[87.5rem]:top-6"
+              : "xl:sticky xl:top-6 xl:row-span-2"
+          }`}
+        >
           {profile ? (
             <ProfilePreview
               platform={composer.platforms[0] ?? "linkedin"}
@@ -517,6 +532,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
                 goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
                 poll={state.poll}
                 thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
+                sound={state.sound}
                 notes={
                   savedPost && !(!!postLink && rounds.isPending)
                     ? {

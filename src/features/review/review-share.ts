@@ -58,6 +58,16 @@ export function unreadCount(
   ).length;
 }
 
+/**
+ * The time to mark a post seen at: now, or the newest comment if its time is later (the server's clock
+ * can run ahead of this device's). Marking at "now" alone would leave that comment unread, and the
+ * page would mark it again and again.
+ */
+export function seenStamp(now: number, comments: readonly { created_at: string }[]): string {
+  const latest = comments.reduce((m, c) => Math.max(m, Date.parse(c.created_at) || 0), 0);
+  return new Date(Math.max(now, latest)).toISOString();
+}
+
 /** Pin numbers: 1, 2, 3 … in the order the pinned comments were made. comment id → number. */
 export function pinNumbers(
   comments: readonly { id: string; pin_x: number | null; created_at: string }[],

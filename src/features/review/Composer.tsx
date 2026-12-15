@@ -27,6 +27,8 @@ import type { Composer as ComposerApi } from "./use-composer";
 import { VersionPanel } from "./VersionPanel";
 import { VersionsList } from "./VersionsList";
 import { type SaveBlockers, useReportBlockers } from "./save-blockers";
+import { NativeSelect } from "../../components/NativeSelect";
+import { MediaPicker } from "./MediaPicker";
 
 export const NEW_LINK = "__new";
 
@@ -186,7 +188,23 @@ export function Composer({
           onError={onError}
         />
       ) : (
-        <p className="text-small text-muted">Turn on a platform to add its media.</p>
+        // Polish round (16 Dec): nothing is ticked on a new post; the media can still come first.
+        <section
+          aria-label="Main media"
+          className="flex flex-col gap-3 rounded-card bg-soft p-3 md:p-4"
+        >
+          <MediaPicker
+            composer={composer}
+            items={state.items}
+            target="main"
+            label="Main media"
+            urls={urls}
+            onError={onError}
+          />
+          <p className="text-small text-muted">
+            Pick where it’s posted above. Every platform uses this media unless you give it its own.
+          </p>
+        </section>
       )}
 
       <div className="grid gap-4 @lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
@@ -211,14 +229,15 @@ export function Composer({
         </Field>
         <Field label="Review link" icon={<Link2 size={16} />}>
           {(id) => (
-            <select
+            <NativeSelect
               id={id}
               value={state.linkId ?? ""}
               onChange={(e) => {
                 if (e.target.value === NEW_LINK) setNewLinkOpen(true);
                 else update((s) => ({ ...s, linkId: e.target.value || null }));
               }}
-              className="min-h-11 min-w-0 flex-1 appearance-none bg-transparent py-2.5 text-body outline-none"
+              wrapClassName="-mr-3 flex-1"
+              className="min-h-11 bg-transparent py-2.5 text-body outline-none"
             >
               <option value="">No link yet</option>
               {links.map((l) => (
@@ -227,7 +246,7 @@ export function Composer({
                 </option>
               ))}
               <option value={NEW_LINK}>New link…</option>
-            </select>
+            </NativeSelect>
           )}
         </Field>
       </div>

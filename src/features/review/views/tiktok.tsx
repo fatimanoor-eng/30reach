@@ -61,7 +61,7 @@ export function TikTokNav({ dark }: { dark: boolean }) {
 }
 
 /** For You, full screen (or a photo carousel in photo mode). */
-export function TikTokPost({ caption, media, format }: ViewProps) {
+export function TikTokPost({ caption, media, format, sound }: ViewProps) {
   const who = useIdentity("tiktok");
   const photos = format === "photo";
   const [at] = useSlide(media.length);
@@ -83,7 +83,7 @@ export function TikTokPost({ caption, media, format }: ViewProps) {
         {photos ? (
           <Carousel media={media} className="size-full" counter={false} />
         ) : (
-          <Shot media={media.slice(0, 1)} className="size-full" />
+          <Shot media={media.slice(0, 1)} className="size-full" sound="top" />
         )}
       </div>
       <div
@@ -135,7 +135,10 @@ export function TikTokPost({ caption, media, format }: ViewProps) {
           )}
         </p>
         <p className="mt-1 flex items-center gap-1.5 text-phone-sm">
-          <Music2 size={11} aria-hidden="true" /> original sound · {who.name}
+          <Music2 size={11} aria-hidden="true" className="shrink-0" />
+          <span data-testid="tiktok-sound" className="truncate">
+            {sound?.trim() || `original sound · ${who.name}`}
+          </span>
         </p>
       </div>
     </PhoneFrame>

@@ -36,6 +36,8 @@ import {
   allReviewed,
   introSeen,
   markIntroSeen,
+  markTourSeen,
+  tourSeen,
   nextToReview,
   startPost,
   toneOf,
@@ -53,6 +55,7 @@ import {
 } from "./public-api";
 import { AllDone, EndedPage, IntroDialog } from "./Screens";
 import { ClientTopBar } from "./TopBar";
+import { GuidedTour } from "./GuidedTour";
 import { usePostReview } from "./use-post-review";
 import { captionFor, previewViews } from "../review-formats";
 import { type GridLinkPost, ProfileGridContext, useGridState } from "../grid-context";
@@ -116,7 +119,7 @@ function ClientReview() {
         <div
           aria-busy="true"
           aria-label="Loading the posts"
-          className="mx-auto grid max-w-360 gap-6 px-4 py-6 xl:grid-cols-[4.5rem_1fr_21.25rem] xl:px-6"
+          className="mx-auto grid max-w-360 gap-6 px-4 py-6 xl:grid-cols-[5.25rem_1fr_21.25rem] xl:px-6"
         >
           <SkeletonCard className="hidden h-80 xl:block" />
           <SkeletonCard className="h-160" />
@@ -144,6 +147,14 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
   // A client coming back to a link they've finished sees the thank-you first.
   const [done, setDone] = useState(() => allReviewed(posts));
   const [intro, setIntro] = useState(() => posts.length > 0 && !done && !introSeen(token));
+  // Polish round (16 Dec 2026): the guided tour, after the intro, once per link on this device ("?" replays it).
+  const [tour, setTour] = useState(
+    () => posts.length > 0 && !done && introSeen(token) && !tourSeen(token),
+  );
+  const endTour = useCallback(() => {
+    markTourSeen(token);
+    setTour(false);
+  }, [token]);
 
   const requireName = useCallback(
     (then: (name: string) => void) => {
@@ -218,6 +229,7 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
           expiresAt={data.link.expires_at}
           you={you}
           phone={!wide}
+          onHelp={current && !done ? () => setTour(true) : undefined}
         />
         {data.preview === "draft" && (
           <p
@@ -268,12 +280,15 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
         onStart={() => {
           markIntroSeen(token);
           setIntro(false);
+          if (!tourSeen(token)) setTour(true);
         }}
         client={data.client}
         linkName={data.link.name}
         reviewer={reviewer}
         posts={posts}
       />
+
+      <GuidedTour open={tour && !intro && !!current && !done} phone={!wide} onClose={endTour} />
 
       <NameDialog
         open={!!asking}
@@ -354,7 +369,7 @@ function PostView({
   const nextId = nextToReview(posts, post.id);
   return (
     <ProfileGridContext.Provider value={grid}>
-      <main className="mx-auto grid min-h-0 w-full max-w-400 flex-1 grid-cols-[4.5rem_minmax(0,1fr)_21.25rem] gap-6 px-6 py-6">
+      <main className="mx-auto grid min-h-0 w-full max-w-400 flex-1 grid-cols-[5.25rem_minmax(0,1fr)_21.25rem] gap-6 px-6 py-6">
         <PostRail posts={posts} currentId={post.id} onPick={onPick} />
         <PostStage s={s} post={post} onAsk={() => setAsking(true)} onOpen={setBig} />
         <NotesPanel

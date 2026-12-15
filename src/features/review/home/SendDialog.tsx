@@ -15,7 +15,7 @@ import {
   reviewUrl,
   useSendRound,
 } from "../review-api";
-import { defaultMessage, sendSummary, sendTitle } from "../round-rules";
+import { defaultMessage, lookOf, ordinal, sendSummary, sendTitle } from "../round-rules";
 import { cardTitle } from "./link-summary";
 
 const MESSAGE_MAX = 1000;
@@ -55,6 +55,9 @@ export function SendDialog({
     title: cardTitle,
   });
   const who = reviewer ?? "the client";
+  // Polish round (16 Dec): rounds in plain words. The next round's look (Round 2 = the first look).
+  const nextLook = lookOf({ number: Math.max(1, ...rounds.map((r) => r.number)) + 1 });
+  const lookWords = nextLook > 1 ? ` for a ${ordinal(nextLook)} look` : "";
   const close = () => {
     if (!send.isPending) onClose();
   };
@@ -65,7 +68,7 @@ export function SendDialog({
     send.mutate(
       { linkId: link.id, message: withMessage ? text : "" },
       {
-        onSuccess: async ({ round }) => {
+        onSuccess: async () => {
           const url = reviewUrl(link.share_token);
           let copied = true;
           try {
@@ -75,8 +78,8 @@ export function SendDialog({
           }
           toast.show({
             title: copied
-              ? `Round ${round} started. ${withMessage && text ? "Link and message" : "Link"} copied.`
-              : `Round ${round} started. Couldn’t copy: use Copy link.`,
+              ? `Sent to ${who}${lookWords}. ${withMessage && text ? "Link and message" : "Link"} copied.`
+              : `Sent to ${who}${lookWords}. Couldn’t copy: use Copy link.`,
             pose: copied ? "success" : "error",
           });
           onClose();
@@ -94,8 +97,8 @@ export function SendDialog({
       title={sendTitle(link.name, reviewer, again)}
       description={
         again
-          ? `This starts the next round. ${who === "the client" ? "The client sees" : `${who} sees`} what’s below on the same link, with the notes from earlier rounds.`
-          : `This starts the client round. ${who === "the client" ? "The client only sees" : `${who} only sees`} what’s below, nothing from your internal round.`
+          ? `This starts ${who === "the client" ? "the client’s" : `${who}’s`} ${ordinal(nextLook)} look. ${who === "the client" ? "The client sees" : `${who} sees`} what’s below on the same link, with the notes from earlier looks.`
+          : `${who === "the client" ? "The client only sees" : `${who} only sees`} what’s below, nothing from your internal review.`
       }
       cancelLabel={null}
       primary={{

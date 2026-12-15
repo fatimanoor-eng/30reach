@@ -16,6 +16,8 @@ export type VersionContent<M = unknown> = {
   poll: unknown;
   thread: unknown[];
   link: unknown;
+  /** Polish round (16 Dec): TikTok's sound line ("original sound", a song); null / missing = none. */
+  sound?: string | null;
 };
 
 export type VersionDecision = {
@@ -86,7 +88,8 @@ export function versionChanged(before: VersionContent, after: VersionContent): b
     !sameJson(before.media, after.media) ||
     !sameJson(before.poll, after.poll) ||
     !sameJson(before.thread, after.thread) ||
-    !sameJson(before.link, after.link)
+    !sameJson(before.link, after.link) ||
+    (before.sound ?? null) !== (after.sound ?? null)
   );
 }
 

@@ -23,6 +23,7 @@ import type { ReviewLink } from "./review-api";
 import { REVIEW_PLATFORM_NAME, REVIEW_PLATFORMS, type ReviewPlatform } from "./review-rules";
 import { TITLE_MAX } from "./review-share";
 import type { Composer as ComposerApi } from "./use-composer";
+import { NativeSelect } from "../../components/NativeSelect";
 
 export function ProfileComposer({
   composer,
@@ -111,18 +112,19 @@ export function ProfileComposer({
       <div className="flex flex-col gap-4">
         <Field label="Platform" icon={null}>
           {(id) => (
-            <select
+            <NativeSelect
               id={id}
               value={platform}
               onChange={(e) => composer.setProfilePlatform(e.target.value as ReviewPlatform)}
-              className="min-h-11 min-w-0 flex-1 appearance-none bg-transparent py-2.5 text-body outline-none"
+              wrapClassName="-mr-3 flex-1"
+              className="min-h-11 bg-transparent py-2.5 text-body outline-none"
             >
               {REVIEW_PLATFORMS.map((p) => (
                 <option key={p} value={p}>
                   {REVIEW_PLATFORM_NAME[p]}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           )}
         </Field>
         <p className="text-small text-muted">
@@ -220,14 +222,15 @@ export function ProfileComposer({
         </div>
         <Field label="Review link" icon={<Link2 size={16} />}>
           {(id) => (
-            <select
+            <NativeSelect
               id={id}
               value={state.linkId ?? ""}
               onChange={(e) => {
                 if (e.target.value === NEW_LINK) setNewLinkOpen(true);
                 else update((s) => ({ ...s, linkId: e.target.value || null }));
               }}
-              className="min-h-11 min-w-0 flex-1 appearance-none bg-transparent py-2.5 text-body outline-none"
+              wrapClassName="-mr-3 flex-1"
+              className="min-h-11 bg-transparent py-2.5 text-body outline-none"
             >
               <option value="">No link yet</option>
               {links.map((l) => (
@@ -236,7 +239,7 @@ export function ProfileComposer({
                 </option>
               ))}
               <option value={NEW_LINK}>New link…</option>
-            </select>
+            </NativeSelect>
           )}
         </Field>
       </div>

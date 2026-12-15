@@ -7,6 +7,10 @@ import {
   introLength,
   introSeen,
   markIntroSeen,
+  markTourSeen,
+  placeTourCard,
+  tourKey,
+  tourSeen,
   needsReview,
   nextToReview,
   postMeta,
@@ -185,6 +189,52 @@ describe("asking for a new link (23i)", () => {
     );
     expect(newLinkMailto(null)).toBe(
       "mailto:fatima.noor@breakthirty.com,hamza.shehzad@breakthirty.com?subject=New%20review%20link%20please",
+    );
+  });
+});
+
+describe("the guided tour (Polish round)", () => {
+  afterEach(() => window.localStorage.clear());
+  it("shows once per link on this device, apart from the intro", () => {
+    const token = "t".repeat(43);
+    expect(tourKey(token)).toBe(`30reach.review.tour.${"t".repeat(16)}`);
+    expect(tourKey(token)).not.toBe(introKey(token));
+    expect(tourSeen(token)).toBe(false);
+    markIntroSeen(token);
+    expect(tourSeen(token)).toBe(false);
+    markTourSeen(token);
+    expect(tourSeen(token)).toBe(true);
+    expect(tourSeen("u".repeat(43))).toBe(false);
+  });
+
+  const screen = { width: 1440, height: 900 };
+  const card = { width: 320, height: 180 };
+  it("puts the card under the element when it fits, centred on it", () => {
+    expect(placeTourCard({ top: 100, left: 500, width: 200, height: 40 }, card, screen)).toEqual({
+      top: 152,
+      left: 440,
+      side: "below",
+    });
+  });
+  it("above it when there's no room below", () => {
+    expect(placeTourCard({ top: 780, left: 500, width: 200, height: 60 }, card, screen)).toEqual({
+      top: 588,
+      left: 440,
+      side: "above",
+    });
+  });
+  it("over its bottom edge when it fills the screen", () => {
+    const out = placeTourCard({ top: 20, left: 0, width: 390, height: 860 }, card, {
+      width: 390,
+      height: 900,
+    });
+    expect(out.side).toBe("over");
+    expect(out.top + card.height).toBeLessThanOrEqual(900 - 12);
+  });
+  it("stays inside the screen sideways", () => {
+    expect(placeTourCard({ top: 100, left: 0, width: 40, height: 40 }, card, screen).left).toBe(12);
+    expect(placeTourCard({ top: 100, left: 1420, width: 20, height: 40 }, card, screen).left).toBe(
+      1440 - 320 - 12,
     );
   });
 });

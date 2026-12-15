@@ -4,8 +4,8 @@
 // with an inner edge, the Dynamic Island, the status bar (9:41, signal, Wi-Fi, battery), the tab bar with the home
 // indicator, and a screen that scrolls with no visible scrollbar. Full-screen views (`bleed`) run under the status
 // bar, as on a real phone.
-import { Image as ImageIcon, Wifi } from "lucide-react";
-import { type ReactNode, useContext } from "react";
+import { Image as ImageIcon, Volume2, VolumeX, Wifi } from "lucide-react";
+import { type ReactNode, useContext, useEffect, useRef } from "react";
 import { BarePhone } from "./phone-context";
 import { initialsFor } from "../../lib/auth/domain";
 import type { Identity, PreviewMedia } from "./identity";
@@ -64,14 +64,18 @@ export function BrandAvatar({
   );
 }
 
-/** A photo or video filling its box (the box sets the shape). */
+/** A photo or video filling its box (the box sets the shape). Videos play muted unless `muted` is false. */
 export function MediaView({
   media,
   className = "",
+  muted = true,
 }: {
   media: PreviewMedia | undefined;
   className?: string;
+  muted?: boolean;
 }) {
+  if (media?.url && media.type === "video")
+    return <PreviewVideo url={media.url} muted={muted} className={className} />;
   if (!media || !media.url)
     return (
       <span
@@ -81,20 +85,78 @@ export function MediaView({
         <ImageIcon size={24} />
       </span>
     );
-  if (media.type === "video")
-    return (
-      <video
-        src={media.url}
-        muted
-        autoPlay
-        loop
-        playsInline
-        aria-hidden="true"
-        className={`block bg-ink object-cover ${className}`}
-      />
-    );
   return (
     <img src={media.url} alt="" draggable={false} className={`block object-cover ${className}`} />
+  );
+}
+
+/**
+ * A looping preview video. React only sets `muted` when the element is made, so a change is written to the element
+ * (and it plays on, from where it was).
+ */
+function PreviewVideo({
+  url,
+  muted,
+  className,
+}: {
+  url: string;
+  muted: boolean;
+  className: string;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.muted = muted;
+    if (!muted) void el.play().catch(() => undefined);
+  }, [muted]);
+  return (
+    <video
+      ref={ref}
+      src={url}
+      muted
+      autoPlay
+      loop
+      playsInline
+      aria-hidden="true"
+      className={`block bg-ink object-cover ${className}`}
+    />
+  );
+}
+
+/**
+ * Polish round (16 Dec 2026): the sound button on a preview video (videos start muted). 44 px to tap, a 28 px dot to
+ * see. `place`: the shot's bottom right, or under the top bar on full-screen views (TikTok, Reels, Stories), where the
+ * bottom has the caption and buttons.
+ */
+export function SoundToggle({
+  muted,
+  onToggle,
+  place = "corner",
+}: {
+  muted: boolean;
+  onToggle: () => void;
+  place?: "corner" | "top";
+}) {
+  const Icon = muted ? VolumeX : Volume2;
+  return (
+    <button
+      type="button"
+      data-testid="sound-toggle"
+      aria-label={muted ? "Turn sound on" : "Turn sound off"}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={`absolute right-0.5 z-20 inline-flex size-11 items-center justify-center ${
+        place === "top" ? "top-21" : "bottom-0.5"
+      }`}
+    >
+      <span className="inline-flex size-7 items-center justify-center rounded-full bg-ink/65 text-white">
+        <Icon size={14} aria-hidden="true" />
+      </span>
+    </button>
   );
 }
 

@@ -13,10 +13,14 @@
 //   - The box at the bottom: "Reply to Doug…" in a client round, a note for the team otherwise.
 // Round D (15 Dec 2026): the pins and boxes moved onto the phone preview (ReviewPreview). The notes' state lives in
 // useTeamNotes (on the Review page), shared by the phone and this rail: picking a note here shows its slide there.
+// Polish round (16 Dec 2026): each note is one line until opened (the one picked on the phone opens by itself);
+// resolved notes and earlier rounds start folded; "Expand all / Collapse all" in the header. Notes and replies can
+// @mention the team (they get an in-app notification).
 import { Check, ChevronDown, Eye, EyeOff, RotateCcw, SendHorizontal } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Bone, Skeleton } from "../../components/Skeleton";
+import { MentionField } from "../comments/MentionField";
 import { useToast } from "../../components/toast-context";
 import type { TeamNotes } from "./use-team-notes";
 import {
@@ -55,13 +59,47 @@ export function TeamFeedback({
   const resolve = useResolveComment(clientId);
   const hide = useHideComment(clientId);
   const [text, setText] = useState("");
+  const [mentions, setMentions] = useState<string[]>([]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  /** Polish round: the notes opened (one line otherwise), and the groups showing their resolved notes. */
+  const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(new Set());
+  const [resolvedShown, setResolvedShown] = useState<ReadonlySet<string>>(new Set());
   const fail = (e: Error) => toast.show({ title: e.message, pose: "error" });
   const { groups, active, save } = notes;
   const platform = notes.platform;
   const open = groups.reduce((n, g) => n + g.open, 0);
   const isExpanded = (g: Group) =>
     g.current || !g.round || groups.length === 1 || opened.has(g.round.id);
+  const groupKey = (g: Group) => g.round?.id ?? "draft";
+  const allNotes = groups.flatMap((g) => g.notes.map((n) => n.note.id));
+  const anyOpen =
+    openNotes.size > 0 ||
+    resolvedShown.size > 0 ||
+    groups.some((g) => g.round && !g.current && groups.length > 1 && opened.has(g.round.id));
+  const toggleAll = () => {
+    if (anyOpen) {
+      setOpenNotes(new Set());
+      setResolvedShown(new Set());
+      setOpened(new Set());
+    } else {
+      setOpenNotes(new Set(allNotes));
+      setResolvedShown(new Set(groups.map(groupKey)));
+      setOpened(new Set(groups.flatMap((g) => (g.round ? [g.round.id] : []))));
+    }
+  };
+  const toggleNote = (id: string) =>
+    setOpenNotes((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // The note picked on the phone opens, so its words and buttons show.
+  const [lastActive, setLastActive] = useState<string | null>(null);
+  if (active !== lastActive) {
+    setLastActive(active);
+    if (active && !openNotes.has(active)) setOpenNotes((s) => new Set(s).add(active));
+  }
 
   return (
     <section
@@ -73,6 +111,15 @@ export function TeamFeedback({
           Notes
         </h2>
         <div className="flex flex-wrap items-center gap-1.5">
+          {allNotes.length > 0 && !roundsLoading && (
+            <button
+              type="button"
+              onClick={toggleAll}
+              className="-my-1 inline-flex min-h-11 items-center px-1.5 text-small font-medium text-muted-strong hover:text-ink md:min-h-8"
+            >
+              {anyOpen ? "Collapse all" : "Expand all"}
+            </button>
+          )}
           {open > 0 && (
             <span
               data-testid="open-notes"
@@ -119,11 +166,26 @@ export function TeamFeedback({
               reviewer={reviewer}
               active={active}
               busy={notes.busy}
+              openNotes={openNotes}
+              onToggleNote={toggleNote}
+              showResolved={resolvedShown.has(groupKey(g))}
+              onShowResolved={(show) =>
+                setResolvedShown((s) => {
+                  const next = new Set(s);
+                  if (show) next.add(groupKey(g));
+                  else next.delete(groupKey(g));
+                  return next;
+                })
+              }
               onPick={notes.pick}
               onResolve={(c, resolved) => resolve.mutate({ id: c.id, resolved }, { onError: fail })}
               onHide={(c, hidden) => hide.mutate({ id: c.id, hidden }, { onError: fail })}
-              onReply={(c, body, done) =>
-                save(body, { parent_id: c.id, platform: c.platform, view: c.view }, done)
+              onReply={(c, body, picked, done) =>
+                save(
+                  body,
+                  { parent_id: c.id, platform: c.platform, view: c.view, mentions: picked },
+                  done,
+                )
               }
             />
           ) : (
@@ -148,27 +210,26 @@ export function TeamFeedback({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          save(text, {}, () => setText(""));
+          save(text, { mentions }, () => setText(""));
         }}
-        className="mt-auto flex items-end gap-1 rounded-control border border-line bg-surface pl-3.5 focus-within:border-ink"
+        className="relative mt-auto flex items-end gap-1 rounded-control border border-line bg-surface pl-3.5 focus-within:border-ink"
       >
         <label htmlFor="team-reply" className="sr-only">
           {withClient ? `Reply to ${reviewer ?? "the client"}` : "Add a note for the team"}
         </label>
-        <textarea
+        <MentionField
           id="team-reply"
           rows={1}
           value={text}
-          maxLength={2000}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              save(text, {}, () => setText(""));
-            }
+          onChange={(t, m) => {
+            setText(t);
+            setMentions(m);
           }}
+          onEnter={() => save(text, { mentions }, () => setText(""))}
           placeholder={
-            withClient ? `Reply to ${reviewer ?? "the client"}…` : "Add a note for the team…"
+            withClient
+              ? `Reply to ${reviewer ?? "the client"}… (@ to mention the team)`
+              : "Add a note for the team… (@ to mention)"
           }
           className="[field-sizing:content] max-h-40 min-h-11 flex-1 resize-none bg-transparent py-3 text-body-sm outline-none placeholder:text-muted"
         />
@@ -243,16 +304,17 @@ export function NewNote({
   reviewer: string | null;
   busy: boolean;
   onCancel: () => void;
-  onAdd: (body: string, hidden: boolean) => void;
+  onAdd: (body: string, hidden: boolean, mentions: string[]) => void;
 }) {
   const [body, setBody] = useState("");
+  const [mentions, setMentions] = useState<string[]>([]);
   const [hidden, setHidden] = useState(false);
   const id = useId();
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        onAdd(body, hidden);
+        onAdd(body, hidden, mentions);
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -275,22 +337,22 @@ export function NewNote({
       <label htmlFor={`${id}-body`} className="sr-only">
         New note
       </label>
-      <textarea
-        id={`${id}-body`}
-        // The card opens on a click or drag: the note is next.
-        autoFocus
-        rows={2}
-        value={body}
-        maxLength={2000}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            onAdd(body, hidden);
-          }
-        }}
-        className="[field-sizing:content] max-h-40 min-h-11 resize-none rounded-control border border-line bg-surface px-3 py-2.5 text-body-sm outline-none focus:border-ink"
-      />
+      <div className="relative flex">
+        <MentionField
+          id={`${id}-body`}
+          // The card opens on a click or drag: the note is next.
+          autoFocus
+          rows={2}
+          value={body}
+          onChange={(t, m) => {
+            setBody(t);
+            setMentions(m);
+          }}
+          onEnter={() => onAdd(body, hidden, mentions)}
+          placeholder="@ to mention the team"
+          className="[field-sizing:content] max-h-40 min-h-11 w-full resize-none rounded-control border border-line bg-surface px-3 py-2.5 text-body-sm outline-none placeholder:text-muted focus:border-ink"
+        />
+      </div>
       {reviewer !== null && (
         <label className="flex min-h-11 items-center gap-2 text-small text-muted-strong md:min-h-8">
           <input
@@ -322,6 +384,10 @@ function RoundGroup({
   reviewer,
   active,
   busy,
+  openNotes: opened,
+  onToggleNote,
+  showResolved,
+  onShowResolved,
   onPick,
   onResolve,
   onHide,
@@ -334,12 +400,17 @@ function RoundGroup({
   reviewer: string | null;
   active: string | null;
   busy: boolean;
+  /** The notes showing in full (one line otherwise). */
+  openNotes: ReadonlySet<string>;
+  onToggleNote: (id: string) => void;
+  /** Resolved notes start folded. */
+  showResolved: boolean;
+  onShowResolved: (show: boolean) => void;
   onPick: (c: ReviewComment) => void;
   onResolve: (c: ReviewComment, resolved: boolean) => void;
   onHide: (c: ReviewComment, hidden: boolean) => void;
-  onReply: (c: ReviewComment, body: string, done: () => void) => void;
+  onReply: (c: ReviewComment, body: string, mentions: string[], done: () => void) => void;
 }) {
-  const [showResolved, setShowResolved] = useState(false);
   // "20 min" stays right while the page is open.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -356,6 +427,8 @@ function RoundGroup({
       toClient={toClient}
       reviewer={reviewer}
       active={active === n.note.id}
+      open={opened.has(n.note.id)}
+      onToggle={() => onToggleNote(n.note.id)}
       busy={busy}
       now={now}
       onPick={onPick}
@@ -401,7 +474,7 @@ function RoundGroup({
           <button
             type="button"
             aria-expanded={showResolved}
-            onClick={() => setShowResolved((v) => !v)}
+            onClick={() => onShowResolved(!showResolved)}
             className="inline-flex min-h-11 items-center gap-1.5 text-small font-medium text-muted hover:text-ink md:min-h-8"
           >
             <ChevronDown
@@ -427,6 +500,8 @@ function NoteItem({
   toClient,
   reviewer,
   active,
+  open,
+  onToggle,
   busy,
   now,
   onPick,
@@ -438,17 +513,26 @@ function NoteItem({
   toClient: boolean;
   reviewer: string | null;
   active: boolean;
+  /** Showing in full: its words, replies and buttons. Otherwise one line. */
+  open: boolean;
+  onToggle: () => void;
   busy: boolean;
   now: number;
   onPick: (c: ReviewComment) => void;
   onResolve: (c: ReviewComment, resolved: boolean) => void;
   onHide: (c: ReviewComment, hidden: boolean) => void;
-  onReply: (c: ReviewComment, body: string, done: () => void) => void;
+  onReply: (c: ReviewComment, body: string, mentions: string[], done: () => void) => void;
 }) {
   const [replying, setReplying] = useState(false);
   const [text, setText] = useState("");
+  const [mentions, setMentions] = useState<string[]>([]);
   const id = useId();
   const hidden = c.hidden_from_client;
+  const sendReply = () =>
+    onReply(c, text, mentions, () => {
+      setText("");
+      setReplying(false);
+    });
   const action =
     "-my-1 inline-flex min-h-11 items-center gap-1 px-1.5 text-small font-medium text-ink hover:underline md:min-h-8";
   return (
@@ -477,86 +561,124 @@ function NoteItem({
             {hideLabel(true, reviewer)}
           </span>
         )}
-      </p>
-      <p className="mt-1 text-body-sm break-words whitespace-pre-line">{c.body}</p>
-      {replies.length > 0 && (
-        <ul aria-label="Replies" className="mt-2 flex flex-col gap-2 border-l-2 border-line pl-3">
-          {replies.map((r) => (
-            <li key={r.id} data-testid="reply">
-              <p className="flex flex-wrap items-center gap-x-2 text-small">
-                <span className="font-medium">{authorLabel(r)}</span>
-                <span className="text-muted">{shortAgo(r.created_at, now)}</span>
-              </p>
-              <p className="text-body-sm break-words whitespace-pre-line">{r.body}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2">
-        <span className="text-small text-muted-strong">{placeLine(c)}</span>
-        <span className="-mr-1.5 flex items-center">
-          <button type="button" className={action} onClick={() => setReplying((v) => !v)}>
-            Reply
-          </button>
-          <button type="button" className={action} onClick={() => onResolve(c, !c.resolved_at)}>
-            {c.resolved_at ? (
-              <RotateCcw size={13} aria-hidden="true" />
-            ) : (
-              <Check size={13} aria-hidden="true" />
-            )}
-            {c.resolved_at ? "Reopen" : "Resolve"}
-          </button>
-          {toClient && (
-            <button
-              type="button"
-              aria-pressed={hidden}
-              aria-label={hideLabel(false, reviewer)}
-              title={hideLabel(hidden, reviewer)}
-              onClick={() => onHide(c, !hidden)}
-              className="-my-1 inline-flex size-11 items-center justify-center text-muted hover:text-ink md:size-8"
-            >
-              {hidden ? (
-                <EyeOff size={15} aria-hidden="true" />
-              ) : (
-                <Eye size={15} aria-hidden="true" />
-              )}
-            </button>
-          )}
-        </span>
-      </div>
-      {replying && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            onReply(c, text, () => {
-              setText("");
-              setReplying(false);
-            });
-          }}
-          className="mt-2 flex flex-col gap-2"
+        <button
+          type="button"
+          data-testid="note-toggle"
+          aria-expanded={open}
+          aria-controls={`${id}-full`}
+          aria-label={open ? "Fold this note" : "Open this note"}
+          onClick={onToggle}
+          className="-my-3 -mr-3 ml-auto inline-flex size-11 items-center justify-center text-muted hover:text-ink md:-my-1 md:-mr-1.5 md:size-8"
         >
-          <label htmlFor={`${id}-reply`} className="sr-only">
-            {`Reply to ${c.author_name}`}
-          </label>
-          <textarea
-            id={`${id}-reply`}
-            autoFocus
-            rows={2}
-            value={text}
-            maxLength={2000}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={`Reply to ${c.author_name.split(" ")[0]}…`}
-            className="[field-sizing:content] max-h-40 min-h-11 resize-none rounded-control border border-line bg-surface px-3 py-2.5 text-body-sm outline-none placeholder:text-muted focus:border-ink"
+          <ChevronDown
+            size={14}
+            aria-hidden="true"
+            className={`transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
           />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setReplying(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!text.trim() || busy}>
-              Reply
-            </Button>
+        </button>
+      </p>
+      {!open ? (
+        <button
+          type="button"
+          data-testid="note-line"
+          onClick={onToggle}
+          className="mt-0.5 flex min-h-11 w-full items-center gap-2 text-left text-body-sm md:min-h-8"
+        >
+          <span className="min-w-0 flex-1 truncate">{c.body}</span>
+          {replies.length > 0 && (
+            <span className="shrink-0 text-small text-muted">
+              {replies.length === 1 ? "1 reply" : `${replies.length} replies`}
+            </span>
+          )}
+        </button>
+      ) : (
+        <div id={`${id}-full`}>
+          <p className="mt-1 text-body-sm break-words whitespace-pre-line">{c.body}</p>
+          {replies.length > 0 && (
+            <ul
+              aria-label="Replies"
+              className="mt-2 flex flex-col gap-2 border-l-2 border-line pl-3"
+            >
+              {replies.map((r) => (
+                <li key={r.id} data-testid="reply">
+                  <p className="flex flex-wrap items-center gap-x-2 text-small">
+                    <span className="font-medium">{authorLabel(r)}</span>
+                    <span className="text-muted">{shortAgo(r.created_at, now)}</span>
+                  </p>
+                  <p className="text-body-sm break-words whitespace-pre-line">{r.body}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2">
+            <span className="text-small text-muted-strong">{placeLine(c)}</span>
+            <span className="-mr-1.5 flex items-center">
+              <button type="button" className={action} onClick={() => setReplying((v) => !v)}>
+                Reply
+              </button>
+              <button type="button" className={action} onClick={() => onResolve(c, !c.resolved_at)}>
+                {c.resolved_at ? (
+                  <RotateCcw size={13} aria-hidden="true" />
+                ) : (
+                  <Check size={13} aria-hidden="true" />
+                )}
+                {c.resolved_at ? "Reopen" : "Resolve"}
+              </button>
+              {toClient && (
+                <button
+                  type="button"
+                  aria-pressed={hidden}
+                  aria-label={hideLabel(false, reviewer)}
+                  title={hideLabel(hidden, reviewer)}
+                  onClick={() => onHide(c, !hidden)}
+                  className="-my-1 inline-flex size-11 items-center justify-center text-muted hover:text-ink md:size-8"
+                >
+                  {hidden ? (
+                    <EyeOff size={15} aria-hidden="true" />
+                  ) : (
+                    <Eye size={15} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </span>
           </div>
-        </form>
+          {replying && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendReply();
+              }}
+              className="mt-2 flex flex-col gap-2"
+            >
+              <label htmlFor={`${id}-reply`} className="sr-only">
+                {`Reply to ${c.author_name}`}
+              </label>
+              <div className="relative flex">
+                <MentionField
+                  id={`${id}-reply`}
+                  autoFocus
+                  rows={2}
+                  value={text}
+                  onChange={(t, m) => {
+                    setText(t);
+                    setMentions(m);
+                  }}
+                  onEnter={sendReply}
+                  placeholder={`Reply to ${c.author_name.split(" ")[0]}… (@ to mention)`}
+                  className="[field-sizing:content] max-h-40 min-h-11 w-full resize-none rounded-control border border-line bg-surface px-3 py-2.5 text-body-sm outline-none placeholder:text-muted focus:border-ink"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setReplying(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={!text.trim() || busy}>
+                  Reply
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
       )}
     </li>
   );

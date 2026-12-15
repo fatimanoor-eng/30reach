@@ -2,7 +2,8 @@
 // "Instagram uses: Main media / Its own media" with the media (the main media is shared by every version that uses
 // it; its own starts as a copy), then its format, its own caption ("Edit for this platform"), the poll / thread / link
 // fields its format needs, and "Turn off Instagram".
-import { PenLine } from "lucide-react";
+// Polish round (16 Dec 2026): "Its own media" starts empty, with "Copy main media"; TikTok has an optional Sound line.
+import { Copy, PenLine } from "lucide-react";
 import { Button } from "../../components/Button";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { FormatFields } from "./FormatFields";
@@ -36,6 +37,8 @@ export function VersionPanel({
   const items = composer.itemsFor(platform);
   const format = composer.formats[platform] ?? null;
   const blocked = platformBlocked(platform, items);
+  // "Copy main media": while its own media doesn't have every main file yet.
+  const canCopy = !!own && state.items.some((i) => !i.error && !own.some((m) => m.path === i.path));
   return (
     <section
       aria-label={`${name} version`}
@@ -65,6 +68,24 @@ export function VersionPanel({
         urls={urls}
         onError={onError}
       />
+      {own && (
+        <div className="-mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          {own.length === 0 && (
+            <p className="text-small text-muted">
+              Empty: add {name}’s own photos or video, or copy the main media to start from.
+            </p>
+          )}
+          {canCopy && (
+            <Button
+              variant="text"
+              icon={<Copy size={14} aria-hidden="true" />}
+              onClick={() => composer.copyMainMedia(platform)}
+            >
+              Copy main media
+            </Button>
+          )}
+        </div>
+      )}
       {!own && state.platforms.filter((p) => !state.own[p]).length > 1 && (
         <p className="-mt-3 text-small text-muted">
           Shared with{" "}
@@ -105,6 +126,8 @@ export function VersionPanel({
       )}
 
       <FormatFields composer={composer} platform={platform} urls={urls} onError={onError} />
+
+      {platform === "tiktok" && <SoundField value={state.sound} onChange={composer.setSound} />}
 
       <Button
         variant="text"
@@ -175,6 +198,35 @@ function PlatformCaption({
         onChange={(e) => onChange(e.target.value)}
         className={`block w-full resize-y rounded-control border bg-surface px-3 py-2.5 text-body-sm outline-none focus:border-ink ${count > limit ? "border-spark" : "border-line"}`}
       />
+    </div>
+  );
+}
+
+/** Polish round: TikTok's sound line ("original sound", a song's name). Empty: "original sound · {name}". */
+const SOUND_MAX = 150;
+function SoundField({ value, onChange }: { value: string; onChange: (sound: string) => void }) {
+  return (
+    <div>
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <label htmlFor="tiktok-sound" className="text-body-sm font-medium">
+          Sound <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <span className="font-mono text-small text-muted">
+          {Array.from(value).length} / {SOUND_MAX}
+        </span>
+      </div>
+      <input
+        id="tiktok-sound"
+        value={value}
+        maxLength={SOUND_MAX}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="original sound"
+        aria-describedby="tiktok-sound-note"
+        className="block min-h-11 w-full rounded-control border border-line bg-surface px-3 text-body-sm outline-none placeholder:text-muted focus:border-ink"
+      />
+      <p id="tiktok-sound-note" className="mt-2 text-small text-muted">
+        Shown on the TikTok preview’s sound line, e.g. “original sound” or a song’s name.
+      </p>
     </div>
   );
 }

@@ -35,6 +35,7 @@ export function useTeamNotes({
   rounds,
   roundsLoading,
   currentRoundId,
+  reviewer = null,
 }: {
   clientId: string | undefined;
   post: ReviewPost | null;
@@ -43,6 +44,8 @@ export function useTeamNotes({
   rounds: ReviewRound[];
   roundsLoading: boolean;
   currentRoundId: string | null;
+  /** The link's reviewer, for the rail's headings ("With Doug · 2nd look"). */
+  reviewer?: string | null;
 }) {
   const toast = useToast();
   const me = useCurrentUser();
@@ -61,6 +64,7 @@ export function useTeamNotes({
     currentRoundId,
     platform,
     me: user?.id ?? null,
+    reviewer,
   });
   // The current round's group (or a draft's): its pins show and its numbers go on.
   const live = groups.find((g) => g.current) ?? groups.find((g) => !g.round) ?? null;
@@ -102,7 +106,7 @@ export function useTeamNotes({
     place: (draft: NoteDraft) => update({ draft, active: null }),
     cancel: () => update({ draft: null }),
     /** Save the note for the pin or box being placed. */
-    addDraftNote: (body: string, hidden: boolean) => {
+    addDraftNote: (body: string, hidden: boolean, mentions: string[] = []) => {
       const d = now.draft;
       if (!d) return;
       save(
@@ -115,6 +119,7 @@ export function useTeamNotes({
           box_h: d.h ?? null,
           view: d.view,
           hidden_from_client: hidden,
+          mentions,
         },
         () => update({ draft: null }),
       );

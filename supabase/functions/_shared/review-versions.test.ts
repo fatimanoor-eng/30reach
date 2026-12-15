@@ -7,6 +7,7 @@ import {
   postStatus,
   sameJson,
   staleVersions,
+  versionChanged,
   type VersionContent,
   type VersionStatus,
   versionsReset,
@@ -252,5 +253,23 @@ describe("Round B2: staleVersions", () => {
   });
   it("only the versions decided on are checked", () => {
     expect(staleVersions(versions, ["x"], { x: versions[1].updated_at })).toEqual([]);
+  });
+});
+
+describe("Polish round: TikTok's sound", () => {
+  const base = {
+    format: "video",
+    caption: null,
+    media: null,
+    poll: null,
+    thread: [],
+    link: null,
+  };
+  it("a changed sound is a change (it sends an approval back to review)", () => {
+    expect(versionChanged({ ...base, sound: null }, { ...base, sound: "Song A" })).toBe(true);
+    expect(versionChanged({ ...base, sound: "Song A" }, { ...base, sound: "Song B" })).toBe(true);
+    expect(versionChanged({ ...base, sound: "Song A" }, { ...base, sound: "Song A" })).toBe(false);
+    // Rows saved before the column: no sound either way.
+    expect(versionChanged(base, { ...base, sound: null })).toBe(false);
   });
 });

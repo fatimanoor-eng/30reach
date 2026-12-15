@@ -38,6 +38,16 @@
 //       `seen` = platform → the updated_at the client saw; if any of the versions decided on changed since → 409.
 //       "changes" needs a note: it is saved as the client's comment on that platform.
 //
+// Polish round (16 Dec 2026, 20261227230000_review_polish.sql):
+//   `load`, `comment` and `decide` take `note_key` (this device's random key, kept in the browser). A note saved with
+//   it stores sha256(key) (never sent back); `load` marks the notes this device wrote `mine: true`. A note says
+//   `edited_at` once changed. Each version can have `sound` (TikTok's sound line); a post's `sound` is TikTok's.
+// POST { action: "edit_note", token, note_id, note_key, body } → 200 { comment }
+// POST { action: "delete_note", token, note_id, note_key }     → 200 { deleted: note_id }
+//       Only the device's own client note (not a reply), in the link's current round, not resolved, and only until
+//       the team replies: else 403 { error: "not_yours" } or 409 { error: "locked" }. 404 note_not_found when the
+//       note isn't on a post the client sees on this link.
+//
 //   400 { error: "bad_request", field }   a field is missing, too long or not the right kind; a platform the post
 //                                         doesn't have (field "platform")
 //   404 { error: "link_ended" }           no such token, revoked or expired (the same answer for all three)
@@ -56,7 +66,10 @@ import { decideTargets, staleVersions } from "../_shared/review-versions.ts";
 import { type GridDb, loadGridData } from "../_shared/profile-grid.ts";
 import {
   byGoLive,
+  canChangeNote,
   clientNotes,
+  keyHash,
+  markMine,
   withClient,
   type LinkRow,
   linkOpen,
@@ -76,9 +89,9 @@ import {
 
 const BUCKET = "review-media";
 const COMMENT_COLUMNS =
-  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, parent_id, round_id, hidden_from_client, resolved_at, created_at";
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, parent_id, round_id, hidden_from_client, resolved_at, created_at, edited_at, client_key_hash";
 const VERSION_COLUMNS =
-  "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
+  "platform, format, caption, media, poll, thread, link, sound, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
 const POST_COLUMNS = `id, title, caption, media, goes_live_at, kind, created_at, versions:review_versions(${VERSION_COLUMNS})`;
 
 type PostRow = {
@@ -239,6 +252,7 @@ async function load(
   link: LinkRow & { reviewer_name?: string | null },
   rounds: RoundRow[],
   teamPreview: boolean,
+  myHash: string | null,
 ) {
   // Overnight 1.3: a signed-in team member's "Preview as client" on a link not sent yet (Round 1) sees the posts
   // that would be sent (in review, not sent yet), marked `preview: "draft"`; the page saves nothing from it.
@@ -273,11 +287,12 @@ async function load(
     : { data: [], error: null };
   if (comments.error) throw new Error("comments");
   // Round C: only what the client may see (never internal or hidden notes), decided here, not in the browser.
+  // Polish round: never the key's hash; `mine` on the notes this device wrote.
   const visible = clientNotes(
-    (comments.data ?? []) as (NoteRow & { post_id: string })[],
+    (comments.data ?? []) as (NoteRow & { post_id: string; client_key_hash: string | null })[],
     rounds,
     link.current_round_id ?? null,
-  );
+  ).map((c) => markMine(c, myHash));
   const byPost = new Map<string, unknown[]>();
   for (const c of visible) byPost.set(c.post_id, [...(byPost.get(c.post_id) ?? []), c]);
 
@@ -360,7 +375,8 @@ async function addComment(
   body: string,
   mark: Mark,
   rounds: RoundRow[],
-  platform: string | null = null,
+  platform: string | null,
+  myHash: string | null,
 ) {
   const { data, error } = await admin
     .from("review_comments")
@@ -377,13 +393,18 @@ async function addComment(
       view: mark.view,
       platform,
       created_by: null,
+      client_key_hash: myHash,
     })
     .select(COMMENT_COLUMNS)
     .single();
   if (error) throw new Error("comment");
   // The link is with the client (checked before any write), so the new note is shown; shaped as load shows it.
-  const [shown] = clientNotes([data as NoteRow], rounds, link.current_round_id ?? null);
-  return shown ?? null;
+  const [shown] = clientNotes(
+    [data as NoteRow & { client_key_hash: string | null }],
+    rounds,
+    link.current_round_id ?? null,
+  );
+  return shown ? markMine(shown, myHash) : null;
 }
 
 export default {
@@ -399,10 +420,12 @@ export default {
       if (!linkOpen(found)) return parsed.action === "load" ? endedLoad(admin, found) : ended();
       const link = found;
       const rounds = await linkRounds(admin, link);
+      // Polish round: the device's note key, hashed (its own notes: `mine`, and only it may change them).
+      const myHash = "noteKey" in parsed && parsed.noteKey ? await keyHash(parsed.noteKey) : null;
       if (parsed.action === "load") {
         const team = parsed.preview ? await callerIsTeam(req) : false;
         const [body] = await Promise.all([
-          load(admin, link, rounds, team),
+          load(admin, link, rounds, team, myHash),
           shouldStampOpened(parsed, async () => team)
             .then((stamp) => (stamp ? stampOpened(admin, link, parsed.name) : undefined))
             .catch(() => console.error("review-public opened stamp failed")),
@@ -438,6 +461,62 @@ export default {
       // Round C: writes only while the link is with the client, checked before anything is saved.
       if (!withClient(rounds, link.current_round_id ?? null))
         return json({ error: "post_not_found" }, 404);
+
+      // Polish round: the client edits or deletes one of their own notes.
+      if (parsed.action === "edit_note" || parsed.action === "delete_note") {
+        const { data: note, error } = await admin
+          .from("review_comments")
+          .select(`${COMMENT_COLUMNS}`)
+          .eq("id", parsed.noteId)
+          .maybeSingle();
+        if (error) throw new Error("note");
+        const row = note as
+          | (NoteRow & {
+              post_id: string;
+              author_kind: "team" | "client";
+              client_key_hash: string | null;
+              resolved_at: string | null;
+            })
+          | null;
+        // The note must be on a post the client sees on this link.
+        if (!row || !(await postOnLink(admin, link, row.post_id)))
+          return json({ error: "note_not_found" }, 404);
+        const { data: replies, error: repliesError } = await admin
+          .from("review_comments")
+          .select("author_kind")
+          .eq("parent_id", row.id);
+        if (repliesError) throw new Error("note replies");
+        const may = canChangeNote(
+          row,
+          myHash!,
+          link.current_round_id ?? null,
+          (replies ?? []) as { author_kind: "team" | "client" }[],
+        );
+        if (may === "not_yours") return json({ error: "not_yours" }, 403);
+        if (may === "locked") return json({ error: "locked" }, 409);
+        if (parsed.action === "delete_note") {
+          const { error: deleteError } = await admin
+            .from("review_comments")
+            .delete()
+            .eq("id", row.id);
+          if (deleteError) throw new Error("delete note");
+          return json({ deleted: row.id });
+        }
+        const { data: saved, error: editError } = await admin
+          .from("review_comments")
+          .update({ body: parsed.body, edited_at: new Date().toISOString() })
+          .eq("id", row.id)
+          .select(COMMENT_COLUMNS)
+          .single();
+        if (editError) throw new Error("edit note");
+        const [shown] = clientNotes(
+          [saved as NoteRow & { client_key_hash: string | null }],
+          rounds,
+          link.current_round_id ?? null,
+        );
+        return json({ comment: shown ? markMine(shown, myHash) : null });
+      }
+
       const post = await postOnLink(admin, link, parsed.postId);
       if (!post) return json({ error: "post_not_found" }, 404);
       // The hidden field was filled in: looks done, nothing saved.
@@ -464,6 +543,7 @@ export default {
             parsed,
             rounds,
             platform,
+            myHash,
           ),
         });
       }
@@ -502,6 +582,7 @@ export default {
             parsed,
             rounds,
             parsed.platform === "all" ? null : parsed.platform,
+            myHash,
           )
         : null;
       const { data, error } = await admin

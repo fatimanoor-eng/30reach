@@ -66,6 +66,7 @@ export function ReviewPreview({
   poll,
   thread,
   link,
+  sound = null,
   notes,
 }: {
   platforms: ReviewPlatform[];
@@ -84,6 +85,8 @@ export function ReviewPreview({
   poll: Poll | null;
   thread: PreviewThreadPart[];
   link: LinkCard | null;
+  /** Polish round: TikTok's sound line. */
+  sound?: string | null;
   /** A saved post's notes: pins on the phone, and a click or drag leaves one. */
   notes?: PreviewNotes;
 }) {
@@ -174,7 +177,8 @@ export function ReviewPreview({
         />
       </div>
 
-      <div className="flex flex-col gap-3 rounded-card bg-soft px-4 py-6 md:px-8 md:py-8">
+      {/* Polish round: a bigger phone (up to 360 px), fitted to the window's height where it stays in view. */}
+      <div className="flex flex-col gap-3 rounded-card bg-soft px-4 py-6 md:px-8 md:py-8 xl:py-4 md:[&_figure]:max-w-90 xl:[&_figure]:max-w-[min(22.5rem,calc((100dvh-13.75rem)*30/65))]">
         {platform && view === "profile" && <GridSwitch />}
         {platform ? (
           <PinLayerContext.Provider value={layer}>
@@ -188,6 +192,7 @@ export function ReviewPreview({
               poll={poll}
               thread={thread}
               link={link}
+              sound={sound}
             />
           </PinLayerContext.Provider>
         ) : (

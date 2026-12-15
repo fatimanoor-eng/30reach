@@ -72,6 +72,8 @@ export type ReviewVersion = {
   /** X thread parts 2 and on. */
   thread: ThreadPart<ReviewMedia>[];
   link: LinkCard | null;
+  /** Polish round (16 Dec): TikTok's sound line ("original sound", a song); null = none. */
+  sound: string | null;
   status: VersionStatus;
   decided_by_name: string | null;
   decided_at: string | null;
@@ -116,7 +118,7 @@ export type ReviewPost = PostRow & {
 };
 
 const VERSION_COLUMNS =
-  "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
+  "platform, format, caption, media, poll, thread, link, sound, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
 const POST_COLUMNS = `id, client_id, review_link_id, caption, media, goes_live_at, status, sent_at, title, kind, created_at, updated_at, versions:review_versions(${VERSION_COLUMNS})`;
 const LINK_COLUMNS =
   "id, client_id, name, created_at, share_token, expires_at, revoked_at, reviewer_name, client_opened_at, client_opened_name, current_round_id";
@@ -134,7 +136,13 @@ export const clientStatus = (s: VersionStatus): ClientStatus => (s === "to_revie
 /** A stored post with what its versions say: platforms (in the usual order), formats, own captions, status. */
 export function withVersions(row: PostRow): ReviewPost {
   const versions = [...(row.versions ?? [])]
-    .map((v) => ({ ...v, thread: v.thread ?? [], poll: v.poll ?? null, link: v.link ?? null }))
+    .map((v) => ({
+      ...v,
+      thread: v.thread ?? [],
+      poll: v.poll ?? null,
+      link: v.link ?? null,
+      sound: v.sound ?? null,
+    }))
     .sort((a, b) => REVIEW_PLATFORMS.indexOf(a.platform) - REVIEW_PLATFORMS.indexOf(b.platform));
   const formats: Formats = {};
   const captions: Captions = {};
@@ -240,7 +248,7 @@ export function useCreateLink(clientId: string | undefined) {
 /** A version as the editor saves it (the client's decision isn't the team's to write). */
 export type VersionDraft = Pick<
   ReviewVersion,
-  "platform" | "format" | "caption" | "media" | "poll" | "thread" | "link" | "position"
+  "platform" | "format" | "caption" | "media" | "poll" | "thread" | "link" | "sound" | "position"
 >;
 
 export type PostDraft = Pick<
@@ -497,6 +505,34 @@ export function useUpdateLink(clientId: string | undefined) {
   });
 }
 
+/**
+ * Polish round (16 Dec): delete a link and every post on it. Each post's files come out of storage first (a row
+ * without its files would show broken), then delete_review_link removes the posts and the link together.
+ */
+export function useDeleteLink(clientId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async ({ link, postIds }: { link: Pick<ReviewLink, "id">; postIds: string[] }) => {
+      offlineFirst("Couldn’t delete the link. Try again.");
+      for (const id of postIds) await removeFolder(clientId!, id);
+      const { data, error } = await supabase.rpc("delete_review_link", { p_link: link.id });
+      if (error) throw failed("Couldn’t delete the link. Try again.");
+      return Number(data ?? 0);
+    },
+    onSuccess: (_n, { link }) =>
+      queryClient.setQueryData<ReviewLink[]>(reviewLinksKey(clientId), (old) =>
+        (old ?? []).filter((l) => l.id !== link.id),
+      ),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: reviewLinksKey(clientId) }),
+        queryClient.invalidateQueries({ queryKey: reviewPostsKey(clientId) }),
+        queryClient.invalidateQueries({ queryKey: reviewCommentsKey(clientId) }),
+      ]),
+  });
+}
+
 /** "New link": a new token and 30 more days; the old address stops working. */
 export function useNewToken(clientId: string | undefined) {
   const queryClient = useQueryClient();
@@ -543,12 +579,16 @@ export type ReviewComment = {
   parent_id: string | null;
   /** Round C: the team hid it from the client. */
   hidden_from_client: boolean;
+  /** Polish round (16 Dec): the team members a team note @mentions. */
+  mentions: string[];
+  /** Polish round: the client changed their note (review-public). */
+  edited_at: string | null;
   resolved_at: string | null;
   created_by: string | null;
   created_at: string;
 };
 const COMMENT_COLUMNS =
-  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, round_id, parent_id, hidden_from_client, resolved_at, created_by, created_at";
+  "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, round_id, parent_id, hidden_from_client, mentions, edited_at, resolved_at, created_by, created_at";
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 /** numeric columns arrive as strings. */
@@ -562,6 +602,8 @@ const fromRow = (c: ReviewComment): ReviewComment => ({
   round_id: c.round_id ?? null,
   parent_id: c.parent_id ?? null,
   hidden_from_client: c.hidden_from_client ?? false,
+  mentions: c.mentions ?? [],
+  edited_at: c.edited_at ?? null,
   created_by: c.created_by ?? null,
 });
 
@@ -609,6 +651,8 @@ export function useAddTeamComment(clientId: string | undefined) {
       view?: NoteView | null;
       /** Round C: a team note in a client round can start hidden from the client. */
       hidden_from_client?: boolean;
+      /** Polish round: the team members it @mentions (they get an in-app notification). */
+      mentions?: string[];
     }) => {
       const { data, error } = await supabase
         .from("review_comments")
@@ -770,16 +814,16 @@ export function useMarkRead() {
   return useMutation({
     // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
     networkMode: "always",
-    mutationFn: async (postId: string) => {
-      const seen_at = new Date().toISOString();
+    // seen_at: from seenStamp (now, or the newest comment if the server's clock is ahead).
+    mutationFn: async ({ postId, seen_at }: { postId: string; seen_at: string }) => {
       await supabase
         .from("review_reads")
         .upsert({ post_id: postId, seen_at }, { onConflict: "user_id,post_id" });
       return { postId, seen_at };
     },
-    onMutate: (postId) =>
+    onMutate: ({ postId, seen_at }) =>
       queryClient.setQueryData<Map<string, string>>(reviewReadsKey, (old) =>
-        new Map(old ?? []).set(postId, new Date().toISOString()),
+        new Map(old ?? []).set(postId, seen_at),
       ),
   });
 }

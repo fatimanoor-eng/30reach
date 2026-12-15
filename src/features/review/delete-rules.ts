@@ -13,3 +13,25 @@ export function deleteDescription(post: Pick<ReviewPost, "sent_at" | "status" | 
     ? `The client stops seeing it on the link. ${what[0].toUpperCase()}${what.slice(1)} and notes are deleted too. This can’t be undone.`
     : `${what[0].toUpperCase()}${what.slice(1)} and notes are deleted too. This can’t be undone.`;
 }
+
+// ───────────────────────────────────────────── Polish round (16 Dec 2026): delete a link
+
+/** The confirm for deleting a link: how many posts go with it, and whether the client loses the link. */
+export function deleteLinkText(link: { name: string }, posts: number, sent: boolean) {
+  const what =
+    posts === 0
+      ? "It has no posts."
+      : posts === 1
+        ? "Its 1 post goes with it: the images, videos and notes are deleted too."
+        : `Its ${posts} posts go with it: their images, videos and notes are deleted too.`;
+  return {
+    title: `Delete “${link.name}”?`,
+    description: `${what}${sent ? " The client’s link stops working." : ""} This can’t be undone.`,
+    confirm:
+      posts === 0
+        ? "Delete link"
+        : posts === 1
+          ? "Delete link and 1 post"
+          : `Delete link and ${posts} posts`,
+  };
+}

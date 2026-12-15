@@ -15,4 +15,6 @@ export type ViewProps = {
   /** X thread parts 2 and on. */
   thread: PreviewThreadPart[];
   link: LinkCard | null;
+  /** Polish round (16 Dec): TikTok's sound line (empty: "original sound · {name}"). */
+  sound?: string | null;
 };

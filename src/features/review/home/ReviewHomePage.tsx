@@ -4,6 +4,7 @@
 // Sizes (only 1440 is designed; agreed 14 Dec): from 1280 px the full table with column headings; 768–1279 "Last
 // from client" moves under the link's name and the status pill under the progress; below 768 each link is a card.
 // Round C (15 Dec 2026): a link not sent yet says so, and its button is "Send to client" (24d) instead of Copy link.
+// Polish round (16 Dec 2026): each row's ⋯ menu deletes the link with its posts (our confirm says how many).
 import { ChevronRight, Copy, MessageSquare, Plus, Search, Send } from "lucide-react";
 import { type ReactNode, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -11,6 +12,8 @@ import { PageHeader } from "../../../app/PageHeader";
 import { Button } from "../../../components/Button";
 import { Card } from "../../../components/Card";
 import { EmptyState } from "../../../components/EmptyState";
+import { MoreMenu } from "../../../components/MoreMenu";
+import { useToast } from "../../../components/toast-context";
 import { LoadError } from "../../../components/LoadError";
 import { SegmentedControl } from "../../../components/SegmentedControl";
 import { SkeletonRows } from "../../../components/Skeleton";
@@ -38,6 +41,7 @@ import {
 import { Chip, Cover, LinkStatusPill, ProgressBar } from "./parts";
 import { useCopyLink } from "./copy-link";
 import { SendDialog } from "./SendDialog";
+import { DeleteLinkDialog } from "./DeleteLinkDialog";
 import { currentRound } from "../round-rules";
 import { useReviewHome } from "./use-review-home";
 
@@ -60,6 +64,13 @@ export function ReviewHomePage() {
   const [newOpen, setNewOpen] = useState(false);
   /** Round C: the link whose "Send to client" was pressed. */
   const [sendFor, setSendFor] = useState<Row | null>(null);
+  /** Polish round: the link whose Delete was picked. */
+  const [deleteFor, setDeleteFor] = useState<ReviewLink | null>(null);
+  const toast = useToast();
+  const postIdsOf = (link: ReviewLink | null) =>
+    link
+      ? (data.posts.data ?? []).filter((p) => p.review_link_id === link.id).map((p) => p.id)
+      : [];
   const searchId = useId();
   /** Round C: a link before its first send (Round 1, internal). */
   const internal = (row: Row) => currentRound(row.link, data.rounds)?.kind !== "client";
@@ -222,6 +233,7 @@ export function ReviewHomePage() {
                     to={path(`/review/${row.link.id}`)}
                     internal={internal(row)}
                     onSend={() => setSendFor(row)}
+                    onDelete={() => setDeleteFor(row.link)}
                   />
                 ))}
               </ul>
@@ -256,6 +268,18 @@ export function ReviewHomePage() {
         />
       )}
 
+      <DeleteLinkDialog
+        link={deleteFor}
+        postIds={postIdsOf(deleteFor)}
+        sent={currentRound(deleteFor, data.rounds)?.kind === "client"}
+        clientId={data.clientId}
+        onClose={() => setDeleteFor(null)}
+        onDeleted={(link) => {
+          setDeleteFor(null);
+          toast.show({ title: `Deleted “${link.name}”`, pose: "success" });
+        }}
+      />
+
       {data.clientId && (
         <NewLinkDialog
           open={newOpen}
@@ -277,6 +301,7 @@ function LinkRowItem({
   to,
   internal,
   onSend,
+  onDelete,
 }: {
   row: Row;
   urls: Map<string, string> | undefined;
@@ -284,6 +309,8 @@ function LinkRowItem({
   /** Round C: not sent yet, so the row's button is "Send to client". */
   internal: boolean;
   onSend: () => void;
+  /** Polish round: the ⋯ menu's Delete. */
+  onDelete: () => void;
 }) {
   const copy = useCopyLink();
   const { link, posts, progress: p, unseen } = row;
@@ -353,6 +380,16 @@ function LinkRowItem({
     </Button>
   );
 
+  // Above the row's link layer (its ::after covers the row), so it doesn't open the link.
+  const more = (
+    <div className="relative z-10">
+      <MoreMenu
+        label={`More for “${link.name}”`}
+        items={[{ label: "Delete link", danger: true, onSelect: onDelete }]}
+      />
+    </div>
+  );
+
   return (
     <li className={`relative ${needs ? "bg-spark-tint/40" : ""} hover:bg-soft/50`}>
       {/* Phone: a card. */}
@@ -360,7 +397,10 @@ function LinkRowItem({
         <div className="flex items-center gap-3">
           {thumbs}
           <NameCell row={row} to={to} needs={needs} />
-          <ChevronRight size={16} aria-hidden="true" className="ml-auto shrink-0 text-muted" />
+          <span className="-my-2 ml-auto flex shrink-0 items-center gap-1">
+            {more}
+            <ChevronRight size={16} aria-hidden="true" className="text-muted" />
+          </span>
         </div>
         {progressCell}
         <div className="flex flex-wrap items-center gap-2 text-small">
@@ -392,6 +432,7 @@ function LinkRowItem({
         </span>
         <div className="flex items-center justify-end gap-2">
           {!row.ended && copyButton}
+          {more}
           <ChevronRight size={16} aria-hidden="true" className="text-muted" />
         </div>
       </div>
