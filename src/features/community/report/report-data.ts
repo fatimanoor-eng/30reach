@@ -153,6 +153,31 @@ export function moveHighlight(items: readonly HighlightItem[], key: string, by: 
 const hasText = (s: string | null | undefined) => !!s && s.trim().length > 0;
 
 export type CheckState = "done" | "todo";
+/**
+ * The report's section names, the same on the page, in the PDF and in Slack (plain words: the client reads them).
+ * Section 1 is "Proof of work" for the team and "This week at a glance" in the PDF.
+ */
+export const SECTION = {
+  proof: "Proof of work",
+  proofClient: "This week at a glance",
+  highlights: "This week’s highlights",
+  themes: "What people asked about",
+  ideas: "Ideas for next posts",
+  next: "Next week’s focus",
+} as const;
+
+/** "Finalized by Sam on 15 Dec" (with the year when it isn't this year's). */
+export function finalizedBy(name: string, at: string | null | undefined, now = new Date()): string {
+  if (!at) return `Finalized by ${name}`;
+  const d = new Date(at);
+  const date = d.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `Finalized by ${name} on ${date}`;
+}
+
 export type CheckItem = { n: number; title: string; status: string; state: CheckState };
 
 /** The checklist on the right of 25d ("This week's report"). Nothing in it blocks Freeze except an empty week. */
@@ -169,40 +194,40 @@ export function reportChecklist(o: {
   return [
     {
       n: 1,
-      title: "Proof of work",
-      status: o.numbers.replies ? "Filled in" : "Nothing this week yet",
+      title: SECTION.proof,
+      status: o.numbers.replies ? "Done" : "No replies yet this week",
       state: o.numbers.replies ? "done" : "todo",
     },
     {
       n: 2,
-      title: "Highlights",
+      title: SECTION.highlights,
       status: !shown.length
         ? "Star your best replies"
         : noOutcome
-          ? `${noOutcome} ${noOutcome === 1 ? "needs" : "need"} an outcome`
-          : "Filled in",
+          ? `Add what happened to ${noOutcome} ${noOutcome === 1 ? "highlight" : "highlights"}`
+          : "Done",
       state: shown.length && !noOutcome ? "done" : "todo",
     },
     {
       n: 3,
-      title: "What people are saying",
+      title: SECTION.themes,
       status: !themes.length
-        ? "Ask Blip for themes"
+        ? "Ask Blip, or add a topic"
         : o.draft.themesChecked
-          ? "Filled in"
-          : "Blip’s draft, check it",
+          ? "Done"
+          : "Blip wrote these. Read them over",
       state: themes.length && o.draft.themesChecked ? "done" : "todo",
     },
     {
       n: 4,
-      title: "Opportunities",
-      status: ideas.length || o.rising ? "Filled in" : "Add a post idea",
+      title: SECTION.ideas,
+      status: ideas.length || o.rising ? "Done" : "Add a post idea",
       state: ideas.length || o.rising ? "done" : "todo",
     },
     {
       n: 5,
-      title: "Next week",
-      status: hasText(o.draft.next) ? "Filled in" : "Write 2 or 3 lines",
+      title: SECTION.next,
+      status: hasText(o.draft.next) ? "Done" : "Write 2 or 3 lines",
       state: hasText(o.draft.next) ? "done" : "todo",
     },
   ];

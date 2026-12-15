@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
 
 /*
@@ -317,7 +317,7 @@ test("draft week (25d / M25b): numbers, highlights, Blip's themes, ideas, next w
   });
 
   if (info.project.name === "mobile-390") {
-    // M25b: Preview / Copy / Freeze stay at hand above the tab bar, and Blip's button steps aside.
+    // M25b: Preview / Copy / Finalize stay at hand above the tab bar, and Blip's button steps aside.
     const bar = page.getByRole("toolbar", { name: "Report actions" });
     await expect(bar).toBeInViewport();
     await expect(page.locator(`button.fixed[aria-label="Ask Blip"]`)).toBeHidden(); // the floating one
@@ -352,8 +352,8 @@ test("draft week (25d / M25b): numbers, highlights, Blip's themes, ideas, next w
   const themes = page.getByTestId("theme");
   await expect(themes).toHaveCount(2);
   // Blip's draft needs a person's check; editing a theme counts as one too.
-  await page.getByRole("button", { name: "They read right" }).click();
-  await expect(page.getByRole("button", { name: "They read right" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Looks good" }).click();
+  await expect(page.getByRole("button", { name: "Looks good" })).toHaveCount(0);
   // A medical claim is flagged as you type.
   const text = themes.nth(1).getByRole("textbox", { name: "What people said" });
   await text.fill("A cure for nerves came up.");
@@ -363,14 +363,14 @@ test("draft week (25d / M25b): numbers, highlights, Blip's themes, ideas, next w
 
   // 4 · Opportunities: the rising searches are in; add a post idea.
   await expect(page.getByText("custom gown fittings", { exact: true })).toBeVisible();
-  const idea = page.getByRole("textbox", { name: "A post we should make" });
+  const idea = page.getByRole("textbox", { name: "A post idea" });
   await idea.fill("How many fittings does a custom gown need?");
   await idea.press("Enter");
   await expect(page.getByRole("button", { name: /Remove “How many fittings/ })).toBeVisible();
 
   // 5 · Next week.
   await page
-    .getByRole("textbox", { name: "Next week" })
+    .getByRole("textbox", { name: "Next week’s focus" })
     .fill("Join 30 conversations\nPost the explainer");
   await expect
     .poll(() => {
@@ -387,7 +387,7 @@ test("draft week (25d / M25b): numbers, highlights, Blip's themes, ideas, next w
   await noSidewaysScroll(page);
 });
 
-test("Copy for Slack (25c) and Freeze: the frozen report never changes; PDF download", async ({
+test("Copy for Slack (25c) and Finalize: the finalized report never changes; PDF download", async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(NOW);
@@ -419,9 +419,9 @@ test("Copy for Slack (25c) and Freeze: the frozen report never changes; PDF down
   await expect(preview).toContainText("*Community · OBU Health · 14–20 Dec*");
   await expect(preview).toContainText("6 replies · 5 platforms · 3 highlights · 1 replied to us");
   await expect(preview).toContainText("• r/Pageants");
-  await expect(preview).toContainText("*Next week*");
+  await expect(preview).toContainText("*Next week’s focus*");
   await dialog.getByRole("radio", { name: "Numbers only" }).click();
-  await expect(preview).not.toContainText("*Highlights*");
+  await expect(preview).not.toContainText("*This week’s highlights*");
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`report-slack-${info.project.name}.png`);
   await dialog.getByRole("button", { name: "Copy text" }).click();
@@ -430,11 +430,16 @@ test("Copy for Slack (25c) and Freeze: the frozen report never changes; PDF down
   await expect(page.getByText("Copied. Paste it in Slack.")).toBeVisible();
   await expect(dialog).toHaveCount(0);
 
-  // Freeze: what's still open is listed, then the report is stored as it is.
-  await page.getByRole("button", { name: "Freeze report" }).filter({ visible: true }).click();
-  const confirm = page.getByRole("dialog", { name: "Freeze this week’s report?" });
-  await expect(confirm).toContainText("2 · Highlights: 2 need an outcome");
-  await confirm.getByRole("button", { name: "Freeze report" }).click();
+  // Finalize: what's still open is listed, then the report is stored as it is.
+  await page.getByRole("button", { name: "Finalize report" }).filter({ visible: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Finalize this week’s report?" });
+  await expect(confirm).toContainText(
+    "Saves this week’s report as it is. You can still make next week’s.",
+  );
+  await expect(confirm).toContainText(
+    "2 · This week’s highlights: Add what happened to 2 highlights",
+  );
+  await confirm.getByRole("button", { name: "Finalize report" }).click();
   await expect
     .poll(() => state.calls.find((c) => c.name === "freeze")?.body)
     .toMatchObject({
@@ -450,14 +455,17 @@ test("Copy for Slack (25c) and Freeze: the frozen report never changes; PDF down
         frozenBy: "Fatima Noor",
       },
     });
-  // No draft save races the freeze.
+  // No draft save races finalizing.
   expect(state.calls.filter((c) => c.name.startsWith("reports"))).toEqual([]);
-  await expect(page.getByText("Frozen", { exact: true })).toBeVisible();
+  await expect(page.getByText("Finalized", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Report finalized. You can download the PDF or copy it for Slack."),
+  ).toBeVisible();
   await expect(page).toHaveURL(/\/community\/report\/2026-12-14$/);
   await expect(page.getByTestId("frozen-highlight")).toHaveCount(3);
-  // Read-only now: no fields, no Freeze.
+  // Read-only now: no fields, no Finalize.
   await expect(page.getByRole("textbox")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Freeze report" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Finalize report" })).toHaveCount(0);
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -468,21 +476,23 @@ test("Copy for Slack (25c) and Freeze: the frozen report never changes; PDF down
   expect(pdf.getPageCount()).toBe(3);
 });
 
-test("frozen week from the link: read-only, the PDF and Slack read only the frozen report", async ({
+test("finalized week from the link: read-only, the PDF and Slack read only the finalized report", async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(NOW);
   await setup(page, { reports: [FROZEN_LAST_WEEK] });
   await ready(page, `/community/report/${LAST_WEEK}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/7–13 Dec/);
-  await expect(page.getByText("Frozen by Fatima. This is what the client gets.")).toBeVisible();
+  await expect(
+    page.getByText("Finalized by Fatima on 14 Dec. This is the version the client gets."),
+  ).toBeVisible();
   await expect(page.getByTestId("frozen-highlight")).toHaveCount(1);
   await expect(page.getByTestId("frozen-highlight")).toContainText("23 upvotes and a thank you");
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await noSidewaysScroll(page);
   await expect(page).toHaveScreenshot(`report-frozen-${info.project.name}.png`, { fullPage: true });
 
-  // Today's posts don't change it: Slack shows last week's frozen numbers.
+  // Today's posts don't change it: Slack shows last week's finalized numbers.
   await page.getByRole("button", { name: "Copy for Slack" }).click();
   const preview = page.getByRole("dialog", { name: "Copy for Slack" }).getByTestId("slack-preview");
   await expect(preview).toContainText("4 replies · 2 platforms · 1 highlight · 1 replied to us");
@@ -497,9 +507,9 @@ test("empty week (25h): Blip, Find posts, Log work; the last report to download"
   await expect(
     page.getByRole("heading", { name: "Nothing to report yet this week" }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Find posts to join" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Find posts to reply to" })).toBeVisible();
   await expect(page.getByText("Last report · 7–13 Dec")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Freeze report" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Finalize report" })).toBeDisabled();
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await noSidewaysScroll(page);
   await expect(page).toHaveScreenshot(`report-empty-${info.project.name}.png`, { fullPage: true });
@@ -559,4 +569,113 @@ test("a week that can't load says so and tries again", async ({ page }) => {
   await ready(page, "/community/report");
   await expect(page.getByText("Couldn’t load the report")).toBeVisible();
   await expect(page.getByRole("button", { name: /Try again/ })).toBeVisible();
+});
+
+/** The images a PDF holds, as width × height. */
+async function pdfImages(path: string): Promise<string[]> {
+  const doc = await PDFDocument.load(readFileSync(path));
+  const images = doc.context
+    .enumerateIndirectObjects()
+    .map(([, o]) => o)
+    .filter((o): o is PDFRawStream => o instanceof PDFRawStream)
+    .filter((o) => o.dict.get(PDFName.of("Subtype"))?.toString() === "/Image");
+  // A transparent image's alpha is a second, grey image (its SMask): not one of ours.
+  const masks = new Set(images.map((o) => o.dict.get(PDFName.of("SMask"))?.toString()));
+  return images
+    .filter((o) => !masks.has(doc.context.getObjectRef(o)?.toString()))
+    .map((o) => `${o.dict.get(PDFName.of("Width"))}×${o.dict.get(PDFName.of("Height"))}`);
+}
+
+const fixture = (f: string) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url));
+
+/** Last week, finalized with two screenshots: a WebP one and one that's gone from storage. */
+const FROZEN_WITH_SHOTS = {
+  ...FROZEN_LAST_WEEK,
+  data: {
+    ...FROZEN_LAST_WEEK.data,
+    highlights: [
+      { ...FROZEN_LAST_WEEK.data.highlights[0], shot: `${CLIENT}/reports/${LAST_WEEK}-a/1.webp` },
+      {
+        ...FROZEN_LAST_WEEK.data.highlights[0],
+        url: "https://reddit.com/r/Pageants/comments/9",
+        shot: `${CLIENT}/reports/${LAST_WEEK}-a/2.webp`,
+      },
+    ],
+  },
+};
+
+/** Storage as it really answers: the files, or a 400 for one that isn't there. */
+async function stubPdfFiles(page: Page) {
+  await page.route("**/rest/v1/clients?select=wordmark_path**", (route) =>
+    json(route, { wordmark_path: `${CLIENT}/wordmark-1.svg` }),
+  );
+  await page.route("**/storage/v1/object/client-logos/**", (route) =>
+    route.fulfill({ body: fixture("report-wordmark.svg"), contentType: "image/svg+xml" }),
+  );
+  await page.route("**/storage/v1/object/community-shots/**", (route) =>
+    route.request().url().endsWith("/1.webp")
+      ? route.fulfill({ body: fixture("report-shot.webp"), contentType: "image/webp" })
+      : json(route, { statusCode: "404", error: "not_found", message: "Object not found" }, 400),
+  );
+}
+
+test("PDF with the real kinds of files: an SVG wide logo and a WebP screenshot", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, { reports: [FROZEN_WITH_SHOTS] });
+  await stubPdfFiles(page);
+  await ready(page, `/community/report/${LAST_WEEK}`);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PDF" }).filter({ visible: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("community-report-obu-health-2026-12-07.pdf");
+  const path = await download.path();
+  // The SVG logo drawn at 800 px wide (its 5:1 shape kept) and the WebP screenshot as it is; the missing one left out.
+  expect((await pdfImages(path)).sort()).toEqual(["1080×1350", "800×160"]);
+  const pdf = await PDFDocument.load(readFileSync(path));
+  expect(pdf.getPageCount()).toBeGreaterThanOrEqual(2);
+});
+
+test("PDF when the fonts come back as the app page: standard fonts, still downloads", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, { reports: [FROZEN_WITH_SHOTS] });
+  await stubPdfFiles(page);
+  // The host answers a missing file with index.html and a 200.
+  await page.route("**/fonts/pdf/**", (route) =>
+    route.fulfill({ body: "<!doctype html><html></html>", contentType: "text/html" }),
+  );
+  const warnings: string[] = [];
+  page.on("console", (m) => warnings.push(m.text()));
+  await ready(page, `/community/report/${LAST_WEEK}`);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PDF" }).filter({ visible: true }).click(),
+  ]);
+  const pdf = await PDFDocument.load(readFileSync(await download.path()));
+  expect(pdf.getPageCount()).toBeGreaterThanOrEqual(2);
+  expect(warnings.join("\n")).toContain("fonts didn't load");
+});
+
+test("PDF after a new version went out: says to reload, real error in the console", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, { reports: [FROZEN_LAST_WEEK] });
+  // The PDF code of the version this tab started with is gone.
+  await page.route("**/report-pdf*", (route) => route.abort());
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await ready(page, `/community/report/${LAST_WEEK}`);
+  await page.getByRole("button", { name: "Download PDF" }).filter({ visible: true }).click();
+  await expect(
+    page.getByText(
+      "30reach was updated since you opened this page. Reload it, then download the PDF again.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
+  expect(errors.join("\n")).toMatch(/\[report pdf\].*PdfExportError|\[report pdf\]/);
 });

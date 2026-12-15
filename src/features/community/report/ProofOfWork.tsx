@@ -83,7 +83,7 @@ export function ProofOfWork({ numbers: n }: { numbers: ProofNumbers }) {
     {
       v: n.replies,
       l: n.replies === 1 ? "Reply" : "Replies",
-      d: `${n.fromCommunity} from Community · ${n.logged} logged`,
+      d: `${n.fromCommunity} in Community · ${n.logged} logged`,
     },
     {
       v: n.platforms.length,
@@ -93,9 +93,9 @@ export function ProofOfWork({ numbers: n }: { numbers: ProofNumbers }) {
     {
       v: n.highlights,
       l: n.highlights === 1 ? "Highlight" : "Highlights",
-      d: "picked with the star",
+      d: "starred by the team",
     },
-    { v: n.repliedToUs, l: "Replied to us", d: "from the outcomes you added" },
+    { v: n.repliedToUs, l: "Replied to us", d: "from what happened next" },
   ];
   return (
     <div className="flex flex-col gap-6">
@@ -166,7 +166,7 @@ export function ProofOfWork({ numbers: n }: { numbers: ProofNumbers }) {
         <p>{n.people.map((p) => `${p.name} ${p.count}`).join(" · ")}</p>
         {n.skipped > 0 && (
           <p>
-            {n.skipped} skipped {n.skipped === 1 ? "isn’t" : "aren’t"} counted
+            {n.skipped} skipped {n.skipped === 1 ? "post isn’t" : "posts aren’t"} counted
           </p>
         )}
       </div>

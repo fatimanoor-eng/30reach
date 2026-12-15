@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  finalizedBy,
   buildFrozen,
   type DraftData,
   logWhere,
@@ -98,9 +99,9 @@ describe("checklist", () => {
       rising: 0,
     });
     expect(empty.map((c) => c.status)).toEqual([
-      "Nothing this week yet",
+      "No replies yet this week",
       "Star your best replies",
-      "Ask Blip for themes",
+      "Ask Blip, or add a topic",
       "Add a post idea",
       "Write 2 or 3 lines",
     ]);
@@ -114,9 +115,9 @@ describe("checklist", () => {
       draft: { themes: [{ title: "Nerves", text: "", count: 2 }] },
       rising: 0,
     });
-    expect(c[0]).toMatchObject({ status: "Filled in", state: "done" });
-    expect(c[1]).toMatchObject({ status: "2 need an outcome", state: "todo" });
-    expect(c[2]).toMatchObject({ status: "Blip’s draft, check it", state: "todo" });
+    expect(c[0]).toMatchObject({ status: "Done", state: "done" });
+    expect(c[1]).toMatchObject({ status: "Add what happened to 2 highlights", state: "todo" });
+    expect(c[2]).toMatchObject({ status: "Blip wrote these. Read them over", state: "todo" });
   });
 
   it("is all done once everything is in", () => {
@@ -129,7 +130,7 @@ describe("checklist", () => {
     const filled = highlights.map((h) => ({ ...h, outcome: "Replied" }));
     const c = reportChecklist({ numbers, highlights: filled, draft: done, rising: 0 });
     expect(c.every((x) => x.state === "done")).toBe(true);
-    // Rising searches alone fill Opportunities.
+    // Rising searches alone fill Ideas for next posts.
     expect(reportChecklist({ numbers, highlights, draft: {}, rising: 2 })[3].state).toBe("done");
   });
 
@@ -232,5 +233,14 @@ describe("rising searches", () => {
       },
     ]);
     expect(r.map((x) => x.query)).toEqual(["Pageant interview", "gown", "pageant tips", "c", "b"]);
+  });
+});
+
+describe("finalized line", () => {
+  it("names who finalized it and the day, with the year only when it isn't this year", () => {
+    const now = new Date("2026-12-15T15:00:00Z");
+    expect(finalizedBy("Sam", "2026-12-14T09:00:00Z", now)).toBe("Finalized by Sam on 14 Dec");
+    expect(finalizedBy("Sam", "2025-12-29T09:00:00Z", now)).toBe("Finalized by Sam on 29 Dec 2025");
+    expect(finalizedBy("Sam", null, now)).toBe("Finalized by Sam");
   });
 });

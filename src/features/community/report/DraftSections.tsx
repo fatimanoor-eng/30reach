@@ -19,6 +19,7 @@ import {
   MAX_IDEAS,
   moveHighlight,
   NEXT_MAX,
+  SECTION,
 } from "./report-data";
 import { ShotField } from "./ShotField";
 
@@ -150,7 +151,7 @@ function HighlightCard({
           <p className="text-small font-medium text-muted">
             {item.kind === "post" ? "Our reply" : "What we did"}
           </p>
-          <p className="line-clamp-4 text-body-sm">{item.reply || "(No text saved)"}</p>
+          <p className="line-clamp-4 text-body-sm">{item.reply || "(No reply text saved)"}</p>
         </div>
         {item.url && (
           <a
@@ -179,7 +180,7 @@ function HighlightCard({
             onKeyDown={(e) => {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
-            placeholder="e.g. She replied and booked a consultation · 23 upvotes"
+            placeholder="e.g. They replied and booked a consultation, or 23 upvotes"
             className={`min-h-11 w-full rounded-control border bg-surface px-3 text-body-sm outline-none placeholder:text-muted focus:border-ink ${outcome.trim() ? "border-line" : "border-ink"}`}
           />
         </div>
@@ -219,8 +220,8 @@ export function HighlightsSection({
   return (
     <ReportSection
       n={2}
-      title="Highlights"
-      heading="The best conversations, with what happened"
+      title={SECTION.highlights}
+      heading="Our best conversations and what came of them"
       status={statusOf(check)}
       badge={
         <span className="rounded-full bg-soft px-2.5 py-1 text-small text-muted-strong">
@@ -232,8 +233,8 @@ export function HighlightsSection({
         <div className="flex items-start gap-3 rounded-tile bg-soft/50 px-4 py-3.5">
           <Star size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-muted" />
           <p className="text-body-sm text-muted">
-            Star your best replies: in Community open a commented post, or star work when you log
-            it. They show up here to add what happened and a screenshot.
+            Star your best replies and they show up here. In Community, open a post you replied to
+            and star it, or star work when you log it. Then add what happened and a screenshot.
           </p>
         </div>
       ) : (
@@ -255,7 +256,7 @@ export function HighlightsSection({
   );
 }
 
-// ───────────────────────────────────────────── 3 · What people are saying
+// ───────────────────────────────────────────── 3 · What people asked about
 
 function ThemeEditor({
   theme,
@@ -277,7 +278,7 @@ function ThemeEditor({
     >
       <div className="flex items-start gap-2">
         <label htmlFor={`${id}-t`} className="sr-only">
-          Theme
+          Topic
         </label>
         <input
           id={`${id}-t`}
@@ -285,7 +286,7 @@ function ThemeEditor({
           autoFocus={autoFocus}
           maxLength={80}
           onChange={(e) => onChange({ ...theme, title: e.target.value })}
-          placeholder="Theme"
+          placeholder="Topic"
           className="min-h-11 min-w-0 flex-1 rounded-control bg-transparent px-1 text-body font-medium outline-none placeholder:text-muted focus:bg-soft/50 md:min-h-9"
         />
         {theme.count > 0 && (
@@ -296,7 +297,7 @@ function ThemeEditor({
         <button
           type="button"
           onClick={onRemove}
-          aria-label={`Remove “${theme.title || "theme"}”`}
+          aria-label={`Remove “${theme.title || "topic"}”`}
           className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-soft hover:text-ink md:size-9"
         >
           <X size={16} aria-hidden="true" />
@@ -316,7 +317,7 @@ function ThemeEditor({
       />
       {problem && (
         <p role="alert" className="text-small text-spark-text">
-          This {problem}. The report can’t include it: reword it.
+          This {problem}, so it can’t go in the report. Try rewording it.
         </p>
       )}
     </li>
@@ -348,14 +349,14 @@ export function ThemesSection({
   return (
     <ReportSection
       n={3}
-      title="What people are saying"
-      heading="Themes from this week’s conversations"
+      title={SECTION.themes}
+      heading="Common topics in this week’s conversations"
       status={statusOf(check)}
       badge={
         themes.length > 0 && !draft.themesChecked ? (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-soft px-2 py-1 text-small text-muted-strong">
             <BlipIdle still className="h-auto w-5" />
-            Drafted by Blip · edit freely
+            Written by Blip. Change anything you like.
           </span>
         ) : undefined
       }
@@ -367,7 +368,7 @@ export function ThemesSection({
             disabled={asking}
             icon={asking ? <BlipThinking className="h-auto w-5" /> : undefined}
           >
-            {asking ? "Blip’s reading…" : themes.length ? "Redraft" : "Ask Blip"}
+            {asking ? "Blip’s reading…" : themes.length ? "Ask Blip again" : "Ask Blip"}
           </Button>
         ) : undefined
       }
@@ -380,8 +381,8 @@ export function ThemesSection({
       {themes.length === 0 ? (
         <p className="rounded-tile bg-soft/50 px-4 py-3.5 text-body-sm text-muted">
           {canAsk
-            ? "Blip reads this week’s commented posts and your replies, and drafts the themes. You edit them before the report is frozen."
-            : "Themes come from this week’s commented posts. Mark posts as commented in Community, or add a theme yourself."}
+            ? "Blip reads the posts you replied to this week and suggests what people asked about. You can change everything before you finalize."
+            : "Topics come from the posts you replied to this week. Reply to posts in Community, or add a topic yourself."}
         </p>
       ) : (
         <ul className="flex flex-col gap-3">
@@ -406,7 +407,7 @@ export function ThemesSection({
               edit([...themes, { title: "", text: "", count: 0 }]);
             }}
           >
-            Add a theme
+            Add a topic
           </Button>
         )}
         {themes.length > 0 && !draft.themesChecked && !anyProblem && (
@@ -415,20 +416,20 @@ export function ThemesSection({
             icon={<Check size={16} aria-hidden="true" />}
             onClick={() => onDraft({ ...draft, themesChecked: true })}
           >
-            They read right
+            Looks good
           </Button>
         )}
       </div>
       <p className="text-small text-muted">
-        Blip reads only this week’s commented posts. Every theme is checked like a comment draft: no
-        medical or health claims, no links, no names. Nothing reaches the client until the report is
-        frozen.
+        Blip only reads the posts you replied to this week. Every topic is checked like a reply
+        draft: no medical or health claims, no links, no names. The client sees nothing until you
+        finalize.
       </p>
     </ReportSection>
   );
 }
 
-// ───────────────────────────────────────────── 4 · Opportunities
+// ───────────────────────────────────────────── 4 · Ideas for next posts
 
 export function OpportunitiesSection({
   rising,
@@ -462,17 +463,17 @@ export function OpportunitiesSection({
   return (
     <ReportSection
       n={4}
-      title="Opportunities"
-      heading="What to make next, from what people searched and asked"
+      title={SECTION.ideas}
+      heading="Based on what people searched for and asked"
       status={statusOf(check)}
     >
       <div className="grid gap-6 md:grid-cols-2">
         <div className="flex flex-col gap-2.5">
-          <h3 className="text-small font-medium text-muted">Rising searches</h3>
+          <h3 className="text-small font-medium text-muted">Searches on the rise</h3>
           {rising.length === 0 ? (
             <p className="text-body-sm text-muted">
-              No Google Trends check this week. Check rising searches from the watchlist in
-              Community (5 credits); they show here for 7 days.
+              No search trends yet this week. In Community, check rising searches for your watchlist
+              (5 credits). They stay here for 7 days.
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -487,10 +488,10 @@ export function OpportunitiesSection({
               ))}
             </ul>
           )}
-          <p className="text-small text-muted">Saved with the report when it’s frozen.</p>
+          <p className="text-small text-muted">Saved with the report when you finalize it.</p>
         </div>
         <div className="flex flex-col gap-2.5">
-          <h3 className="text-small font-medium text-muted">Posts we should make</h3>
+          <h3 className="text-small font-medium text-muted">Post ideas</h3>
           {ideas.length > 0 && (
             <ul className="flex flex-col gap-2">
               {ideas.map((idea, i) => (
@@ -521,7 +522,7 @@ export function OpportunitiesSection({
               }}
             >
               <label htmlFor={`${id}-idea`} className="sr-only">
-                A post we should make
+                A post idea
               </label>
               <input
                 id={`${id}-idea`}
@@ -547,7 +548,7 @@ export function OpportunitiesSection({
                 onChange={(e) => add(e.target.value)}
                 className="min-h-11 rounded-control border border-line bg-surface px-3 text-body-sm"
               >
-                <option value="">Saved ideas…</option>
+                <option value="">Choose a saved idea…</option>
                 {offer.map((o) => (
                   <option key={o} value={o}>
                     {o}
@@ -562,7 +563,7 @@ export function OpportunitiesSection({
   );
 }
 
-// ───────────────────────────────────────────── 5 · Next week
+// ───────────────────────────────────────────── 5 · Next week’s focus
 
 export function NextWeekSection({
   draft,
@@ -575,9 +576,14 @@ export function NextWeekSection({
 }) {
   const id = useId();
   return (
-    <ReportSection n={5} title="Next week" heading="What we’ll focus on" status={statusOf(check)}>
+    <ReportSection
+      n={5}
+      title={SECTION.next}
+      heading="What we’ll work on next week"
+      status={statusOf(check)}
+    >
       <label htmlFor={id} className="sr-only">
-        Next week
+        {SECTION.next}
       </label>
       <textarea
         id={id}
@@ -591,7 +597,7 @@ export function NextWeekSection({
         className="field-sizing-content min-h-28 w-full resize-none rounded-tile border border-line bg-surface px-3.5 py-3 text-body-sm outline-none placeholder:text-muted focus:border-ink"
       />
       <p className="text-small text-muted">
-        2 or 3 lines read best. One line per point. This is the last thing the client sees.
+        2 or 3 lines work best, one point per line. It’s the last thing the client reads.
       </p>
     </ReportSection>
   );

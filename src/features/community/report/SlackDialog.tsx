@@ -12,10 +12,13 @@ export function SlackDialog({
   open,
   onClose,
   report,
+  finalized,
 }: {
   open: boolean;
   onClose: () => void;
   report: FrozenReport;
+  /** A finalized report (else the draft as it stands). */
+  finalized: boolean;
 }) {
   const [length, setLength] = useState<SlackLength>("full");
   const toast = useToast();
@@ -26,7 +29,7 @@ export function SlackDialog({
       toast.show({ title: "Copied. Paste it in Slack.", pose: "success" });
       onClose();
     } catch {
-      toast.show({ title: "Couldn’t copy. Select the text and copy it.", pose: "error" });
+      toast.show({ title: "Couldn’t copy. Select the text and copy it yourself.", pose: "error" });
     }
   }
   return (
@@ -34,7 +37,7 @@ export function SlackDialog({
       open={open}
       onClose={onClose}
       title="Copy for Slack"
-      description={`Week report · ${weekLabel(report.week)} · frozen by ${report.frozenBy}`}
+      description={`Week report · ${weekLabel(report.week)} · ${finalized ? `finalized by ${report.frozenBy}` : "draft, not finalized yet"}`}
       size="lg"
       cancelLabel="Close"
       primary={{

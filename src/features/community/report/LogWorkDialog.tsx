@@ -176,7 +176,7 @@ export function LogWorkDialog({
       open={open}
       onClose={() => !save.isPending && onClose()}
       title={log ? "Edit logged work" : "Log work"}
-      description="Something you did outside the app: a DM, a post in a group, a comment you found yourself."
+      description="Add something you did outside 30reach, like a DM, a group post or a comment you found yourself."
       size="lg"
       primary={{
         label: save.isPending ? "Saving…" : log ? "Save" : "Log it",
@@ -209,10 +209,10 @@ export function LogWorkDialog({
 
         <div className="flex flex-col gap-2">
           <span className="text-body-sm font-medium" id={`${whatId}-type`}>
-            Type
+            What kind
           </span>
           <SegmentedControl
-            label="Type"
+            label="What kind"
             value={draft.kind}
             onChange={(v) => set("kind", v)}
             options={LOG_KINDS.map((k) => ({ value: k.value, label: k.label }))}
@@ -293,7 +293,7 @@ export function LogWorkDialog({
         <StarToggle
           on={draft.highlight}
           onChange={(v) => set("highlight", v)}
-          hint="Add what happened when you build the report"
+          hint="You can add what happened in the week report"
         />
 
         {tried && problem && !("error" in url) && (

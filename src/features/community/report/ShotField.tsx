@@ -114,7 +114,7 @@ export function ShotField({
               aria-describedby={`${id}-label`}
               className="min-h-11 underline underline-offset-2 hover:text-ink md:min-h-0"
             >
-              browse
+              choose a file
             </button>
           </p>
         </div>

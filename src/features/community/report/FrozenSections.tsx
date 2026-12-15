@@ -2,9 +2,9 @@ import { Check, Link2 } from "lucide-react";
 import { LOG_ICON } from "./LogWorkDialog";
 import { ProofOfWork, ReportSection } from "./ProofOfWork";
 import { useShotUrls } from "./report-api";
-import type { FrozenReport } from "./report-data";
+import { type FrozenReport, SECTION } from "./report-data";
 
-/** A frozen week as the client gets it (25e–g), read-only. Every word comes from the frozen JSON. */
+/** A finalized week as the client gets it (25e–g), read-only. Every word comes from the frozen JSON. */
 export function FrozenSections({ report: r }: { report: FrozenReport }) {
   const shots = useShotUrls(r.highlights.map((h) => h.shot).filter((p): p is string => !!p));
   const nextLines = r.next
@@ -15,14 +15,18 @@ export function FrozenSections({ report: r }: { report: FrozenReport }) {
     <>
       <ReportSection
         n={1}
-        title="Proof of work"
+        title={SECTION.proof}
         heading={`${r.numbers.replies} ${r.numbers.replies === 1 ? "reply" : "replies"} across ${r.numbers.platforms.length} ${r.numbers.platforms.length === 1 ? "platform" : "platforms"}`}
       >
         <ProofOfWork numbers={r.numbers} />
       </ReportSection>
 
       {r.highlights.length > 0 && (
-        <ReportSection n={2} title="Highlights" heading="The conversations that went best">
+        <ReportSection
+          n={2}
+          title={SECTION.highlights}
+          heading="Our best conversations and what came of them"
+        >
           <ol className="flex flex-col gap-3">
             {r.highlights.map((h, i) => {
               const Icon = LOG_ICON[h.platform];
@@ -82,8 +86,8 @@ export function FrozenSections({ report: r }: { report: FrozenReport }) {
       {r.themes.length > 0 && (
         <ReportSection
           n={3}
-          title="What people are saying"
-          heading="Themes from this week’s conversations"
+          title={SECTION.themes}
+          heading="Common topics in this week’s conversations"
         >
           <ul className="flex flex-col gap-4">
             {r.themes.map((t) => (
@@ -104,11 +108,15 @@ export function FrozenSections({ report: r }: { report: FrozenReport }) {
       )}
 
       {(r.rising.length > 0 || r.ideas.length > 0) && (
-        <ReportSection n={4} title="Opportunities" heading="What to make next">
+        <ReportSection
+          n={4}
+          title={SECTION.ideas}
+          heading="Based on what people searched for and asked"
+        >
           <div className="grid gap-4 md:grid-cols-2">
             {r.rising.length > 0 && (
               <div className="flex flex-col gap-2 rounded-tile bg-soft/50 p-4">
-                <h3 className="text-body-sm font-medium">Rising searches</h3>
+                <h3 className="text-body-sm font-medium">Searches on the rise</h3>
                 <ul className="flex flex-col gap-1.5">
                   {r.rising.map((x) => (
                     <li key={x.query} className="flex justify-between gap-3 text-body-sm">
@@ -121,7 +129,7 @@ export function FrozenSections({ report: r }: { report: FrozenReport }) {
             )}
             {r.ideas.length > 0 && (
               <div className="flex flex-col gap-2 rounded-tile bg-soft/50 p-4">
-                <h3 className="text-body-sm font-medium">Posts we should make</h3>
+                <h3 className="text-body-sm font-medium">Post ideas</h3>
                 <ul className="list-disc pl-5 text-body-sm">
                   {r.ideas.map((x) => (
                     <li key={x}>{x}</li>
@@ -134,7 +142,7 @@ export function FrozenSections({ report: r }: { report: FrozenReport }) {
       )}
 
       {nextLines.length > 0 && (
-        <ReportSection n={5} title="Next week" heading="What we’ll focus on">
+        <ReportSection n={5} title={SECTION.next} heading="What we’ll work on next week">
           <ul className="list-disc rounded-tile bg-tint-you py-3.5 pr-4 pl-9 text-body-sm">
             {nextLines.map((l) => (
               <li key={l}>{l}</li>

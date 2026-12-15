@@ -88,13 +88,13 @@ export function ReplyExtras({ post }: { post: CommunityPost }) {
           )}
         </div>
         <p id={`${id}-msg`} className={`text-small ${error ? "text-spark-text" : "text-muted"}`}>
-          {error || "The report links to it."}
+          {error || "The week report links to it."}
         </p>
       </div>
       <StarToggle
         on={post.highlight}
         onChange={(on) => save(value, on)}
-        hint="Add what happened when you build the report"
+        hint="You can add what happened in the week report"
       />
     </div>
   );

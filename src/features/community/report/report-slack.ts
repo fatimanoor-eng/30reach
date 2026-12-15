@@ -1,6 +1,6 @@
 // "Copy for Slack" (Figma 25c): a frozen report as Slack text. *bold* headings, • bullets, <url|link> links (Slack's
 // own link format). Pure; tested in report-slack.test.ts.
-import type { FrozenReport } from "./report-data";
+import { type FrozenReport, SECTION } from "./report-data";
 import { PLATFORM_LABEL, weekLabel } from "./report-rules";
 
 export type SlackLength = "full" | "numbers";
@@ -26,7 +26,7 @@ export function slackText(r: FrozenReport, length: SlackLength = "full"): string
   if (length === "numbers") return lines.join("\n");
 
   if (r.highlights.length) {
-    lines.push("", "*Highlights*");
+    lines.push("", `*${SECTION.highlights}*`);
     for (const h of r.highlights) {
       const about = cut(oneLine(h.quote || h.reply), 90);
       let line = `• ${esc(h.where)}: ${esc(about)}`;
@@ -36,20 +36,20 @@ export function slackText(r: FrozenReport, length: SlackLength = "full"): string
     }
   }
   if (r.themes.length) {
-    lines.push("", "*What people are saying*");
+    lines.push("", `*${SECTION.themes}*`);
     for (const t of r.themes) lines.push(`• ${esc(t.title)}`);
   }
   const ideas = r.ideas.length ? r.ideas : [];
   if (r.rising.length || ideas.length) {
-    lines.push("", "*Opportunities*");
+    lines.push("", `*${SECTION.ideas}*`);
     if (r.rising.length)
       lines.push(
-        `• Rising searches: ${r.rising.map((x) => `${esc(x.query)} (${x.growth})`).join(", ")}`,
+        `• Searches on the rise: ${r.rising.map((x) => `${esc(x.query)} (${x.growth})`).join(", ")}`,
       );
     for (const i of ideas) lines.push(`• Post idea: ${esc(i)}`);
   }
   if (r.next) {
-    lines.push("", "*Next week*");
+    lines.push("", `*${SECTION.next}*`);
     for (const l of r.next
       .split("\n")
       .map((x) => x.replace(/^\s*[•\-*]\s*/, "").trim())

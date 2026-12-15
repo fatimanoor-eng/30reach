@@ -25,7 +25,7 @@ import {
 } from "./DraftSections";
 import { FrozenSections } from "./FrozenSections";
 import { LogWorkDialog } from "./LogWorkDialog";
-import { exportReportPdf } from "./pdf-assets";
+import { exportReportPdf, PdfExportError } from "./pdf-assets";
 import { ProofOfWork, ReportSection } from "./ProofOfWork";
 import {
   draftThemes,
@@ -45,6 +45,8 @@ import {
   reportChecklist,
   risingForReport,
   weekHighlights,
+  finalizedBy,
+  SECTION,
 } from "./report-data";
 import {
   defaultWeek,
@@ -82,7 +84,7 @@ function useDraft(week: string, row: ReportRow | undefined, ready: boolean) {
       latest.current.save.mutate(p, {
         onError: () =>
           latest.current.toast.show({
-            title: "Couldn’t save the report. Try again.",
+            title: "Your changes didn’t save. Try again.",
             pose: "error",
           }),
       });
@@ -142,7 +144,8 @@ function Checklist({ items }: { items: CheckItem[] }) {
         ))}
       </ul>
       <p className="text-small text-muted">
-        Freeze when it’s ready. A frozen report never changes, even when posts are cleaned up.
+        Finalize it when it’s ready. That saves this week’s report as it is. You can still make next
+        week’s.
       </p>
     </section>
   );
@@ -170,7 +173,7 @@ function EarlierWeeks({
         Earlier weeks
       </h2>
       {frozen.length === 0 ? (
-        <p className="text-small text-muted">Frozen reports show here.</p>
+        <p className="text-small text-muted">Finalized reports show up here.</p>
       ) : (
         <ul className="flex flex-col">
           {frozen.slice(0, 12).map((r) => {
@@ -183,11 +186,7 @@ function EarlierWeeks({
                 >
                   <span className="text-body-sm font-medium">{weekLabel(r.week_start)}</span>
                   <span className="text-small text-muted">
-                    Frozen by {name(r.frozen_by)} ·{" "}
-                    {new Date(r.frozen_at!).toLocaleDateString("en-GB", {
-                      day: "numeric",
-                      month: "short",
-                    })}
+                    {finalizedBy(name(r.frozen_by), r.frozen_at)}
                   </span>
                 </Link>
                 {data && (
@@ -211,8 +210,8 @@ function EarlierWeeks({
 
 const THEMES_ERROR = {
   rate_limited: "Blip needs a minute. Try again shortly.",
-  no_posts: "No commented posts this week for Blip to read.",
-  failed: "Blip couldn’t write themes that pass the checks. Try again, or write them yourself.",
+  no_posts: "Blip has nothing to read yet. Reply to a few posts this week first.",
+  failed: "Blip couldn’t find clear topics this time. Try again, or add them yourself.",
 } as const;
 
 /**
@@ -320,8 +319,20 @@ export function ReportPage() {
     setPdfBusy(true);
     try {
       await exportReportPdf(report, client.data, preview);
-    } catch {
-      toast.show({ title: "Couldn’t make the PDF. Try again.", pose: "error" });
+    } catch (err) {
+      // The real error, for whoever looks into it; the toast says what to do.
+      console.error("[report pdf]", err);
+      const updated = err instanceof PdfExportError && err.step === "code";
+      toast.show({
+        title: updated
+          ? "30reach was updated since you opened this page. Reload it, then download the PDF again."
+          : "Couldn’t make the PDF. Try again in a moment.",
+        detail: updated
+          ? undefined
+          : "If it keeps happening, the details are in the browser console",
+        pose: "error",
+        action: updated ? { label: "Reload", onClick: () => window.location.reload() } : undefined,
+      });
     } finally {
       setPdfBusy(false);
     }
@@ -349,14 +360,14 @@ export function ReportPage() {
         onSuccess: () => {
           setFreezeOpen(false);
           toast.show({
-            title: "Report frozen. Download the PDF or copy it for Slack.",
+            title: "Report finalized. You can download the PDF or copy it for Slack.",
             pose: "success",
           });
           navigate(path(`/community/report/${week}`), { replace: true });
         },
         onError: () =>
           toast.show({
-            title: "Couldn’t freeze the report. Nothing was lost; try again.",
+            title: "Couldn’t finalize the report. Nothing was lost, so try again.",
             pose: "error",
           }),
       },
@@ -409,7 +420,7 @@ export function ReportPage() {
     <span
       className={`rounded-full px-2.5 py-0.5 text-small font-medium ${frozen ? "bg-ink text-white" : "bg-tint-you text-ink"}`}
     >
-      {frozen ? "Frozen" : "Draft"}
+      {frozen ? "Finalized" : "Draft"}
     </span>
   );
   const weekNav = (
@@ -434,10 +445,10 @@ export function ReportPage() {
       </button>
       <p className="ml-1 min-w-0 flex-1 text-body-sm text-muted">
         {frozen
-          ? `Frozen by ${name(row!.frozen_by)}. This is what the client gets.`
+          ? `${finalizedBy(name(row!.frozen_by), row!.frozen_at)}. This is the version the client gets.`
           : empty
-            ? "Fills in as the team comments and logs work."
-            : "From Community and the log. The client only sees the frozen PDF."}
+            ? "This fills in as the team replies to posts and logs work."
+            : "Built from your replies in Community and the work you log. The client only sees the finalized PDF."}
       </p>
     </div>
   );
@@ -487,7 +498,7 @@ export function ReportPage() {
             onClick={() => setFreezeOpen(true)}
             disabled={!client.data}
           >
-            Freeze report
+            Finalize report
           </Button>
         </span>
       </>
@@ -495,7 +506,7 @@ export function ReportPage() {
   } else {
     actions = (
       <Button icon={<Lock size={16} aria-hidden="true" />} disabled>
-        Freeze report
+        Finalize report
       </Button>
     );
   }
@@ -528,12 +539,12 @@ export function ReportPage() {
           <BlipIdle className="h-auto w-24" />
           <h2 className="text-card">Nothing to report yet this week</h2>
           <p className="max-w-130 text-body-sm text-muted">
-            Comment on posts from Community, or log work done outside the app (DMs, group posts).
-            Both count toward this week’s report.
+            Reply to posts from Community, or log work you did outside 30reach, like DMs or group
+            posts. Both count toward this week’s report.
           </p>
           <div className="mt-2 flex flex-wrap justify-center gap-2">
             <Link to={path("/community")} className={buttonClass("primary")}>
-              Find posts to join
+              Find posts to reply to
             </Link>
             <Button
               variant="secondary"
@@ -554,8 +565,8 @@ export function ReportPage() {
                 Last report · {weekLabel(lastFrozen.week_start)}
               </span>
               <span className="text-small text-muted">
-                Frozen by {name(lastFrozen.frozen_by)} · {lastData.numbers.replies}{" "}
-                {lastData.numbers.replies === 1 ? "reply" : "replies"},{" "}
+                {finalizedBy(name(lastFrozen.frozen_by), lastFrozen.frozen_at)} ·{" "}
+                {lastData.numbers.replies} {lastData.numbers.replies === 1 ? "reply" : "replies"},{" "}
                 {lastData.numbers.highlights}{" "}
                 {lastData.numbers.highlights === 1 ? "highlight" : "highlights"}
               </span>
@@ -578,7 +589,7 @@ export function ReportPage() {
         <div className="flex min-w-0 flex-col gap-5">
           <ReportSection
             n={1}
-            title="Proof of work"
+            title={SECTION.proof}
             heading={`${numbers.replies} ${numbers.replies === 1 ? "reply" : "replies"} across ${numbers.platforms.length} ${numbers.platforms.length === 1 ? "platform" : "platforms"}`}
             badge={
               <span className="rounded-full bg-soft px-2.5 py-1 text-small text-muted-strong">
@@ -628,7 +639,7 @@ export function ReportPage() {
           </div>
           {earlier}
         </aside>
-        {/* Phones (M25b): Preview / Copy / Freeze stay at hand at the bottom. */}
+        {/* Phones (M25b): Preview / Copy / Finalize stay at hand at the bottom. */}
         {/* Above the phone tab bar, like the Idea board's select bar (data-select-bar also hides the Blip button). */}
         <div
           data-select-bar
@@ -654,7 +665,7 @@ export function ReportPage() {
             onClick={() => setFreezeOpen(true)}
             className="flex-1"
           >
-            Freeze report
+            Finalize report
           </Button>
         </div>
       </div>
@@ -676,15 +687,20 @@ export function ReportPage() {
       {body}
       <LogWorkDialog open={logOpen} onClose={() => setLogOpen(false)} />
       {slackReport && (
-        <SlackDialog open={slackOpen} onClose={() => setSlackOpen(false)} report={slackReport} />
+        <SlackDialog
+          open={slackOpen}
+          onClose={() => setSlackOpen(false)}
+          report={slackReport}
+          finalized={!!frozen}
+        />
       )}
       <ResponsiveDialog
         open={freezeOpen}
         onClose={() => !freeze.isPending && setFreezeOpen(false)}
-        title="Freeze this week’s report?"
-        description="A frozen report never changes again: the PDF and the Slack text come from it. Posts and logs can still change; the report won’t."
+        title="Finalize this week’s report?"
+        description="Saves this week’s report as it is. You can still make next week’s."
         primary={{
-          label: freeze.isPending ? "Freezing…" : "Freeze report",
+          label: freeze.isPending ? "Finalizing…" : "Finalize report",
           icon: <Lock size={16} aria-hidden="true" />,
           onClick: doFreeze,
           disabled: freeze.isPending,
@@ -692,7 +708,7 @@ export function ReportPage() {
       >
         {todo.length > 0 && (
           <div className="mt-1 flex flex-col gap-2 rounded-tile bg-soft/50 px-4 py-3">
-            <p className="text-small font-medium">Still open (it can be frozen anyway):</p>
+            <p className="text-small font-medium">Not done yet (you can still finalize):</p>
             <ul className="flex flex-col gap-1 text-small text-muted">
               {todo.map((c) => (
                 <li key={c.n}>

@@ -1,6 +1,6 @@
 // Builds real PDFs with the real fonts (public/fonts) and reads them back with pdf.js.
 import { readFileSync } from "node:fs";
-import { PDFDocument, type PDFFont } from "pdf-lib";
+import { PDFDocument, type PDFFont, PDFName, PDFRawStream } from "pdf-lib";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
 import { buildFrozen, type FrozenReport } from "./report-data";
@@ -17,6 +17,28 @@ const fonts = {
   medium: font("BDOGrotesk-Medium.ttf"),
   mono: font("DepartureMono-Regular.ttf"),
 };
+// Real-looking images (e2e/fixtures): a 512 px square logo (PNG) and a 1080 × 1350 phone screenshot (JPEG), as
+// they come out of storage. The browser turns WebP and SVG into PNG before the build (pdf-assets.ts, e2e).
+const fixture = (f: string) =>
+  new Uint8Array(readFileSync([__dirname, "..", "..", "..", "..", "e2e", "fixtures", f].join("/")));
+const LOGO_PNG = fixture("report-logo.png");
+const SHOT_JPG = fixture("report-shot.jpg");
+
+/** The images a PDF holds, as width × height. */
+async function imagesIn(bytes: Uint8Array): Promise<string[]> {
+  const doc = await PDFDocument.load(bytes);
+  const images = doc.context
+    .enumerateIndirectObjects()
+    .map(([, o]) => o)
+    .filter((o): o is PDFRawStream => o instanceof PDFRawStream)
+    .filter((o) => o.dict.get(PDFName.of("Subtype"))?.toString() === "/Image");
+  // A transparent image's alpha is a second, grey image (its SMask): not one of ours.
+  const masks = new Set(images.map((o) => o.dict.get(PDFName.of("SMask"))?.toString()));
+  return images
+    .filter((o) => !masks.has(doc.context.getObjectRef(o)?.toString()))
+    .map((o) => `${o.dict.get(PDFName.of("Width"))}×${o.dict.get(PDFName.of("Height"))}`);
+}
+
 // A 1 × 1 PNG.
 const PNG = Uint8Array.from(
   atob(
@@ -98,12 +120,15 @@ describe("week report PDF", () => {
     expect([Math.round(w), Math.round(h)]).toEqual([595, 842]); // A4
     const text = await textOf(bytes);
     expect(text[0]).toContain("Debbie Carol");
-    expect(text[0]).toMatch(/PROOF\s+OF\s+WORK/);
+    expect(text[0]).toMatch(/THIS\s+WEEK\s+AT\s+A\s+GLANCE/);
+    expect(text[0]).not.toMatch(/PROOF\s+OF\s+WORK/i);
     expect(text[0]).toContain("Replied to us");
     expect(text[1]).toContain("r/Pageants");
     expect(text[1]).toContain("They asked for the guide");
     expect(text[2]).toContain("Nerves before the first pageant");
-    expect(text[2]).toMatch(/NEXT\s+WEEK/);
+    expect(text[2]).toMatch(/NEXT\s+WEEK’S\s+FOCUS/);
+    expect(text[2]).toMatch(/Finalized\s+by\s+Sam\s+Rivers/);
+    expect(text.join(" ")).not.toMatch(/frozen/i);
     expect(text[2]).toContain("Sam Rivers");
     for (const [i, t] of text.entries()) expect(t).toContain(`${i + 1} / 3`);
   });
@@ -138,6 +163,30 @@ describe("week report PDF", () => {
       assets({ clientLogo: { bytes: PNG, type: "png", wide: false }, clientInitials: "" }),
     );
     expect(square.pages).toBe(1);
+  });
+
+  it("builds with a real-looking logo and screenshot, both in the file", async () => {
+    const { bytes, pages } = await buildReportPdf(
+      full,
+      assets({
+        clientLogo: { bytes: LOGO_PNG, type: "png", wide: false },
+        shots: new Map([["c/posts/p1-1.webp", { bytes: SHOT_JPG, type: "jpg" }]]),
+      }),
+    );
+    expect(pages).toBe(3);
+    const images = await imagesIn(bytes);
+    expect(images).toContain("512×512");
+    expect(images).toContain("1080×1350");
+    expect((await textOf(bytes))[1]).toContain("They asked for the guide");
+  });
+
+  it("still builds when the fonts couldn't load, with the standard PDF fonts", async () => {
+    const odd = { ...full, client: "Zoë 🌸 健康", frozenBy: "Łukasz → Sam" };
+    const { bytes, pages } = await buildReportPdf(odd, assets({ fonts: null }));
+    expect(pages).toBe(3);
+    const text = await textOf(bytes);
+    expect(text[0]).toContain("Zoë");
+    expect(text[1]).toContain("They asked for the guide");
   });
 
   it("skips a screenshot it can't read", async () => {

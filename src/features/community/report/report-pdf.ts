@@ -13,17 +13,19 @@ import {
   type PDFPage,
   PDFString,
   rgb,
+  StandardFonts,
   type RGB,
 } from "pdf-lib";
 import { WORDMARK_PATHS, WORDMARK_VIEWBOX } from "../../../components/wordmark-paths";
 import { PLATFORM_MARKS } from "../../../components/icons/platform-marks";
-import type { FrozenReport } from "./report-data";
+import { type FrozenReport, SECTION } from "./report-data";
 import { type LogPlatform, PLATFORM_LABEL, weekLabel, weekLongLabel } from "./report-rules";
 
 export type PdfImage = { bytes: Uint8Array; type: "png" | "jpg" };
 
 export type PdfAssets = {
-  fonts: { regular: Uint8Array; medium: Uint8Array; mono: Uint8Array };
+  /** The TTF fonts; null when they couldn't be loaded: the PDF then uses the standard PDF fonts. */
+  fonts: { regular: Uint8Array; medium: Uint8Array; mono: Uint8Array } | null;
   /** The client's wide logo (wordmark) if it has one, else its square logo, else none (initials). */
   clientLogo?: (PdfImage & { wide: boolean }) | null;
   clientInitials: string;
@@ -188,6 +190,21 @@ class Writer {
   }
 }
 
+/**
+ * A standard PDF font can only write its own small character set (it throws on anything else): letters outside it
+ * become "?" instead of stopping the PDF. Used only when the TTF fonts couldn't be loaded.
+ */
+function standard(font: PDFFont): PDFFont {
+  const set = new Set(font.getCharacterSet());
+  const clean = (t: string) =>
+    Array.from(t, (c) => (c === "\n" || set.has(c.codePointAt(0) ?? 0) ? c : "?")).join("");
+  const encode = font.encodeText.bind(font);
+  const width = font.widthOfTextAtSize.bind(font);
+  font.encodeText = (t) => encode(clean(t));
+  font.widthOfTextAtSize = (t, size) => width(clean(t), size);
+  return font;
+}
+
 /** The PDF of a frozen report; usually 3 pages. */
 export async function buildReportPdf(
   r: FrozenReport,
@@ -198,11 +215,17 @@ export async function buildReportPdf(
   doc.setTitle(`Community report · ${r.client} · ${weekLabel(r.week)}`);
   doc.setAuthor("breakthirty");
   doc.setCreator("30reach");
-  const f: Fonts = {
-    regular: await doc.embedFont(assets.fonts.regular, { subset: true }),
-    medium: await doc.embedFont(assets.fonts.medium, { subset: true }),
-    mono: await doc.embedFont(assets.fonts.mono, { subset: true }),
-  };
+  const f: Fonts = assets.fonts
+    ? {
+        regular: await doc.embedFont(assets.fonts.regular, { subset: true }),
+        medium: await doc.embedFont(assets.fonts.medium, { subset: true }),
+        mono: await doc.embedFont(assets.fonts.mono, { subset: true }),
+      }
+    : {
+        regular: standard(await doc.embedFont(StandardFonts.Helvetica)),
+        medium: standard(await doc.embedFont(StandardFonts.HelveticaBold)),
+        mono: standard(await doc.embedFont(StandardFonts.Courier)),
+      };
   const embed = (img: PdfImage): Promise<PDFImage> =>
     img.type === "png" ? doc.embedPng(img.bytes) : doc.embedJpg(img.bytes);
   const logo = assets.clientLogo ? await embed(assets.clientLogo).catch(() => null) : null;
@@ -272,7 +295,7 @@ export async function buildReportPdf(
   const w = new Writer(doc, f, header);
   const n = r.numbers;
 
-  // ── cover + 1 · Proof of work
+  // ── cover + 1 · This week at a glance (Proof of work on the team side)
   w.text(`Week of ${weekLongLabel(r.week)}`, LEFT, w.y, { size: 10, color: C.muted });
   w.y += 20;
   w.para(`${n.replies} ${n.replies === 1 ? "reply" : "replies"} for ${r.client} this week`, {
@@ -286,7 +309,7 @@ export async function buildReportPdf(
     { size: 10.5, color: C.mutedStrong, lead: 15.5 },
   );
   w.y += 22;
-  w.label("1 · Proof of work");
+  w.label(`1 · ${SECTION.proofClient}`);
   const kpis: [string, string][] = [
     [String(n.replies), "Replies"],
     [String(n.platforms.length), n.platforms.length === 1 ? "Platform" : "Platforms"],
@@ -350,15 +373,19 @@ export async function buildReportPdf(
   }
   w.y += 4;
   w.para(
-    "Counts every reply marked as commented in 30reach plus work the team logged (DMs, group posts). Skipped posts aren’t counted.",
+    "Counts every reply the breakthirty team made this week, including DMs and posts in groups.",
     { size: 8.25, color: C.muted, lead: 12 },
   );
 
-  // ── 2 · Highlights (a new page, like the design)
+  // ── 2 · This week’s highlights (a new page, like the design)
   if (r.highlights.length) {
     w.newPage();
-    w.label("2 · Highlights");
-    w.para("The conversations that went best", { font: f.medium, size: 16.5, lead: 22 });
+    w.label(`2 · ${SECTION.highlights}`);
+    w.para("Our best conversations and what came of them", {
+      font: f.medium,
+      size: 16.5,
+      lead: 22,
+    });
     w.y += 8;
     for (const h of r.highlights) {
       const shot = h.shot ? assets.shots.get(h.shot) : undefined;
@@ -450,12 +477,12 @@ export async function buildReportPdf(
     }
   }
 
-  // ── 3 · What people are saying, 4 · Opportunities, 5 · Next week (a new page)
+  // ── 3 · What people asked about, 4 · Ideas for next posts, 5 · Next week’s focus (a new page)
   const hasRest = r.themes.length || r.rising.length || r.ideas.length || r.next;
   if (hasRest) {
     w.newPage();
     if (r.themes.length) {
-      w.label("3 · What people are saying");
+      w.label(`3 · ${SECTION.themes}`);
       for (const t of r.themes) {
         const lines = wrap(t.text, f.regular, 9, WIDTH - 12);
         const h = 16 + lines.length * 12.5;
@@ -485,7 +512,7 @@ export async function buildReportPdf(
       w.y += 8;
     }
     if (r.rising.length || r.ideas.length) {
-      w.label("4 · Opportunities");
+      w.label(`4 · ${SECTION.ideas}`);
       const both = r.rising.length && r.ideas.length;
       const colW2 = both ? (WIDTH - 12) / 2 : WIDTH;
       const ideaLines = r.ideas.map((i) => wrap(`• ${i}`, f.regular, 9, colW2 - 22));
@@ -499,7 +526,7 @@ export async function buildReportPdf(
       let x = LEFT;
       if (r.rising.length) {
         w.box(x, top, colW2, h, { fill: C.tint, r: 7 });
-        w.text("Rising searches", x + 11, top + 11, { font: f.medium, size: 9.75 });
+        w.text("Searches on the rise", x + 11, top + 11, { font: f.medium, size: 9.75 });
         let y = top + 30;
         for (const s of r.rising) {
           const q = wrap(s.query, f.regular, 9, colW2 - 80)[0];
@@ -515,7 +542,7 @@ export async function buildReportPdf(
       }
       if (r.ideas.length) {
         w.box(x, top, colW2, h, { fill: C.tint, r: 7 });
-        w.text("Posts we should make", x + 11, top + 11, { font: f.medium, size: 9.75 });
+        w.text("Post ideas", x + 11, top + 11, { font: f.medium, size: 9.75 });
         let y = top + 30;
         for (const lines of ideaLines) {
           for (const l of lines) {
@@ -537,7 +564,7 @@ export async function buildReportPdf(
       w.ensure(h + 10);
       const top = w.y;
       w.box(LEFT, top, WIDTH, h, { fill: C.you, r: 7 });
-      w.text("5 · NEXT WEEK", LEFT + 14, top + 13, {
+      w.text(`5 · ${SECTION.next}`.toUpperCase(), LEFT + 14, top + 13, {
         font: f.mono,
         size: 8.25,
         color: C.mutedStrong,
@@ -553,7 +580,7 @@ export async function buildReportPdf(
   }
 
   // ── closing line on the last page, then the footer on every page
-  const frozen = `Frozen by ${r.frozenBy} on ${new Date(r.frozenAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}. Numbers come from replies marked in 30reach and work the team logged.`;
+  const frozen = `Finalized by ${r.frozenBy} on ${new Date(r.frozenAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}. The numbers count every reply the breakthirty team made this week.`;
   const closeLines = wrap(frozen, f.regular, 8.25, WIDTH);
   w.ensure(closeLines.length * 12 + 4);
   let cy = BOTTOM - closeLines.length * 12;
