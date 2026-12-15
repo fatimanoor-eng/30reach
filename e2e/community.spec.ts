@@ -141,6 +141,13 @@ async function setup(page: Page, terms: unknown[], posts: unknown[] = [], run: u
   await page.route("**/rest/v1/community_logs**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
+  // Time ("+ Add time", 15 Dec) and the reports (which weeks are finalized): none unless a test says.
+  await page.route("**/rest/v1/community_time**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
+  await page.route("**/rest/v1/community_reports**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
   const writes: { method: string; url: string; body: string | null }[] = [];
   // Like the database (21c saves at once): inserts, deletes and sort changes show on the next read.
   let rows = (terms as Record<string, unknown>[]).map((t) => ({ ...t }));
@@ -546,6 +553,50 @@ test("feed like 21a / M21: chips, tabs, cards, Last found by Find posts, This we
   );
   await expect(page.getByRole("list", { name: "Skipped posts" })).toContainText("@skipped_one");
   await noSidewaysScroll(page);
+});
+
+test("This week › Add time: general work saves for the week report (15 Dec)", async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, TERMS, POSTS, RUN);
+  const posted: Record<string, unknown>[] = [];
+  await page.route("**/rest/v1/community_time**", (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const body = JSON.parse(req.postData() ?? "{}") as Record<string, unknown>;
+      posted.push(body);
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ id: "t-new", ...body }),
+      });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+  });
+  await ready(page, "/community");
+
+  await page
+    .getByRole("region", { name: "This week" })
+    .getByRole("button", { name: "Add time" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Add time" });
+  await expect(dialog).toBeVisible();
+  // Nothing filled in: it says what's missing instead of saving.
+  await dialog.getByRole("button", { name: "Add time" }).click();
+  await expect(dialog.getByText("Add how long it took.")).toBeVisible();
+  expect(posted).toHaveLength(0);
+
+  await dialog.getByLabel("Minutes").fill("30");
+  await dialog.getByLabel(/Note/).fill("Read the week's threads");
+  await dialog.getByRole("button", { name: "Add time" }).click();
+  await expect(page.getByText("Time added. It counts in this week’s report.")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({
+    person: TEAMMATE_ID,
+    done_on: "2026-12-08",
+    minutes: 30,
+    note: "Read the week's threads",
+  });
 });
 
 test("platform filter: All · Instagram · Reddit · X with counts, remembered", async ({

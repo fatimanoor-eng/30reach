@@ -15,6 +15,7 @@ const NOW = new Date("2026-12-15T15:00:00Z"); // a Tuesday; the week is Mon 14 �
 const WEEK = "2026-12-14";
 const LAST_WEEK = "2026-12-07";
 const FATIMA = "00000000-0000-4000-8000-000000000001";
+const SAM = "00000000-0000-4000-8000-000000000002";
 const CLIENT = "client-1";
 
 const post = (id: string, over: Record<string, unknown>) => ({
@@ -90,8 +91,31 @@ const LOGS = [
     platform: "facebook",
     what: "Answered a question about fittings in a pageant moms group",
     highlight: true,
+    minutes: 30,
   }),
   log("l2", { done_on: "2026-12-14" }),
+];
+
+// "+ Add time" (15 Dec): Fatima's own (she can change it) and Sam's (she can't).
+const TIME = [
+  {
+    id: "t1",
+    person: FATIMA,
+    done_on: "2026-12-15",
+    minutes: 90,
+    note: "Read the week’s threads on r/Pageants",
+    created_by: FATIMA,
+    created_at: "2026-12-15T12:00:00Z",
+  },
+  {
+    id: "t2",
+    person: SAM,
+    done_on: "2026-12-14",
+    minutes: 45,
+    note: null,
+    created_by: SAM,
+    created_at: "2026-12-14T12:00:00Z",
+  },
 ];
 
 const FROZEN_LAST_WEEK = {
@@ -148,23 +172,56 @@ type State = {
   posts: Row[];
   logs: Row[];
   reports: Row[];
+  time: Row[];
   calls: { name: string; body: Row }[];
 };
 
 /** Stub everything the report page reads and writes. */
 async function setup(
   page: Page,
-  o: { posts?: Row[]; logs?: Row[]; reports?: Row[]; reportsFail?: boolean } = {},
+  o: { posts?: Row[]; logs?: Row[]; reports?: Row[]; time?: Row[]; reportsFail?: boolean } = {},
 ): Promise<State> {
   const state: State = {
     posts: structuredClone(o.posts ?? POSTS),
     logs: structuredClone(o.logs ?? LOGS),
     reports: structuredClone(o.reports ?? []),
+    time: structuredClone(o.time ?? TIME),
     calls: [],
   };
   const record = (name: string, body: Row) => state.calls.push({ name, body });
   await stubSupabase(page);
   await page.route("**/rest/v1/community_posts**", (route) => json(route, state.posts));
+  // Two people on the team: Fatima (signed in) and Sam.
+  await page.route("**/rest/v1/rpc/team_members", (route) =>
+    json(route, [
+      { id: FATIMA, email: "fatima.noor@breakthirty.com", full_name: "Fatima Noor", role: "admin" },
+      { id: SAM, email: "sam@breakthirty.com", full_name: "Sam Rivers", role: "member" },
+    ]),
+  );
+  // Time entries, like the database: own ones change; a finalized week's are refused (as RLS hides them).
+  await page.route("**/rest/v1/community_time**", (route) => {
+    const req = route.request();
+    if (req.method() === "GET") return json(route, state.time);
+    const id = decodeURIComponent(req.url()).match(/id=eq\.([^&]+)/)?.[1];
+    const body = JSON.parse(req.postData() || "{}") as Row;
+    record(`time ${req.method()}`, req.method() === "DELETE" ? { id } : body);
+    if (req.method() === "POST") {
+      state.time.unshift({
+        id: `t${state.time.length + 10}`,
+        created_by: FATIMA,
+        created_at: NOW.toISOString(),
+        ...body,
+      });
+      return route.fulfill({ status: 201, body: "" });
+    }
+    const hit = state.time.filter((t) => t.id === id);
+    if (req.method() === "PATCH") for (const t of hit) Object.assign(t, body);
+    if (req.method() === "DELETE") state.time = state.time.filter((t) => t.id !== id);
+    return json(
+      route,
+      hit.map((t) => ({ id: t.id })),
+    );
+  });
   await page.route("**/rest/v1/community_trends**", (route) =>
     json(route, [
       {
@@ -387,6 +444,119 @@ test("draft week (25d / M25b): numbers, highlights, Blip's themes, ideas, next w
   await noSidewaysScroll(page);
 });
 
+test("time (25d, 25i): hours by person and day, Add time, own entries only, Show hours to the client", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  const state = await setup(page, { reports: [FROZEN_LAST_WEEK] });
+  await ready(page, "/community/report");
+  const time = page.getByRole("region", { name: /Time spent/ });
+  // 30 min logged by Fatima + her 1 h 30 min + Sam's 45 min.
+  await expect(page.getByTestId("time-total")).toHaveText("2 h 45 min");
+  await expect(time.getByRole("list", { name: "Time by person" })).toContainText("Fatima2 h");
+  await expect(time.getByRole("list", { name: "Time by person" })).toContainText("Sam45 min");
+  // Own entries only: Fatima can change hers, not Sam's.
+  const entries = time.getByTestId("time-entry");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.nth(0).getByRole("button", { name: /^Edit/ })).toBeVisible();
+  await expect(entries.nth(1).getByRole("button")).toHaveCount(0);
+  await time.scrollIntoViewIfNeeded();
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await expect(time).toHaveScreenshot(`report-time-${info.project.name}.png`);
+
+  // + Add time (25i): who, when, how long, a note.
+  await time.getByRole("button", { name: "Add time" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add time" });
+  await dialog.getByRole("button", { name: "Add time" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Add how long it took.");
+  await dialog.getByRole("combobox", { name: "Who" }).selectOption(SAM);
+  await dialog.getByRole("textbox", { name: "Hours" }).fill("1");
+  await dialog.getByRole("textbox", { name: "Minutes" }).fill("15");
+  await dialog.getByRole("textbox", { name: /Note/ }).fill("Planned next week’s replies");
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`report-add-time-${info.project.name}.png`);
+  // A day in last week (finalized): its time can't change.
+  await dialog.getByRole("combobox", { name: "When" }).selectOption("2026-12-10");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "This week’s report is finalized, so its time can’t change.",
+  );
+  await dialog.getByRole("combobox", { name: "When" }).selectOption("2026-12-15");
+  await dialog.getByRole("button", { name: "Add time" }).click();
+  await expect(page.getByText("Time added. It counts in this week’s report.")).toBeVisible();
+  expect(state.calls.find((c) => c.name === "time POST")?.body).toEqual({
+    client_id: CLIENT,
+    person: SAM,
+    done_on: "2026-12-15",
+    minutes: 75,
+    note: "Planned next week’s replies",
+  });
+  await expect(page.getByTestId("time-total")).toHaveText("4 h");
+
+  // Edit and delete her own.
+  await entries.filter({ hasText: "1 h 30 min" }).getByRole("button", { name: /^Edit/ }).click();
+  const edit = page.getByRole("dialog", { name: "Edit time" });
+  await expect(edit.getByRole("textbox", { name: "Hours" })).toHaveValue("1");
+  await expect(edit.getByRole("textbox", { name: "Minutes" })).toHaveValue("30");
+  await edit.getByRole("textbox", { name: "Hours" }).fill("2");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "time PATCH")?.body)
+    .toMatchObject({
+      minutes: 150,
+    });
+  await entries
+    .filter({ hasText: "2 h 30 min" })
+    .getByRole("button", { name: /^Delete/ })
+    .click();
+  await expect(page.getByText("Deleted 2 h 30 min of time.")).toBeVisible();
+  expect(state.calls.find((c) => c.name === "time DELETE")?.body).toEqual({ id: "t1" });
+
+  // Show hours to the client: off by default; on, Slack says the total (never per person).
+  const show = time.getByRole("switch", { name: "Show hours to the client" });
+  await expect(show).toHaveAttribute("aria-checked", "false");
+  await page.getByRole("button", { name: "Copy for Slack" }).filter({ visible: true }).click();
+  const preview = page.getByRole("dialog", { name: "Copy for Slack" }).getByTestId("slack-preview");
+  await expect(preview).not.toContainText("of work");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Copy for Slack" })).toHaveCount(0);
+  await show.click();
+  await expect
+    .poll(() => state.calls.filter((c) => c.name.startsWith("reports")).at(-1)?.body)
+    .toMatchObject({ data: { showHours: true } });
+  await page.getByRole("button", { name: "Copy for Slack" }).filter({ visible: true }).click();
+  await expect(preview).toContainText(
+    "6 replies · 5 platforms · 3 highlights · 1 replied to us · 2 h 30 min of work",
+  );
+  await expect(preview).not.toContainText("Sam");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Copy for Slack" })).toHaveCount(0);
+
+  // Finalized: it keeps the hours it had and whether the client sees them.
+  await page.getByRole("button", { name: "Finalize report" }).filter({ visible: true }).click();
+  await page
+    .getByRole("dialog", { name: "Finalize this week’s report?" })
+    .getByRole("button", { name: "Finalize report" })
+    .click();
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "freeze")?.body)
+    .toMatchObject({
+      p_data: {
+        showHours: true,
+        numbers: {
+          minutes: 150,
+          minutesPeople: [
+            { name: "Sam", minutes: 120 },
+            { name: "Fatima", minutes: 30 },
+          ],
+        },
+      },
+    });
+  await expect(
+    page.getByText("The client sees the total in the PDF and Slack text."),
+  ).toBeVisible();
+  await expect(page.getByTestId("time-entry")).toHaveCount(0);
+});
+
 test("Copy for Slack (25c) and Finalize: the finalized report never changes; PDF download", async ({
   page,
 }, info) => {
@@ -502,7 +672,7 @@ test("empty week (25h): Blip, Find posts, Log work; the last report to download"
   page,
 }, info) => {
   await page.clock.setFixedTime(NOW);
-  const state = await setup(page, { posts: [], logs: [], reports: [FROZEN_LAST_WEEK] });
+  const state = await setup(page, { posts: [], logs: [], time: [], reports: [FROZEN_LAST_WEEK] });
   await ready(page, `/community/report/${WEEK}`);
   await expect(
     page.getByRole("heading", { name: "Nothing to report yet this week" }),
@@ -538,6 +708,12 @@ test("empty week (25h): Blip, Find posts, Log work; the last report to download"
     ),
   });
   await expect(dialog.getByRole("img", { name: "The screenshot" })).toBeVisible();
+  // Time spent (15 Dec): optional; minutes over 59 are refused, then 0 h 45 min.
+  await dialog.getByRole("textbox", { name: "Minutes" }).fill("75");
+  await dialog.getByRole("button", { name: "Log it" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Minutes go up to 59.");
+  await dialog.getByRole("textbox", { name: "Hours" }).fill("0");
+  await dialog.getByRole("textbox", { name: "Minutes" }).fill("45");
   await dialog.getByRole("switch", { name: /Highlight in this week’s report/ }).click();
   if (info.project.name === "mobile-390") await tapTargetsOk(page);
   await expect(page).toHaveScreenshot(`report-log-${info.project.name}.png`);
@@ -553,6 +729,7 @@ test("empty week (25h): Blip, Find posts, Log work; the last report to download"
     url: "https://facebook.com/groups/1/posts/2",
     done_on: "2026-12-15",
     highlight: true,
+    minutes: 45,
   });
   expect(String(insert.shot_path)).toMatch(
     new RegExp(`^${CLIENT}/logs/${insert.id}-[a-z0-9]+\\.(webp|jpg)$`),
@@ -560,6 +737,7 @@ test("empty week (25h): Blip, Find posts, Log work; the last report to download"
   expect(state.calls.find((c) => c.name === "upload")?.body.path).toBe(insert.shot_path);
   // The week isn't empty any more: the draft shows, with the log as a highlight.
   await expect(page.getByRole("heading", { name: "1 reply across 1 platform" })).toBeVisible();
+  await expect(page.getByTestId("time-total")).toHaveText("45 min");
   await expect(page.getByTestId("highlight")).toHaveCount(1);
 });
 
