@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { NativeSelect } from "./NativeSelect";
 import { useId, type SelectHTMLAttributes } from "react";
 
 /**
@@ -24,9 +24,10 @@ export function SelectField({
         {label}
       </label>
       <div className="relative flex min-h-11 items-center rounded-control border border-line bg-surface focus-within:border-ink">
-        <select
+        <NativeSelect
           id={id}
-          className="min-h-11 w-full appearance-none rounded-control bg-transparent py-2.5 pr-9 pl-3 text-body outline-none"
+          wrapClassName="w-full"
+          className="min-h-11 rounded-control bg-transparent py-2.5 pl-3 text-body outline-none"
           {...select}
         >
           {options.map((o) => (
@@ -34,12 +35,7 @@ export function SelectField({
               {o.label}
             </option>
           ))}
-        </select>
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          className="pointer-events-none absolute right-3 text-muted"
-        />
+        </NativeSelect>
       </div>
     </div>
   );

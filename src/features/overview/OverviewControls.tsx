@@ -8,6 +8,7 @@ import { useVisiblePlatforms } from "../../lib/useVisiblePlatforms";
 import type { Platform } from "../../lib/platforms";
 import { lastPulledLine } from "./metrics";
 import { type PlatformPage, useOverviewFilters, usePlatformNav } from "./filters";
+import { NativeSelect } from "../../components/NativeSelect";
 
 /**
  * "● Last pulled 16 Nov, 16:20" (green) / "● Last pulled 6 Nov · 10 days ago" (amber, > 7 days). 18b: data
@@ -64,22 +65,17 @@ export function DateRangeControl({ className = "" }: { className?: string }) {
 export function DateRangeSelect({ className = "" }: { className?: string }) {
   const { days, setDays, can90 } = useOverviewFilters();
   return (
-    <label className={`relative inline-flex ${className}`}>
+    <label className={`inline-flex ${className}`}>
       <span className="sr-only">Date range</span>
-      <select
+      <NativeSelect
         value={days}
         onChange={(e) => setDays(e.target.value === "7" ? 7 : e.target.value === "90" ? 90 : 30)}
-        className="min-h-11 appearance-none rounded-control border border-line bg-surface pr-8 pl-3 text-body-sm"
+        className="min-h-11 rounded-control border border-line bg-surface pl-3 text-body-sm"
       >
         <option value="7">7 days</option>
         <option value="30">30 days</option>
         {can90 && <option value="90">90 days</option>}
-      </select>
-      <ChevronDown
-        size={16}
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted"
-      />
+      </NativeSelect>
     </label>
   );
 }

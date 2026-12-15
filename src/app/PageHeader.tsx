@@ -14,9 +14,12 @@ export function PageHeader({
   actions,
   titleLeading,
   titleTrailing,
+  titleContent,
   root,
 }: {
   title: string;
+  /** What the h1 holds instead of `title` (Review link page: the name you click to rename). */
+  titleContent?: ReactNode;
   /** Shorter title below 768 px (e.g. "Social" for the Instagram/TikTok pages, M05). */
   mobileTitle?: string;
   /** Breadcrumb after the client name, e.g. ["Instagram", "Compare"] */
@@ -54,7 +57,9 @@ export function PageHeader({
         <div className={`flex items-center gap-3 ${titleTrailing ? "flex-wrap" : ""}`}>
           {titleLeading}
           <h1 className="text-title md:text-display">
-            {mobileTitle ? (
+            {titleContent ? (
+              titleContent
+            ) : mobileTitle ? (
               <>
                 <span className="md:hidden">{mobileTitle}</span>
                 <span className="hidden md:inline">{title}</span>

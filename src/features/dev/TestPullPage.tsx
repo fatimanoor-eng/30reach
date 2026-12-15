@@ -22,6 +22,7 @@ import { supabase } from "../../lib/supabase";
 import { useClient } from "../../lib/useClient";
 import { CREDITS_QUERY_KEY } from "../../lib/useCredits";
 import { handleLabel } from "../competitors/competitor-rules";
+import { NativeSelect } from "../../components/NativeSelect";
 
 /**
  * DEV ONLY (/dev/test-pull, not in production builds). Slice 5 test mode:
@@ -163,18 +164,18 @@ export function TestPullPage() {
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-body-sm">
               <span className="ui-label text-muted">Brand</span>
-              <select
+              <NativeSelect
                 value={competitorId}
                 onChange={(e) => setPickedId(e.target.value)}
                 disabled={phase.kind === "running"}
-                className="min-h-11 rounded-control border border-line bg-surface px-3 text-body-sm md:min-h-10"
+                className="min-h-11 rounded-control border border-line bg-surface pl-3 text-body-sm md:min-h-10"
               >
                 {competitors.data?.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <SegmentedControl
               label="Platform"
