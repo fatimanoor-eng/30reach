@@ -2,6 +2,7 @@ import { Check, Link2 } from "lucide-react";
 import { LOG_ICON } from "./LogWorkDialog";
 import { ProofOfWork, ReportSection } from "./ProofOfWork";
 import { useShotUrls } from "./report-api";
+import { TimeSpent } from "./TimeSpent";
 import { type FrozenReport, SECTION } from "./report-data";
 
 /** A finalized week as the client gets it (25e–g), read-only. Every word comes from the frozen JSON. */
@@ -19,6 +20,10 @@ export function FrozenSections({ report: r }: { report: FrozenReport }) {
         heading={`${r.numbers.replies} ${r.numbers.replies === 1 ? "reply" : "replies"} across ${r.numbers.platforms.length} ${r.numbers.platforms.length === 1 ? "platform" : "platforms"}`}
       >
         <ProofOfWork numbers={r.numbers} />
+        {/* Hours as they were when it was finalized (none on reports from before 15 Dec). */}
+        {r.numbers.minutes > 0 && (
+          <TimeSpent numbers={r.numbers} showHours={r.showHours} finalized />
+        )}
       </ReportSection>
 
       {r.highlights.length > 0 && (

@@ -46,6 +46,7 @@ import { FindingPosts, FindPostsButton } from "./FindPosts";
 import { PostCard } from "./PostCard";
 import { BlipDraft, PostActions, PostQuote, type TallyRow, ThisWeekSummary } from "./PostPanel";
 import { LogWorkDialog } from "./report/LogWorkDialog";
+import { AddTimeDialog } from "./report/TimeFields";
 import { ReplyExtras } from "./report/ReplyExtras";
 import { useCommunityLogs } from "./report/report-api";
 import { loggedLine, weekKey } from "./report/report-rules";
@@ -150,6 +151,7 @@ export function CommunityFeed({
   const tally = useMemo(() => weekTally(all, now), [all, now]);
   const logs = useCommunityLogs();
   const [logOpen, setLogOpen] = useState(false);
+  const [timeOpen, setTimeOpen] = useState(false);
   const weekLogged = useMemo(() => loggedLine(logs.data ?? [], weekKey(now)), [logs.data, now]);
   const tallyRows: TallyRow[] = tally.people.map((p) => {
     const m = p.id ? people.get(p.id) : undefined;
@@ -386,6 +388,7 @@ export function CommunityFeed({
             rows={tallyRows}
             logged={weekLogged}
             onLog={() => setLogOpen(true)}
+            onAddTime={() => setTimeOpen(true)}
           />
         )}
         {body}
@@ -442,6 +445,7 @@ export function CommunityFeed({
       )}
       {dialog}
       <LogWorkDialog open={logOpen} onClose={() => setLogOpen(false)} />
+      <AddTimeDialog open={timeOpen} onClose={() => setTimeOpen(false)} />
     </div>
   );
 }

@@ -19,7 +19,13 @@ import {
 import { WORDMARK_PATHS, WORDMARK_VIEWBOX } from "../../../components/wordmark-paths";
 import { PLATFORM_MARKS } from "../../../components/icons/platform-marks";
 import { type FrozenReport, SECTION } from "./report-data";
-import { type LogPlatform, PLATFORM_LABEL, weekLabel, weekLongLabel } from "./report-rules";
+import {
+  formatDuration,
+  type LogPlatform,
+  PLATFORM_LABEL,
+  weekLabel,
+  weekLongLabel,
+} from "./report-rules";
 
 export type PdfImage = { bytes: Uint8Array; type: "png" | "jpg" };
 
@@ -325,6 +331,18 @@ export async function buildReportPdf(
     w.text(l, x + 11, w.y + 36, { size: 9, color: C.mutedStrong });
   });
   w.y += 52 + 20;
+  // Time spent: only when the team turned on "Show hours to the client"; the total, never per person.
+  if (r.showHours && n.minutes > 0) {
+    w.y -= 12;
+    const time = formatDuration(n.minutes);
+    w.box(LEFT, w.y, WIDTH, 30, { fill: C.tint, r: 7 });
+    w.text("Time the team spent this week", LEFT + 11, w.y + 10, { size: 9, color: C.mutedStrong });
+    w.text(time, RIGHT - 11 - f.medium.widthOfTextAtSize(time, 11), w.y + 9, {
+      font: f.medium,
+      size: 11,
+    });
+    w.y += 30 + 20;
+  }
 
   // replies by day
   w.text("Replies by day", LEFT, w.y, { font: f.medium, size: 9, color: C.muted });

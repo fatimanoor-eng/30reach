@@ -189,6 +189,17 @@ describe("week report PDF", () => {
     expect(text[1]).toContain("They asked for the guide");
   });
 
+  it("says the week's total time only when the team chose to show hours", async () => {
+    const timed = { ...full, numbers: { ...full.numbers, minutes: 390 } };
+    const hidden = await textOf((await buildReportPdf(timed, assets())).bytes);
+    expect(hidden[0]).not.toMatch(/Time\s+the\s+team\s+spent/);
+    const shown = await textOf(
+      (await buildReportPdf({ ...timed, showHours: true }, assets())).bytes,
+    );
+    expect(shown[0]).toMatch(/Time\s+the\s+team\s+spent\s+this\s+week/);
+    expect(shown[0]).toMatch(/6\s+h\s+30\s+min/);
+  });
+
   it("skips a screenshot it can't read", async () => {
     const broken = new Map([
       ["c/posts/p1-1.webp", { bytes: new Uint8Array([1, 2, 3]), type: "png" as const }],

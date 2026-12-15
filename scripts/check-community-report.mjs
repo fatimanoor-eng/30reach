@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Community week report check (15 Dec 2026; 20261228000000_community_report.sql and
- * 20261228010000_community_report_highlights.sql): an ANONYMOUS request (publishable key, no signed-in user) must not
+ * Community week report check (15 Dec 2026; 20261228000000_community_report.sql,
+ * 20261228010000_community_report_highlights.sql and 20261228020000_community_time.sql): an ANONYMOUS request (publishable key, no signed-in user) must not
  * be able to read or write the logged work or the reports, call the report functions, or list, read, sign or upload
  * files in the private "community-shots" bucket. Run after `npx supabase db push --remote`:
  *
@@ -14,7 +14,9 @@
  * database rules on throwaway rows of the first client (weeks in January 2020, so no real week is touched), and
  * deletes them after, also when a check fails: a week starts on a Monday; a draft over 64 KB is refused; "frozen"
  * needs frozen_at; a frozen report can't be changed; a log's screenshot sits in its client's logs/ folder, its link is
- * https and it says something; the report functions refuse anyone off the team.
+ * https and it says something; the report functions refuse anyone off the team. Time: a log's and an entry's time is
+ * 1 minute to 24 hours, a note at most 300 characters, and community_week_final() says a week is finalized only
+ * once its report is (the RLS policies use it to lock time in finalized weeks).
  */
 
 const URL_ = process.env.VITE_SUPABASE_URL;
@@ -66,7 +68,7 @@ const json = { "Content-Type": "application/json" };
 console.log("Anonymous requests to the Community week report (should all be refused):\n");
 
 // Tables: read, insert, update, delete.
-for (const table of ["community_logs", "community_reports"]) {
+for (const table of ["community_logs", "community_reports", "community_time"]) {
   const read = await call("GET", `/rest/v1/${table}?select=*&limit=1`);
   if (refused(read.status)) report(true, `read ${table}`, `HTTP ${read.status} (refused)`);
   else if (read.status === 200 && Array.isArray(read.body) && read.body.length === 0)
@@ -87,6 +89,7 @@ for (const [table, row] of [
     },
   ],
   ["community_reports", { client_id: NO_SUCH_ID, week_start: "2026-12-14", data: {} }],
+  ["community_time", { client_id: NO_SUCH_ID, done_on: "2026-12-14", minutes: 30 }],
 ]) {
   const ins = await call("POST", `/rest/v1/${table}`, {
     headers: { ...json, Prefer: "return=minimal" },
@@ -105,6 +108,7 @@ for (const [table, patch] of [
   ["community_logs", { what: "anon check" }],
   ["community_reports", { data: { anon: true } }],
   ["community_posts", { reply_url: "https://example.com", highlight: true }],
+  ["community_time", { minutes: 1 }],
 ]) {
   const upd = await call("PATCH", `/rest/v1/${table}?id=neq.${NO_SUCH_ID}`, {
     headers: { ...json, Prefer: "return=representation" },
@@ -119,7 +123,7 @@ for (const [table, patch] of [
   );
 }
 
-for (const table of ["community_logs", "community_reports"]) {
+for (const table of ["community_logs", "community_reports", "community_time"]) {
   const del = await call("DELETE", `/rest/v1/${table}?id=neq.${NO_SUCH_ID}`, {
     headers: { Prefer: "return=representation" },
   });
@@ -141,6 +145,7 @@ for (const [fn, args] of [
     { p_client: NO_SUCH_ID, p_week: "2026-12-07", p_data: { v: "1", numbers: {} } },
   ],
   ["community_report_cleanup", { p_client: NO_SUCH_ID }],
+  ["community_week_final", { p_client: NO_SUCH_ID, p_day: "2026-12-14" }],
 ]) {
   const res = await call("POST", `/rest/v1/rpc/${fn}`, {
     headers: json,
@@ -269,6 +274,10 @@ async function checkRules() {
   const cleanUp = async () => {
     await admin("DELETE", `community_reports?client_id=eq.${c}&week_start=in.(${WEEK},${OTHER})`);
     await admin("DELETE", `community_logs?id=eq.${logId}`);
+    await admin(
+      "DELETE",
+      `community_time?client_id=eq.${c}&done_on=in.(${WEEK},${OTHER},2020-01-08)`,
+    );
   };
   try {
     await cleanUp(); // a run that stopped half-way
@@ -344,6 +353,35 @@ async function checkRules() {
         outcome: "They replied",
       }),
     );
+    await refusedWith(
+      "a log's time is at most 24 hours",
+      () => admin("PATCH", `community_logs?id=eq.${logId}`, { minutes: 1441 }),
+      "community_logs_minutes_check",
+    );
+    await accepted("a log's time", () =>
+      admin("PATCH", `community_logs?id=eq.${logId}`, { minutes: 30 }),
+    );
+    const time = { client_id: c, done_on: OTHER, minutes: 45, note: "check-community-report" };
+    await refusedWith(
+      "added time is at least 1 minute",
+      () => admin("POST", "community_time", { ...time, minutes: 0 }),
+      "community_time_minutes_check",
+    );
+    await refusedWith(
+      "added time's note is short",
+      () => admin("POST", "community_time", { ...time, note: "x".repeat(301) }),
+      "community_time_note_check",
+    );
+    await accepted("added time", () => admin("POST", "community_time", time));
+    // WEEK was finalized above: a Wednesday in it is locked; the week after isn't.
+    const final = async (day) =>
+      admin("POST", "rpc/community_week_final", { p_client: c, p_day: day });
+    const [locked, open] = [await final("2020-01-08"), await final(OTHER)];
+    report(
+      locked === true && open === false,
+      "a finalized week locks its time",
+      `finalized week ${locked}, next week ${open}`,
+    );
     for (const [fn, args] of [
       ["set_community_extras", { p_post: NO_SUCH_ID, p_reply_url: null, p_highlight: true }],
       ["set_community_highlight", { p_post: NO_SUCH_ID, p_outcome: null, p_shot_path: null }],
@@ -360,7 +398,7 @@ async function checkRules() {
       report(
         false,
         "clean up",
-        `${e.message} — delete community_reports weeks ${WEEK} / ${OTHER} and log ${logId} by hand`,
+        `${e.message} — delete community_reports weeks ${WEEK} / ${OTHER}, log ${logId} and January 2020 community_time rows by hand`,
       );
     }
   }

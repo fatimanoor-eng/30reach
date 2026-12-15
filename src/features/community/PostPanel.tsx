@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Check, Copy, ExternalLink, FileText, Plus } from "lucide-react";
+import { Check, Clock, Copy, ExternalLink, FileText, Plus } from "lucide-react";
 import { Link } from "react-router";
 import { useClientPath } from "../../lib/useClient";
 import { Avatar } from "../../components/Avatar";
@@ -235,12 +235,15 @@ export function ThisWeekSummary({
   rows,
   logged,
   onLog,
+  onAddTime,
 }: {
   tally: WeekTally;
   rows: TallyRow[];
   /** "2 logged outside the app · 1 DM, 1 group post" (week report, 25a); "" when none. */
   logged: string;
   onLog: () => void;
+  /** "+ Add time": general work not tied to one reply (15 Dec). */
+  onAddTime: () => void;
 }) {
   const path = useClientPath();
   return (
@@ -281,18 +284,26 @@ export function ThisWeekSummary({
       )}
       {logged && <p className="text-small text-muted">{logged}</p>}
       <p className="text-small text-muted md:ml-auto">{tally.skipped} skipped · resets Monday</p>
-      <div className="flex w-full gap-2 md:w-auto">
+      <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto">
         <Button
           variant="secondary"
           icon={<Plus size={16} aria-hidden="true" />}
           onClick={onLog}
-          className="flex-1 md:flex-none"
+          className="md:flex-none"
         >
           Log
         </Button>
+        <Button
+          variant="secondary"
+          icon={<Clock size={16} aria-hidden="true" />}
+          onClick={onAddTime}
+          className="md:flex-none"
+        >
+          Add time
+        </Button>
         <Link
           to={path("/community/report")}
-          className={buttonClass("secondary", "flex-1 md:flex-none")}
+          className={buttonClass("secondary", "col-span-2 md:flex-none")}
         >
           <FileText size={16} aria-hidden="true" />
           Week report

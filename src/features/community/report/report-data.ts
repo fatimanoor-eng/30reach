@@ -14,6 +14,7 @@ import {
   type CommunityLog,
   type LogPlatform,
   PLATFORM_LABEL,
+  type TimeEntry,
   weekLogs,
   weekNumbers,
   type WeekNumbers,
@@ -38,6 +39,8 @@ export type DraftData = {
   ideas?: string[];
   /** "Next week". */
   next?: string;
+  /** "Show hours to the client": the PDF and Slack text then say the week's total time. Off by default. */
+  showHours?: boolean;
 };
 
 export type HighlightItem = {
@@ -67,12 +70,18 @@ export type FrozenReport = {
   client: string;
   /** The Monday, YYYY-MM-DD. */
   week: string;
-  numbers: Omit<WeekNumbers, "people"> & { people: { name: string; count: number }[] };
+  numbers: Omit<WeekNumbers, "people" | "minutesPeople"> & {
+    people: { name: string; count: number }[];
+    /** Time per person (team side only; the client sees at most the total). */
+    minutesPeople: { name: string; minutes: number }[];
+  };
   highlights: FrozenHighlight[];
   themes: Theme[];
   rising: { query: string; growth: string }[];
   ideas: string[];
   next: string;
+  /** The total time goes in the PDF and Slack text (reports from before 15 Dec: false). */
+  showHours: boolean;
   frozenBy: string;
   frozenAt: string;
 };
@@ -239,13 +248,15 @@ export function buildFrozen(o: {
   week: string;
   posts: readonly CommunityPost[];
   logs: readonly CommunityLog[];
+  /** "+ Add time" entries. */
+  time?: readonly TimeEntry[];
   draft: DraftData;
   rising: readonly { query: string; growth: string }[];
   personName: (id: string | null) => string;
   frozenBy: string;
   now?: Date;
 }): FrozenReport {
-  const numbers = weekNumbers(o.posts, o.logs, o.week);
+  const numbers = weekNumbers(o.posts, o.logs, o.week, o.time);
   const highlights = weekHighlights(o.posts, o.logs, o.week, o.draft.order)
     .slice(0, MAX_HIGHLIGHTS)
     .map((item) => {
@@ -269,12 +280,17 @@ export function buildFrozen(o: {
       highlights: highlights.length,
       repliedToUs: highlights.filter((h) => h.outcome).length,
       people: numbers.people.map((p) => ({ name: o.personName(p.id), count: p.count })),
+      minutesPeople: numbers.minutesPeople.map((p) => ({
+        name: o.personName(p.id),
+        minutes: p.minutes,
+      })),
     },
     highlights,
     themes: (o.draft.themes ?? []).filter((t) => t.title.trim()),
     rising: o.rising.slice(0, MAX_RISING).map((r) => ({ query: r.query, growth: r.growth })),
     ideas: (o.draft.ideas ?? []).map((i) => i.trim()).filter(Boolean),
     next: (o.draft.next ?? "").trim(),
+    showHours: !!o.draft.showHours && numbers.minutes > 0,
     frozenBy: o.frozenBy,
     frozenAt: (o.now ?? new Date()).toISOString(),
   };
@@ -286,6 +302,14 @@ export function readFrozen(data: unknown): FrozenReport | null {
   if (!r || r.v !== 1 || !r.numbers || !Array.isArray(r.highlights)) return null;
   return {
     ...r,
+    // Reports finalized before time tracking (15 Dec) have no hours.
+    numbers: {
+      ...r.numbers,
+      minutes: r.numbers.minutes ?? 0,
+      minutesDays: r.numbers.minutesDays ?? [0, 0, 0, 0, 0, 0, 0],
+      minutesPeople: r.numbers.minutesPeople ?? [],
+    },
+    showHours: !!r.showHours,
     themes: r.themes ?? [],
     rising: r.rising ?? [],
     ideas: r.ideas ?? [],

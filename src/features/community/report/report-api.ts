@@ -9,17 +9,32 @@ import { useClient } from "../../../lib/useClient";
 import { compressImage, imageExtension } from "../../ideas/compress-image";
 import { communityKey } from "../community-api";
 import type { DraftData, FrozenReport } from "./report-data";
-import { type CommunityLog, type LogDraft, shotPath } from "./report-rules";
+import {
+  type CommunityLog,
+  type LogDraft,
+  parseDuration,
+  shotPath,
+  type TimeDraft,
+  type TimeEntry,
+} from "./report-rules";
 
 export const SHOTS_BUCKET = "community-shots";
 
 const LOG_COLUMNS =
-  "id, kind, platform, what, url, done_on, highlight, shot_path, outcome, created_by, created_at";
+  "id, kind, platform, what, url, done_on, highlight, shot_path, outcome, minutes, created_by, created_at";
 
 const logsKey = (clientId: string | null | undefined) =>
   [...communityKey(clientId), "logs"] as const;
 const reportsKey = (clientId: string | null | undefined) =>
   [...communityKey(clientId), "reports"] as const;
+const timeKey = (clientId: string | null | undefined) =>
+  [...communityKey(clientId), "time"] as const;
+
+/** A write refused because the week's report is finalized (55000 report_frozen, or RLS on community_time). */
+export const isFinalizedError = (err: unknown) => {
+  const e = err as { code?: string; message?: string } | null;
+  return e?.code === "55000" || e?.code === "42501" || /report_frozen/.test(e?.message ?? "");
+};
 
 // ───────────────────────────────────────────── logged work ("+ Log", 25b)
 
@@ -94,6 +109,10 @@ export function useSaveLog() {
         url,
         done_on: draft.doneOn,
         highlight: draft.highlight,
+        minutes: (() => {
+          const t = parseDuration(draft.hours ?? "", draft.mins ?? "");
+          return "minutes" in t ? t.minutes : null;
+        })(),
         ...(shot !== undefined ? { shot_path: path ?? null } : {}),
       };
       const { error } = id
@@ -170,6 +189,85 @@ export function useShotUrls(paths: string[]) {
   });
 }
 
+// ───────────────────────────────────────────── time ("+ Add time", 25i)
+
+const TIME_COLUMNS = "id, person, done_on, minutes, note, created_by, created_at";
+
+/** Every time entry of the current client (kept 90 days). */
+export function useCommunityTime() {
+  const client = useClient();
+  const clientId = client.data?.id;
+  return useQuery({
+    queryKey: timeKey(clientId),
+    enabled: !!clientId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("community_time")
+        .select(TIME_COLUMNS)
+        .eq("client_id", clientId!)
+        .order("done_on", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(2000);
+      if (error) throw error;
+      return (data ?? []) as TimeEntry[];
+    },
+  });
+}
+
+/** Add or edit a time entry. RLS: own entries only, in weeks that aren't finalized. */
+export function useSaveTime() {
+  const client = useClient();
+  const clientId = client.data?.id;
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, draft }: { id?: string; draft: TimeDraft }) => {
+      if (!clientId) throw new Error("no_client");
+      const t = parseDuration(draft.hours, draft.mins);
+      if (!("minutes" in t) || !t.minutes) throw new Error("bad_time");
+      const row = {
+        person: draft.person,
+        done_on: draft.doneOn,
+        minutes: t.minutes,
+        note: draft.note.trim() || null,
+      };
+      if (id) {
+        const { data, error } = await supabase
+          .from("community_time")
+          .update(row)
+          .eq("id", id)
+          .select("id");
+        if (error) throw error;
+        // RLS hides a row it won't let you change: nothing updated = finalized (or not yours).
+        if (!data?.length) throw Object.assign(new Error("report_frozen"), { code: "55000" });
+      } else {
+        const { error } = await supabase
+          .from("community_time")
+          .insert({ client_id: clientId, ...row });
+        if (error) throw error;
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: timeKey(clientId) }),
+  });
+}
+
+export function useDeleteTime() {
+  const client = useClient();
+  const clientId = client.data?.id;
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await supabase
+        .from("community_time")
+        .delete()
+        .eq("id", id)
+        .select("id");
+      if (error) throw error;
+      if (!data?.length) throw Object.assign(new Error("report_frozen"), { code: "55000" });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: timeKey(clientId) }),
+  });
+}
+
 // ───────────────────────────────────────────── reports (25d)
 
 export type ReportRow = {
@@ -183,12 +281,12 @@ export type ReportRow = {
 };
 
 /** Every report row of the client (drafts of the last 4 weeks + every frozen report), newest first. */
-export function useCommunityReports() {
+export function useCommunityReports(enabled = true) {
   const client = useClient();
   const clientId = client.data?.id;
   return useQuery({
     queryKey: reportsKey(clientId),
-    enabled: !!clientId,
+    enabled: !!clientId && enabled,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("community_reports")
@@ -309,6 +407,7 @@ export function useReportCleanup(clientId: string | null | undefined) {
         p_client: clientId,
       });
       if (error) return;
+      void queryClient.invalidateQueries({ queryKey: timeKey(clientId) });
       const paths = ((data ?? []) as unknown[]).filter((p): p is string => typeof p === "string");
       for (let i = 0; i < paths.length; i += 100) await removeShots(paths.slice(i, i + 100));
       void queryClient.invalidateQueries({ queryKey: logsKey(clientId) });

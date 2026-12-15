@@ -1,5 +1,6 @@
-import { ChevronLeft, ChevronRight, Copy, Download, Lock, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Copy, Download, Lock, Plus } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { addDays } from "date-fns";
 import { Link, useNavigate, useParams } from "react-router";
 import { PageHeader } from "../../../app/PageHeader";
 import { BackLink } from "../../../components/BackLink";
@@ -29,8 +30,11 @@ import { exportReportPdf, PdfExportError } from "./pdf-assets";
 import { ProofOfWork, ReportSection } from "./ProofOfWork";
 import {
   draftThemes,
+  isFinalizedError,
   type ReportRow,
   useCommunityLogs,
+  useCommunityTime,
+  useDeleteTime,
   useCommunityReports,
   useFreezeReport,
   useReportCleanup,
@@ -49,13 +53,20 @@ import {
   SECTION,
 } from "./report-data";
 import {
+  dayKey,
   defaultWeek,
+  formatDuration,
   parseDay,
+  type TimeEntry,
   weekLabel,
   weekNumbers,
   weekOptions,
   weekPosts,
+  weekTimeEntries,
 } from "./report-rules";
+import { AddTimeDialog } from "./TimeFields";
+import { FINALIZED_TIME } from "./time-lock";
+import { TimeSpent } from "./TimeSpent";
 import { SlackDialog } from "./SlackDialog";
 
 const SAVE_DELAY = 700;
@@ -228,6 +239,8 @@ export function ReportPage() {
   const clientId = client.data?.id ?? null;
   const posts = useCommunityPosts();
   const logs = useCommunityLogs();
+  const time = useCommunityTime();
+  const deleteTime = useDeleteTime();
   const reports = useCommunityReports();
   const trends = useTrendsChecks(clientId);
   const team = useTeam();
@@ -260,6 +273,8 @@ export function ReportPage() {
 
   const { draft, change, discard } = useDraft(week, row, !!reports.data);
   const [logOpen, setLogOpen] = useState(false);
+  // "+ Add time": open for a new entry (null) or to edit one.
+  const [timeFor, setTimeFor] = useState<TimeEntry | null | undefined>(undefined);
   const [slackOpen, setSlackOpen] = useState(false);
   const [freezeOpen, setFreezeOpen] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -281,7 +296,12 @@ export function ReportPage() {
 
   const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
   const allLogs = useMemo(() => logs.data ?? [], [logs.data]);
-  const numbers = useMemo(() => weekNumbers(allPosts, allLogs, week), [allPosts, allLogs, week]);
+  const allTime = useMemo(() => time.data ?? [], [time.data]);
+  const numbers = useMemo(
+    () => weekNumbers(allPosts, allLogs, week, allTime),
+    [allPosts, allLogs, week, allTime],
+  );
+  const timeEntries = useMemo(() => weekTimeEntries(allTime, week), [allTime, week]);
   const highlights = useMemo(
     () => weekHighlights(allPosts, allLogs, week, draft.order),
     [allPosts, allLogs, week, draft.order],
@@ -300,6 +320,7 @@ export function ReportPage() {
   const liveNumbers = {
     ...numbers,
     people: numbers.people.map((p) => ({ name: name(p.id), count: p.count })),
+    minutesPeople: numbers.minutesPeople.map((p) => ({ name: name(p.id), minutes: p.minutes })),
   };
 
   const asReport = (): FrozenReport =>
@@ -308,6 +329,7 @@ export function ReportPage() {
       week,
       posts: allPosts,
       logs: allLogs,
+      time: allTime,
       draft,
       rising,
       personName: name,
@@ -377,8 +399,8 @@ export function ReportPage() {
   const back = (
     <BackLink fallback={{ label: "Community", to: path("/community") }} className="mb-2" />
   );
-  const loading = !posts.data || !logs.data || !reports.data;
-  const failed = posts.isError || logs.isError || reports.isError;
+  const loading = !posts.data || !logs.data || !reports.data || !time.data;
+  const failed = posts.isError || logs.isError || reports.isError || time.isError;
 
   if (failed) {
     return (
@@ -390,6 +412,7 @@ export function ReportPage() {
           onRetry={() => {
             void posts.refetch();
             void logs.refetch();
+            void time.refetch();
             void reports.refetch();
           }}
         />
@@ -413,7 +436,8 @@ export function ReportPage() {
   const older = idx >= 0 && idx < options.length - 1 ? options[idx + 1] : null;
   const newer = idx > 0 ? options[idx - 1] : null;
   const goWeek = (w: string) => navigate(path(`/community/report/${w}`));
-  const empty = !frozen && numbers.replies === 0;
+  // Time alone is something to report too.
+  const empty = !frozen && numbers.replies === 0 && numbers.minutes === 0;
   const todo = checklist.filter((c) => c.state === "todo" && c.n !== 1);
 
   const pill = (
@@ -553,6 +577,13 @@ export function ReportPage() {
             >
               Log work
             </Button>
+            <Button
+              variant="secondary"
+              icon={<Clock size={16} aria-hidden="true" />}
+              onClick={() => setTimeFor(null)}
+            >
+              Add time
+            </Button>
           </div>
         </section>
         {lastFrozen && lastData && (
@@ -607,6 +638,32 @@ export function ReportPage() {
             }
           >
             <ProofOfWork numbers={liveNumbers} />
+            <TimeSpent
+              numbers={liveNumbers}
+              entries={timeEntries}
+              name={name}
+              canChange={(e) => !!me && (e.created_by === me || e.person === me)}
+              onAdd={() => setTimeFor(null)}
+              onEdit={(e) => setTimeFor(e)}
+              onDelete={(e) =>
+                deleteTime.mutate(e.id, {
+                  onSuccess: () =>
+                    toast.show({
+                      title: `Deleted ${formatDuration(e.minutes)} of time.`,
+                      pose: "success",
+                    }),
+                  onError: (err) =>
+                    toast.show({
+                      title: isFinalizedError(err)
+                        ? FINALIZED_TIME
+                        : "Couldn’t delete that. Try again.",
+                      pose: "error",
+                    }),
+                })
+              }
+              showHours={!!draft.showHours}
+              onShowHours={(on) => change({ ...draft, showHours: on })}
+            />
           </ReportSection>
           <HighlightsSection
             items={highlights}
@@ -686,6 +743,12 @@ export function ReportPage() {
       />
       {body}
       <LogWorkDialog open={logOpen} onClose={() => setLogOpen(false)} />
+      <AddTimeDialog
+        open={timeFor !== undefined}
+        entry={timeFor}
+        defaultDay={week === options[0] ? undefined : dayKey(addDays(parseDay(week)!, 4))}
+        onClose={() => setTimeFor(undefined)}
+      />
       {slackReport && (
         <SlackDialog
           open={slackOpen}

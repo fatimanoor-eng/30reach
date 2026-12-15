@@ -4,6 +4,8 @@
 // A week is Monday to Sunday in the team's local time (the "This week" tally resets Monday too). What counts:
 //   - a Community post marked as commented that week (status_at), whoever marked it (status_by);
 //   - work logged with "+ Log" for a day of that week (done_on), by whoever logged it (created_by).
+// Time (15 Dec): a log's "Time spent" (for whoever logged it) plus "+ Add time" entries (for the person they're for),
+// by the day they were done. Hours never count as replies.
 // Skipped posts never count ("12 skipped aren't counted"). Each counts as one reply: we keep one reply per post,
 // so there's no "conversations joined" number (dropped 15 Dec).
 import { addDays, format, isValid, parseISO } from "date-fns";
@@ -51,6 +53,21 @@ export type CommunityLog = {
   shot_path: string | null;
   /** What happened (B2), shown in the report's highlights. */
   outcome: string | null;
+  /** "Time spent", in minutes (optional). */
+  minutes?: number | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+/** "+ Add time": general work not tied to one reply (community_time). */
+export type TimeEntry = {
+  id: string;
+  /** Whose time it is; null = a removed account. */
+  person: string | null;
+  /** YYYY-MM-DD. */
+  done_on: string;
+  minutes: number;
+  note: string | null;
   created_by: string | null;
   created_at: string;
 };
@@ -184,6 +201,12 @@ export type WeekNumbers = {
   repliedToUs: number;
   /** Skipped that week (not counted, said under the numbers). */
   skipped: number;
+  /** Time spent that week (logs' time + "+ Add time"), in minutes. */
+  minutes: number;
+  /** Minutes per day, Monday first. */
+  minutesDays: number[];
+  /** Most first. id null = a removed account. */
+  minutesPeople: { id: string | null; minutes: number }[];
 };
 
 const hasText = (s: string | null | undefined) => !!s && s.trim().length > 0;
@@ -193,6 +216,7 @@ export function weekNumbers(
   posts: readonly ReportPost[],
   logs: readonly CommunityLog[],
   week: string,
+  time: readonly TimeEntry[] = [],
 ): WeekNumbers {
   const start = parseDay(week);
   const ps = weekPosts(posts, week);
@@ -233,7 +257,90 @@ export function weekNumbers(
     highlights: starred.length,
     repliedToUs: starred.filter((h) => hasText(h.outcome)).length,
     skipped,
+    ...weekTime(logs, time, week),
   };
+}
+
+/** The week's time: logs' "Time spent" (whoever logged it) and "+ Add time" entries (whoever they're for). */
+export function weekTime(
+  logs: readonly Pick<CommunityLog, "done_on" | "minutes" | "created_by">[],
+  time: readonly Pick<TimeEntry, "done_on" | "minutes" | "person">[],
+  week: string,
+): Pick<WeekNumbers, "minutes" | "minutesDays" | "minutesPeople"> {
+  const start = parseDay(week);
+  const days = [0, 0, 0, 0, 0, 0, 0];
+  const byPerson = new Map<string | null, number>();
+  let total = 0;
+  const add = (person: string | null, day: string, minutes: number | null | undefined) => {
+    if (!start || !minutes || minutes <= 0) return;
+    const d = parseDay(day);
+    if (!d || !inWeek(start, d)) return;
+    days[dayIndex(start, d)] += minutes;
+    byPerson.set(person, (byPerson.get(person) ?? 0) + minutes);
+    total += minutes;
+  };
+  for (const l of logs) add(l.created_by, l.done_on, l.minutes);
+  for (const t of time) add(t.person, t.done_on, t.minutes);
+  return {
+    minutes: total,
+    minutesDays: days,
+    minutesPeople: [...byPerson]
+      .map(([id, minutes]) => ({ id, minutes }))
+      .sort((a, b) => b.minutes - a.minutes),
+  };
+}
+
+/** The time entries of the week (done on one of its days), newest day first. */
+export function weekTimeEntries<T extends Pick<TimeEntry, "done_on" | "created_at">>(
+  time: readonly T[],
+  week: string,
+): T[] {
+  return weekLogs(time, week).sort(
+    (a, b) => b.done_on.localeCompare(a.done_on) || b.created_at.localeCompare(a.created_at),
+  );
+}
+
+// ───────────────────────────────────────────── durations
+
+/** At most 24 hours in one entry (the database's limit too). */
+export const MINUTES_MAX = 1440;
+export const TIME_NOTE_MAX = 300;
+
+/** "45 min", "2 h", "6 h 30 min". */
+export function formatDuration(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (!h) return `${r} min`;
+  return r ? `${h} h ${r} min` : `${h} h`;
+}
+
+/** "0:30" for the hours and minutes fields: hours as typed, minutes 0–59. */
+export function splitDuration(minutes: number | null | undefined): { hours: string; mins: string } {
+  if (!minutes) return { hours: "", mins: "" };
+  return { hours: String(Math.floor(minutes / 60)), mins: String(minutes % 60) };
+}
+
+/**
+ * The hours and minutes fields as minutes. Both empty = no time (null). Whole numbers only; minutes 0–59; in all
+ * 1 minute to 24 hours.
+ */
+export function parseDuration(
+  hours: string,
+  mins: string,
+): { minutes: number | null } | { error: string } {
+  const h = hours.trim();
+  const m = mins.trim();
+  if (!h && !m) return { minutes: null };
+  if ((h && !/^\d{1,2}$/.test(h)) || (m && !/^\d{1,2}$/.test(m)))
+    return { error: "Use whole hours and minutes, like 0 h 30 min." };
+  const hh = h ? Number(h) : 0;
+  const mm = m ? Number(m) : 0;
+  if (mm > 59) return { error: "Minutes go up to 59." };
+  const total = hh * 60 + mm;
+  if (total === 0) return { error: "Add at least 1 minute, or leave both empty." };
+  if (total > MINUTES_MAX) return { error: "One entry can be 24 hours at most." };
+  return { minutes: total };
 }
 
 /** Logged this week, by type, for the Community page ("2 logged outside the app · 1 DM, 1 group post"). */
@@ -287,6 +394,9 @@ export function logDayOptions(now: Date = new Date()): { value: string; label: s
 }
 
 export type LogDraft = {
+  /** "Time spent": the hours and minutes fields as typed (both empty = none). */
+  hours?: string;
+  mins?: string;
   what: string;
   kind: LogKind;
   platform: LogPlatform;
@@ -303,6 +413,29 @@ export function logProblem(d: LogDraft, now: Date = new Date()): string | null {
   if ("error" in url) return url.error;
   if (!logDayOptions(now).some((o) => o.value === d.doneOn))
     return "Pick a day in the last 4 weeks.";
+  const time = parseDuration(d.hours ?? "", d.mins ?? "");
+  if ("error" in time) return time.error;
+  return null;
+}
+
+export type TimeDraft = {
+  person: string;
+  doneOn: string;
+  hours: string;
+  mins: string;
+  note: string;
+};
+
+/** What's wrong with "+ Add time" (first problem), or null. Time is needed here. */
+export function timeProblem(d: TimeDraft, now: Date = new Date()): string | null {
+  if (!d.person) return "Pick who did it.";
+  if (!logDayOptions(now).some((o) => o.value === d.doneOn))
+    return "Pick a day in the last 4 weeks.";
+  const time = parseDuration(d.hours, d.mins);
+  if ("error" in time) return time.error;
+  if (time.minutes === null) return "Add how long it took.";
+  if (d.note.trim().length > TIME_NOTE_MAX)
+    return `Keep the note under ${TIME_NOTE_MAX} characters.`;
   return null;
 }
 

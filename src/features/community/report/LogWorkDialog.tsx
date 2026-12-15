@@ -11,7 +11,7 @@ import { NativeSelect } from "../../../components/NativeSelect";
 import { ResponsiveDialog } from "../../../components/ResponsiveDialog";
 import { SegmentedControl } from "../../../components/SegmentedControl";
 import { useToast } from "../../../components/toast-context";
-import { useShotUrls, useSaveLog } from "./report-api";
+import { isFinalizedError, useShotUrls, useSaveLog } from "./report-api";
 import {
   checkUrl,
   type CommunityLog,
@@ -22,10 +22,14 @@ import {
   logDayOptions,
   type LogPlatform,
   logProblem,
+  parseDuration,
   PLATFORM_LABEL,
+  splitDuration,
   WHAT_MAX,
 } from "./report-rules";
 import { ShotField } from "./ShotField";
+import { DurationField } from "./TimeFields";
+import { FINALIZED_TIME, inFinalWeek, useFinalWeeks } from "./time-lock";
 
 export const LOG_ICON: Record<LogPlatform, typeof InstagramIcon> = {
   instagram: InstagramIcon,
@@ -43,6 +47,8 @@ const blank = (now: Date): LogDraft => ({
   url: "",
   doneOn: dayKey(now),
   highlight: false,
+  hours: "",
+  mins: "",
 });
 
 /** The star row (25a panel, 25b dialog): "Highlight in this week's report". */
@@ -119,6 +125,7 @@ export function LogWorkDialog({
               url: log.url ?? "",
               doneOn: log.done_on,
               highlight: log.highlight,
+              ...splitDuration(log.minutes),
             }
           : blank(new Date()),
       );
@@ -138,7 +145,20 @@ export function LogWorkDialog({
   }, [now, log]);
   // An older log being edited keeps its day, so only a day that isn't offered is a problem.
   const dayOk = days.some((d) => d.value === draft.doneOn);
-  const problem = logProblem({ ...draft, doneOn: dayOk ? dayKey(now) : draft.doneOn }, now);
+  // Time in a finalized week can't be added or changed (the same rule as the database's trigger).
+  const final = useFinalWeeks(open);
+  const parsed = parseDuration(draft.hours ?? "", draft.mins ?? "");
+  const newMinutes = "minutes" in parsed ? parsed.minutes : null;
+  const oldMinutes = log?.minutes ?? null;
+  const timeBlocked = !log
+    ? newMinutes !== null && inFinalWeek(final, draft.doneOn)
+    : (newMinutes !== oldMinutes || (oldMinutes !== null && draft.doneOn !== log.done_on)) &&
+      (inFinalWeek(final, log.done_on) ||
+        (newMinutes !== null && inFinalWeek(final, draft.doneOn)));
+  const timeLocked = inFinalWeek(final, draft.doneOn) || (!!log && inFinalWeek(final, log.done_on));
+  const problem =
+    logProblem({ ...draft, doneOn: dayOk ? dayKey(now) : draft.doneOn }, now) ??
+    (timeBlocked ? FINALIZED_TIME : null);
   const url = checkUrl(draft.url);
   const set = <K extends keyof LogDraft>(k: K, v: LogDraft[K]) =>
     setDraft((d) => ({ ...d, [k]: v }));
@@ -166,7 +186,11 @@ export function LogWorkDialog({
           });
           onClose();
         },
-        onError: () => toast.show({ title: "Couldn’t save that. Try again.", pose: "error" }),
+        onError: (err) =>
+          toast.show({
+            title: isFinalizedError(err) ? FINALIZED_TIME : "Couldn’t save that. Try again.",
+            pose: "error",
+          }),
       },
     );
   }
@@ -281,6 +305,17 @@ export function LogWorkDialog({
             </NativeSelect>
           </div>
         </div>
+
+        <DurationField
+          label="Time spent"
+          optional
+          hours={draft.hours ?? ""}
+          mins={draft.mins ?? ""}
+          onChange={(hours, mins) => setDraft((d) => ({ ...d, hours, mins }))}
+          invalid={tried && "error" in parsed}
+          disabled={timeLocked && !timeBlocked}
+          hint={timeLocked ? FINALIZED_TIME : "Counts toward this week’s hours."}
+        />
 
         <ShotField
           url={shownShot}
