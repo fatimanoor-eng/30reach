@@ -16,6 +16,8 @@ export function usePopover() {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // Used: a drawer behind the popover (the Notes drawer) stays open.
+      e.preventDefault();
       setOpen(false);
       triggerRef.current?.focus();
     };

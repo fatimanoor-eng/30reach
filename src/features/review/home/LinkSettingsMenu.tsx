@@ -2,9 +2,10 @@
 // New link (a new address; the old one stops working) and Revoke. Replaces Part 2's "Copy review link ▾" menu.
 // Round C (15 Dec): with the client, "Send again" starts the next client round (Q3: after they asked for changes).
 import { SlidersHorizontal } from "lucide-react";
-import { type KeyboardEvent, useId, useState } from "react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { useToast } from "../../../components/toast-context";
+import { useAnchoredPanel } from "../../../lib/anchored-panel";
 import { usePopover } from "../../../lib/usePopover";
 import { type ReviewLink, useNewToken, useUpdateLink } from "../review-api";
 import { cleanName, dateFromExpiry, expiryFromDate, linkState, validUntil } from "../review-share";
@@ -33,6 +34,9 @@ export function LinkSettingsMenu({
   const toast = useToast();
   const copy = useCopyLink();
   const { open, toggle, close, wrapRef, triggerRef, panelId } = usePopover();
+  // 17 Dec: in the top layer, beside the button, flipped up when there's no room below.
+  const panel = useRef<HTMLDivElement>(null);
+  useAnchoredPanel(open, triggerRef, panel, { align: "end" });
   const [confirm, setConfirm] = useState<"revoke" | "renew" | null>(null);
   const update = useUpdateLink(clientId);
   const renew = useNewToken(clientId);
@@ -104,10 +108,12 @@ export function LinkSettingsMenu({
 
       {open && (
         <div
+          ref={panel}
           id={panelId}
+          popover="manual"
           role="dialog"
           aria-label="Link settings"
-          className="absolute top-full left-0 z-40 mt-1 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-card border border-line bg-surface p-4 shadow-xl lg:right-0 lg:left-auto"
+          className="fixed z-40 m-0 flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-4 rounded-card border border-line bg-surface p-4 text-ink shadow-xl"
         >
           <div>
             <label htmlFor={ids.name} className="mb-1.5 block text-small font-medium">

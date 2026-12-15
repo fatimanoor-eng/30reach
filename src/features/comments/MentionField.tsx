@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Avatar } from "../../components/Avatar";
+import { useAnchoredPanel } from "../../lib/anchored-panel";
 import { initialsFor } from "../../lib/auth/domain";
 import {
   insertMention,
@@ -50,6 +51,9 @@ export const MentionField = forwardRef<
 
   const matches = query ? matchPeople(people, query.query) : [];
   const listOpen = !!query && matches.length > 0;
+  // 17 Dec: in the top layer, above the field (below when there's no room), so a drawer can't clip it.
+  const listRef = useRef<HTMLDivElement>(null);
+  useAnchoredPanel(listOpen, ref, listRef, { prefer: "above", align: "stretch" });
 
   const change = (text: string, list = picked) => onChange(text, mentionedIds(text, list));
 
@@ -98,8 +102,10 @@ export const MentionField = forwardRef<
     <>
       {listOpen && (
         <div
+          ref={listRef}
+          popover="manual"
           data-testid="mention-list"
-          className="absolute right-0 bottom-full left-0 z-20 mb-1 rounded-control border border-line bg-surface p-1 shadow-lg"
+          className="fixed z-40 m-0 rounded-control border border-line bg-surface p-1 text-ink shadow-lg"
         >
           <ul id={listId} role="listbox" aria-label="Mention someone">
             {matches.map((p, i) => (

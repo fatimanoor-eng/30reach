@@ -5,6 +5,7 @@
 // picture or bio). Files dropped, browsed or pasted are always a post.
 import { Plus } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
+import { useAnchoredPanel } from "../../../lib/anchored-panel";
 import { usePopover } from "../../../lib/usePopover";
 import type { PostKind } from "../profile-rules";
 import { pasteKeys } from "./paste";
@@ -28,6 +29,8 @@ export function AddPostTile({
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const { open, toggle, close, wrapRef, triggerRef, panelId } = usePopover();
+  const panel = useRef<HTMLUListElement>(null);
+  useAnchoredPanel(open, triggerRef, panel, { align: "center" });
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
@@ -61,9 +64,11 @@ export function AddPostTile({
         </button>
         {open && (
           <ul
+            ref={panel}
             id={panelId}
+            popover="manual"
             aria-label="Add"
-            className="absolute top-1/2 left-1/2 z-40 w-60 -translate-x-1/2 rounded-card border border-line bg-surface p-1 text-left shadow-xl"
+            className="fixed z-40 m-0 w-60 rounded-card border border-line bg-surface p-1 text-left text-ink shadow-xl"
           >
             {CHOICES.map((c) => (
               <li key={c.kind}>
