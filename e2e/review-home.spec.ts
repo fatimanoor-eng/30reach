@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { solidPng } from "./overview-fixtures";
 import {
   noSidewaysScroll,
@@ -133,6 +133,9 @@ function world() {
     inserts: [] as Row[],
     linkInserts: [] as Row[],
     uploads: [] as string[],
+    /** Overnight 1.2: deleted post ids, and the files removed from storage. */
+    deleted: [] as string[],
+    removed: [] as string[],
   };
 }
 type World = ReturnType<typeof world>;
@@ -174,6 +177,12 @@ async function setup(page: Page, w: World = world()) {
   });
   await page.route("**/rest/v1/review_posts**", (r) => {
     const req = r.request();
+    if (req.method() === "DELETE") {
+      const id = idOf(req.url())!;
+      w.deleted.push(id);
+      w.posts = w.posts.filter((p) => p.id !== id);
+      return r.fulfill({ status: 204, body: "" });
+    }
     if (req.method() !== "GET") return r.fallback();
     const id = new URL(req.url()).searchParams.get("id")?.replace("eq.", "");
     if (id) return r.fulfill(json(storedPost(w.posts.find((p) => p.id === id)!)));
@@ -195,6 +204,15 @@ async function setup(page: Page, w: World = world()) {
       return r.fulfill(json({ url: `/object/upload/sign/review-media/${path}?token=t` }));
     w.uploads.push(path);
     return r.fulfill(json({ Key: `review-media/${path}` }));
+  });
+  // A post's folder lists one file; deleting it removes that file.
+  await page.route("**/storage/v1/object/list/review-media", (r) =>
+    r.fulfill(json([{ name: "1.jpg" }])),
+  );
+  await page.route("**/storage/v1/object/review-media", (r) => {
+    if (r.request().method() === "DELETE")
+      w.removed.push(...(r.request().postDataJSON().prefixes as string[]));
+    return r.fulfill(json([]));
   });
   await page.route("**/storage/v1/object/sign/review-media**", (r) => {
     const req = r.request();
@@ -413,8 +431,11 @@ test.describe("Review links (round A)", () => {
     await expect.poll(() => w.uploads.length).toBe(1);
   });
 
-  // Round B2 (decision 6, Fatima's answer 2): a profile setup item. One platform, one part, no date.
-  test("Profile setup: a LinkedIn banner, checked and saved without a date", async ({ page }) => {
+  // Round B2 (decision 6, Fatima's answer 2) + overnight 1.1: a profile setup item holds every part of one
+  // platform's profile (banner, profile picture, bio), each optional, no date.
+  test("Profile setup: a whole LinkedIn profile, checked and saved without a date", async ({
+    page,
+  }) => {
     const w = await setup(page);
     await ready(page, "/review/holiday");
     await page.getByRole("button", { name: "Add post" }).click();
@@ -425,22 +446,31 @@ test.describe("Review links (round A)", () => {
     await expect(page).toHaveURL(/\/review\/holiday\/new\?kind=profile$/);
     await expect(page.getByRole("heading", { name: "New profile setup" })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Platform" })).toHaveValue("linkedin");
-    await expect(page.getByRole("radio", { name: "Banner" })).toBeChecked();
     await expect(page.getByText("How the page looks on LinkedIn")).toBeVisible();
     const add = page.getByRole("button", { name: "Add to review link" });
     await expect(add).toBeDisabled();
-    await expect(page.getByTestId("save-reason")).toContainText("Add the banner");
+    await expect(page.getByTestId("save-reason")).toContainText("Add at least one part");
     await expect(page.getByText("Goes live", { exact: true })).toBeVisible();
     await expect(page.getByText("When the client approves")).toBeVisible();
 
     await page
-      .getByTestId("review-file-input")
+      .getByTestId("profile-file-banner")
       .setInputFiles([
         { name: "b.png", mimeType: "image/png", buffer: solidPng(1128, 191, [40, 60, 90]) },
       ]);
-    await expect(page.getByTestId("profile-checks")).toContainText("Banner fits 1128 × 191");
-    await expect(page.getByTestId("new-part")).toBeVisible();
-    await expect.poll(() => w.uploads.length).toBe(1);
+    await page
+      .getByTestId("profile-file-avatar")
+      .setInputFiles([
+        { name: "a.png", mimeType: "image/png", buffer: solidPng(400, 400, [200, 90, 60]) },
+      ]);
+    await page.getByLabel("Bio", { exact: true }).fill("Physician-led weight care, online.");
+    const checks = page.getByTestId("profile-checks");
+    await expect(checks).toContainText("Banner fits 1128 × 191");
+    await expect(checks).toContainText("Profile picture is square");
+    await expect(checks).toContainText("Bio fits (34 of 120)");
+    // All three parts show on the page at once.
+    await expect(page.getByTestId("new-part")).toHaveCount(3);
+    await expect.poll(() => w.uploads.length).toBe(2);
     await expect(add).toBeEnabled();
     await noSidewaysScroll(page);
     if (isPhone(page)) await tapTargetsOk(page);
@@ -454,31 +484,34 @@ test.describe("Review links (round A)", () => {
     await expect(page.getByText("Added to Holiday Stories")).toBeVisible();
     expect(w.inserts[0]).toMatchObject({
       kind: "profile",
-      profile_part: "banner",
+      caption: "Physician-led weight care, online.",
       goes_live_at: null,
       review_link_id: "holiday",
       status: "in_review",
       platforms: ["linkedin"],
       formats: { linkedin: "profile" },
     });
-    expect(w.inserts[0].media as unknown[]).toHaveLength(1);
+    expect((w.inserts[0].media as { part: string }[]).map((m) => m.part)).toEqual([
+      "banner",
+      "avatar",
+    ]);
     await expect(page).toHaveURL(new RegExp(`/review/holiday/${w.inserts[0].id}$`));
     await expect(page.getByRole("heading", { name: "Edit profile setup" })).toBeVisible();
 
     // On the link's page it says "Profile setup · LinkedIn" where a post says its date.
     await page.getByRole("link", { name: "Holiday Stories" }).first().click();
     await expect(page.getByText("Profile setup · LinkedIn").first()).toBeVisible();
-    await expect(page.getByText("LinkedIn banner").first()).toBeVisible();
+    await expect(page.getByText("LinkedIn profile").first()).toBeVisible();
   });
 
-  test("Profile setup: a TikTok bio over 80 characters can't be saved", async ({ page }) => {
+  test("Profile setup: TikTok has no banner, and a bio over 80 characters can't be saved", async ({
+    page,
+  }) => {
     const w = await setup(page);
     await ready(page, "/review/holiday/new?kind=profile");
     await page.getByRole("combobox", { name: "Platform" }).selectOption("tiktok");
-    // TikTok has no banner: the part moves to the profile picture.
-    await expect(page.getByRole("radio", { name: "Banner" })).toHaveCount(0);
-    await expect(page.getByRole("radio", { name: "Profile picture" })).toBeChecked();
-    await page.getByRole("radio", { name: "Bio" }).click();
+    await expect(page.getByTestId("profile-file-banner")).toHaveCount(0);
+    await expect(page.getByTestId("profile-file-avatar")).toHaveCount(1);
     const bio = page.getByLabel("Bio", { exact: true });
     await bio.fill("a".repeat(81));
     await expect(page.getByTestId("save-reason")).toContainText(
@@ -492,12 +525,81 @@ test.describe("Review links (round A)", () => {
     await expect(page.getByText("Draft saved")).toBeVisible();
     expect(w.inserts[0]).toMatchObject({
       kind: "profile",
-      profile_part: "bio",
       caption: "Physician-led weight care, online.",
       media: [],
       goes_live_at: null,
       platforms: ["tiktok"],
     });
+  });
+
+  // Overnight 1.2: Delete from a card's ⋯ menu and from the editor; our confirm, files removed too.
+  test("Delete a post from its card, and one from the editor", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/week-4");
+    const card = (title: string) => page.getByRole("article").filter({ hasText: title });
+    await card("Your first weeks")
+      .getByRole("button", { name: /^More for/ })
+      .click();
+    await page.getByRole("button", { name: "Delete post" }).click();
+    const confirm = page.getByRole("dialog", { name: /^Delete “Your first weeks/ });
+    await expect(confirm).toContainText("The client stops seeing it on the link.");
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(confirm).toHaveScreenshot("review-delete-confirm.png");
+    await confirm.getByRole("button", { name: "Delete post" }).click();
+    await expect(page.getByText("Post deleted")).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(3);
+    expect(w.deleted).toEqual(["p-4"]);
+    expect(w.removed).toEqual([`${CLIENT}/p-4/1.jpg`]);
+
+    // In the editor: the header's ⋯ menu; back to the link once it's gone.
+    await page.getByRole("link", { name: "Our Best Us, not a new us" }).click();
+    await expect(page.getByRole("heading", { name: "Edit post" })).toBeVisible();
+    await page.getByRole("button", { name: "More for this post" }).click();
+    await page.getByRole("button", { name: "Delete post" }).click();
+    await page
+      .getByRole("dialog", { name: /^Delete “Our Best Us/ })
+      .getByRole("button", { name: "Delete post" })
+      .click();
+    await expect(page).toHaveURL(/\/review\/week-4$/);
+    await expect(page.getByRole("article")).toHaveCount(2);
+    expect(w.deleted).toEqual(["p-4", "p-3"]);
+  });
+
+  // Overnight 1.2: leaving with unsaved changes asks Save / Discard / Keep editing, by any way out.
+  test("Leaving with unsaved changes: Keep editing, Save, Discard", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review/week-4/p-3");
+    const caption = page.getByLabel("Caption");
+    await caption.fill("Our Best Us. Edited.");
+    await page.getByRole("link", { name: "Week 4" }).first().click();
+    const leave = page.getByRole("dialog", { name: "Save your changes?" });
+    await expect(leave).toBeVisible();
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(leave).toHaveScreenshot("review-leave.png");
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave).toBeHidden();
+    await expect(caption).toHaveValue("Our Best Us. Edited.");
+
+    // Save: it saves as it was (in review) and goes on to the link.
+    await page.getByRole("link", { name: "Week 4" }).first().click();
+    await leave.getByRole("button", { name: "Save changes" }).click();
+    await expect(page).toHaveURL(/\/review\/week-4$/);
+    expect(w.inserts.at(-1)).toMatchObject({
+      id: "p-3",
+      caption: "Our Best Us. Edited.",
+      status: "in_review",
+    });
+
+    // The browser's Back is caught too; Discard goes back without saving.
+    await page.getByRole("link", { name: "Your first weeks" }).click();
+    await expect(page.getByRole("heading", { name: "Edit post" })).toBeVisible();
+    await page.getByLabel("Caption").fill("Not this");
+    const saves = w.inserts.length;
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(/\/review\/week-4$/);
+    expect(w.inserts.length).toBe(saves);
   });
 
   test("New link opens it, with the last reviewer's name", async ({ page }) => {
@@ -511,6 +613,69 @@ test.describe("Review links (round A)", () => {
     expect(w.linkInserts[0]).toMatchObject({ name: "Week 5", reviewer_name: "Doug" });
     await expect(page.getByText("0 posts · Not opened yet")).toBeVisible();
     await expect(page.getByRole("button", { name: "Add post" })).toBeVisible();
+  });
+
+  test("Overnight 1.4: a link with nothing to send, a failed upload, offline", async ({ page }) => {
+    const w = await setup(page);
+    await ready(page, "/review");
+    await page.getByRole("button", { name: "New link" }).click();
+    const dialog = page.getByRole("dialog", { name: "New review link" });
+    await dialog.getByLabel("Name").fill("Week 5");
+    await dialog.getByRole("button", { name: "Make link" }).click();
+
+    // Nothing in it: Blip says what to do, and Send to client waits.
+    const strip = page.getByTestId("not-sent");
+    await expect(strip).toContainText("Nothing to send yet");
+    await expect(strip).toContainText("preview them as Doug and send the link");
+    await expect(page.getByRole("button", { name: "Send to client" })).toBeDisabled();
+    await noSidewaysScroll(page);
+    if (isPhone(page)) await tapTargetsOk(page);
+    await expect(page).toHaveScreenshot("review-link-empty.png");
+
+    // A file that doesn't upload says why, in words, and the post can't be added until it's removed.
+    await page.getByRole("button", { name: "Add post" }).click();
+    await page.getByRole("list", { name: "Add" }).getByRole("button", { name: /^Post/ }).click();
+    await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
+    const failing = (r: Route) =>
+      r.request().method() === "PUT" ? r.fulfill(json({ error: "boom" }, 500)) : r.fallback();
+    await page.route("**/storage/v1/object/upload/sign/review-media/**", failing);
+    const photo = {
+      name: "photo.png",
+      mimeType: "image/png",
+      buffer: solidPng(80, 100, [200, 120, 80]),
+    };
+    await page.getByTestId("review-file-input").setInputFiles(photo);
+    const failed = page.getByTestId("upload-failed");
+    await expect(failed).toHaveText(
+      "1 file didn’t upload: The upload didn’t finish. Try again. Remove it and add it again.",
+    );
+    await expect(page.getByText("Didn’t upload", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add to review link" })).toBeDisabled();
+    await expect(page.getByText("Remove the files that didn’t upload").first()).toBeAttached();
+    await page
+      .getByRole("button", { name: /^Remove / })
+      .first()
+      .click();
+    await expect(failed).toHaveCount(0);
+    expect(w.uploads).toEqual([]);
+    // Added again once the connection is back: it uploads.
+    await page.unroute("**/storage/v1/object/upload/sign/review-media/**", failing);
+    await page.getByTestId("review-file-input").setInputFiles(photo);
+    await expect(page.getByTestId("review-thumb")).toHaveCount(1);
+    await expect(page.getByRole("progressbar")).toHaveCount(0);
+    expect(w.uploads).toHaveLength(1);
+
+    // Offline: the save says so, and nothing on screen is lost; back online it saves.
+    await page.getByLabel("Main caption").fill("Small steps count.");
+    await page.context().setOffline(true);
+    await page.getByRole("button", { name: "Save draft" }).click();
+
+    await expect(page.getByText(/You’re offline\. Nothing on screen is lost/)).toBeVisible();
+    await expect(page.getByLabel("Main caption")).toHaveValue("Small steps count.");
+    await page.context().setOffline(false);
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByText("Draft saved")).toBeVisible();
+    expect(w.inserts.at(-1)).toMatchObject({ caption: "Small steps count.", status: "draft" });
   });
 
   test("no links yet", async ({ page }) => {

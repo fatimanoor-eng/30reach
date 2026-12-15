@@ -31,7 +31,8 @@ import { pollFooter } from "../review-formats";
 import { CAPTION_LIMIT, goesLiveLabel, splitAtLimit, xGrid } from "../review-rules";
 import { XIcon } from "../../../components/icons/BrandIcons";
 import { LinkCard, PollBox } from "./formats";
-import { NavBar, NavTab, NO_CAPTION, Rich, ThisPost } from "./parts";
+import { useProfileGrid } from "../grid-context";
+import { GridPosts, NavBar, NavTab, NO_CAPTION, Rich, ThisPost } from "./parts";
 import { Bio, Cover, Stat } from "./profile";
 import { singleAspect } from "./shape";
 import type { ViewProps } from "./types";
@@ -271,6 +272,7 @@ export function XPost({
 /** The profile: cover, picture, Follow, name, bio, website; Posts with this post pinned and outlined. */
 export function XProfile({ caption, media, format, poll, link }: ViewProps) {
   const who = useIdentity("x");
+  const followers = useProfileGrid()?.followers;
   const text = caption.trim();
   return (
     <PhoneFrame label="X profile" bottom={<XNav />}>
@@ -309,7 +311,7 @@ export function XProfile({ caption, media, format, poll, link }: ViewProps) {
           </span>
           <span aria-hidden="true" className="flex gap-4 text-muted">
             <Stat inline label="Following" />
-            <Stat inline label="Followers" />
+            <Stat inline label="Followers" value={followers} />
           </span>
         </div>
         <div
@@ -324,27 +326,29 @@ export function XProfile({ caption, media, format, poll, link }: ViewProps) {
           <span className="pt-1">Highlights</span>
           <span className="pt-1">Media</span>
         </div>
-        <ThisPost>
-          <p className="flex items-center gap-1.5 pt-2 pl-10 text-phone-sm font-semibold text-muted">
-            <Pin size={11} aria-hidden="true" /> Pinned
-          </p>
-          <div className="-mt-2">
-            <XRow who={who}>
-              <XText text={text} big={false} />
-              {format === "poll" ? (
-                poll && (
-                  <PollBox poll={poll} question={text} footer={pollFooter("x", poll)} style="x" />
-                )
-              ) : format === "link" ? (
-                <div className="mt-2">
-                  <LinkCard link={link} style="x" />
-                </div>
-              ) : (
-                <XMedia media={media} />
-              )}
-            </XRow>
-          </div>
-        </ThisPost>
+        <GridPosts who={who}>
+          <ThisPost>
+            <p className="flex items-center gap-1.5 pt-2 pl-10 text-phone-sm font-semibold text-muted">
+              <Pin size={11} aria-hidden="true" /> Pinned
+            </p>
+            <div className="-mt-2">
+              <XRow who={who}>
+                <XText text={text} big={false} />
+                {format === "poll" ? (
+                  poll && (
+                    <PollBox poll={poll} question={text} footer={pollFooter("x", poll)} style="x" />
+                  )
+                ) : format === "link" ? (
+                  <div className="mt-2">
+                    <LinkCard link={link} style="x" />
+                  </div>
+                ) : (
+                  <XMedia media={media} />
+                )}
+              </XRow>
+            </div>
+          </ThisPost>
+        </GridPosts>
       </NoPins>
     </PhoneFrame>
   );

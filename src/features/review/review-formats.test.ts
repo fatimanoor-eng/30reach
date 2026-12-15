@@ -8,6 +8,7 @@ import {
   formatReason,
   mainCaptionPlatforms,
   normalizePlatforms,
+  platformsAfterAdd,
   normalizeUrl,
   overLimitPer,
   pickView,
@@ -117,6 +118,14 @@ describe("which platforms can take the post", () => {
       "linkedin",
     ]);
     expect(platformBlocked("x", PDF)).toMatch(/LinkedIn only/);
+  });
+  it("platformsAfterAdd: a PDF on an Instagram post ticks LinkedIn instead", () => {
+    expect(platformsAfterAdd(["instagram"], PDF)).toEqual(["linkedin"]);
+    expect(platformsAfterAdd(["instagram", "facebook"], PDF)).toEqual(["linkedin"]);
+  });
+  it("platformsAfterAdd: ticks stay when one of them can take it", () => {
+    expect(platformsAfterAdd(["instagram", "linkedin"], PDF)).toEqual(["instagram", "linkedin"]);
+    expect(platformsAfterAdd(["instagram"], images(2))).toEqual(["instagram"]);
   });
 });
 

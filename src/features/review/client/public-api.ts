@@ -4,9 +4,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { callFunction } from "../../../lib/pulls/api";
+import type { GridData } from "../../../../supabase/functions/_shared/profile-grid";
 import type { VersionStatus } from "../../../../supabase/functions/_shared/review-versions";
 import type { PreviewMedia } from "../identity";
-import type { PostKind, ProfilePart } from "../profile-rules";
+import type { PostKind } from "../profile-rules";
 import type { Captions, Formats, LinkCard, Poll } from "../review-formats";
 import type { ReviewPlatform } from "../review-rules";
 import type { ClientStatus } from "../review-share";
@@ -67,9 +68,8 @@ export type PublicPost = {
   decided_by_name: string | null;
   decided_at: string | null;
   changed_after_approval: boolean;
-  /** Round B2: a post, or a profile setup item (one platform, one part). */
+  /** Round B2: a post, or a profile setup item (one platform; overnight 1.1: every part, images tagged with `part`). */
   kind?: PostKind;
-  profile_part?: ProfilePart | null;
   versions: PublicVersion[];
   comments: PublicComment[];
 };
@@ -88,6 +88,8 @@ export type PublicReview = {
     bio?: string | null;
   };
   posts: PublicPost[];
+  /** Overnight 1.3: the team's Preview as client before the link is sent: nothing on it is saved. */
+  preview?: "draft";
 };
 
 /** Round E (23i): what an ended link still says about itself (nothing for a token that never existed). */
@@ -128,7 +130,12 @@ const tidy = (c: PublicComment): PublicComment => ({
   current: c.current ?? true,
 });
 
+const OFFLINE = "You’re offline. Nothing on screen is lost: try again once you’re back online.";
+
 async function call<T>(body: Record<string, unknown>): Promise<T> {
+  // Overnight 1.4: offline, say so at once instead of waiting on the request.
+  if (typeof navigator !== "undefined" && navigator.onLine === false)
+    throw new PublicError(OFFLINE);
   const res = await callFunction<T>("review-public", body);
   if (res.ok) return res.data;
   const answer = res.data as {
@@ -194,6 +201,27 @@ export function usePublicReview(
   });
 }
 
+/**
+ * Round F: one platform's real profile grid (the client's own pulled posts, approved Review posts, followers), loaded
+ * when a profile screen first shows. Loaded again with the page (signed URLs last an hour). A failure leaves the
+ * grid with this link's posts and grey tiles; it never blocks the review.
+ */
+export function usePublicGrid(
+  token: string,
+  platform: ReviewPlatform,
+  { preview = false, enabled = true }: { preview?: boolean; enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: [...publicKey(token), "profile", platform],
+    enabled,
+    staleTime: REFRESH_MS,
+    refetchInterval: REFRESH_MS,
+    retry: false,
+    queryFn: () =>
+      call<GridData>({ action: "profile", token, platform, ...(preview ? { preview: true } : {}) }),
+  });
+}
+
 /** Where a note is: a pin, or a box from it (Round C). */
 export type Spot = PinSpot | null;
 
@@ -218,9 +246,23 @@ const pinFields = (spot: Spot, view: NoteView | null) => ({
   ...(view ? { view } : {}),
 });
 
+/** Overnight 1.3: in the team's draft preview, notes and decisions aren't sent (the link isn't with the client). */
+export const DRAFT_PREVIEW_MESSAGE =
+  "This is a preview. Notes and decisions start once the link is sent.";
+function useNotDraft(token: string) {
+  const queryClient = useQueryClient();
+  return () => {
+    if (queryClient.getQueryData<PublicReview>(publicKey(token))?.preview === "draft")
+      throw new PublicError(DRAFT_PREVIEW_MESSAGE);
+  };
+}
+
 export function useComment(token: string) {
   const patch = usePatchPost(token);
+  const notDraft = useNotDraft(token);
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (v: {
       postId: string;
       name: string;
@@ -232,6 +274,7 @@ export function useComment(token: string) {
       view: NoteView | null;
       website: string;
     }) => {
+      notDraft();
       const res = await call<{ comment: PublicComment | null }>({
         action: "comment",
         token,
@@ -257,7 +300,10 @@ export function useComment(token: string) {
 export function useDecide(token: string) {
   const patch = usePatchPost(token);
   const queryClient = useQueryClient();
+  const notDraft = useNotDraft(token);
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (v: {
       post: PublicPost;
       name: string;
@@ -268,6 +314,7 @@ export function useDecide(token: string) {
       view: NoteView | null;
       website: string;
     }) => {
+      notDraft();
       const seen = Object.fromEntries(v.post.versions.map((x) => [x.platform, x.updated_at]));
       const res = await call<{
         post: Pick<

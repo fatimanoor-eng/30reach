@@ -167,6 +167,10 @@ export async function stubSupabase(
     ),
   );
   await page.route("**/rest/v1/pull_tasks**", (route) => route.fulfill(ok([])));
+  // Round F: the Review profile grid reads approved versions; none unless a spec serves them.
+  await page.route("**/rest/v1/review_versions**", (route) =>
+    route.request().method() === "GET" ? route.fulfill(ok([])) : route.fallback(),
+  );
   // No posts unless a spec serves them: never let a dashboard query reach the real project (it answered
   // 401 at an unpredictable speed and delayed "Pull complete" past its timeout).
   await page.route("**/rest/v1/posts**", (route) => route.fulfill(ok([])));
@@ -467,7 +471,6 @@ export function storedPost(row: Row): Row {
   };
   return {
     kind: "post",
-    profile_part: null,
     ...post,
     // Round C: a post in review was sent (the client sees it) unless the fixture says otherwise.
     sent_at:

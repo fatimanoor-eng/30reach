@@ -1,14 +1,23 @@
-// Review v2, Round B2 (14 Dec 2026, Figma 23e; decision 6 and Fatima's answer 2): profile setup items. One
-// platform, one part: Instagram and TikTok take a profile picture or a bio; Facebook (cover photo), X (header) and
-// LinkedIn (banner) also take a banner. A banner or profile picture is one image (the post's main media), a bio is
-// text (the main caption). No goes-live date: it goes live when the client approves.
-// The database checks the same rules (20261227180000_review_profile.sql).
-import { firstLine, REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
+// Review v2, Round B2 (14 Dec 2026, Figma 23e; decision 6 and Fatima's answer 2): profile setup items.
+// Overnight 1.1 (15 Dec 2026): one item holds the whole profile of one platform, every part at once: Instagram and
+// TikTok a profile picture and a bio; Facebook (cover photo), X (header) and LinkedIn (banner) also a banner. The
+// banner and profile picture are images in the main media, each tagged with its `part`; the bio is the main caption.
+// A part left empty stays as it is on the platform; at least one is needed. The client approves the profile as a
+// whole. No goes-live date: it goes live when the client approves.
+// The database checks the same rules (20261227220000_review_profile_parts.sql).
+import {
+  firstLine,
+  REVIEW_PLATFORM_NAME,
+  type ReviewMedia,
+  type ReviewPlatform,
+} from "./review-rules";
 
 export type ProfilePart = "banner" | "avatar" | "bio";
+/** The parts that are images (tagged on the media). */
+export type ProfileImagePart = Exclude<ProfilePart, "bio">;
 export type PostKind = "post" | "profile";
 
-/** The parts each platform takes, in the order the picker shows them. */
+/** The parts each platform takes, in the order the editor shows them. */
 export const PROFILE_PARTS: Record<ReviewPlatform, readonly ProfilePart[]> = {
   instagram: ["avatar", "bio"],
   tiktok: ["avatar", "bio"],
@@ -16,6 +25,28 @@ export const PROFILE_PARTS: Record<ReviewPlatform, readonly ProfilePart[]> = {
   x: ["banner", "avatar", "bio"],
   linkedin: ["banner", "avatar", "bio"],
 };
+
+/** Does the platform show a banner (cover photo, header)? */
+export const hasBanner = (platform: ReviewPlatform) => PROFILE_PARTS[platform].includes("banner");
+
+/** A profile item's image for one part (null: that part isn't changing). */
+export function partImage<T extends Pick<ReviewMedia, "part">>(
+  media: readonly T[],
+  part: ProfileImagePart,
+): T | null {
+  return media.find((m) => m.part === part) ?? null;
+}
+
+/** The parts a profile item changes, in the platform's order: images by their tag, the bio when it has text. */
+export function partsIn(
+  platform: ReviewPlatform,
+  media: readonly Pick<ReviewMedia, "part">[],
+  bio: string,
+): ProfilePart[] {
+  return PROFILE_PARTS[platform].filter((p) =>
+    p === "bio" ? !!bio.trim() : media.some((m) => m.part === p),
+  );
+}
 
 /** What each platform calls the wide image at the top of the page. */
 const BANNER_NAME: Partial<Record<ReviewPlatform, string>> = {
@@ -37,10 +68,6 @@ export function partName(platform: ReviewPlatform, part: ProfilePart): string {
   return BANNER_NAME[platform] ?? "banner";
 }
 
-/** The part a platform keeps when it's picked: the same one if it takes it, else its first. */
-export const partFor = (platform: ReviewPlatform, part: ProfilePart): ProfilePart =>
-  PROFILE_PARTS[platform].includes(part) ? part : PROFILE_PARTS[platform][0];
-
 /**
  * Bio limits (characters): Instagram 150, TikTok 80, X 160, Facebook Page bio 101, LinkedIn tagline 120. The
  * platform refuses a longer one, so saving is blocked over it.
@@ -60,85 +87,103 @@ export const BANNER_RATIO: Partial<Record<ReviewPlatform, { ratio: number; label
   linkedin: { ratio: 1128 / 191, label: "1128 × 191" },
 };
 
-/** The item's title when the team left it empty: "LinkedIn banner", "Instagram profile picture". */
-export function profileTitle(platform: ReviewPlatform | undefined, part: ProfilePart | null) {
-  if (!platform || !part) return "Profile setup";
-  return `${REVIEW_PLATFORM_NAME[platform]} ${partName(platform, part)}`;
+/** The item's title when the team left it empty: "LinkedIn profile". */
+export function profileTitle(platform: ReviewPlatform | undefined) {
+  if (!platform) return "Profile setup";
+  return `${REVIEW_PLATFORM_NAME[platform]} profile`;
 }
 
 /** "Profile setup · LinkedIn" (the line where a post shows its date). */
 export const profileLine = (platform: ReviewPlatform | undefined) =>
   platform ? `Profile setup · ${REVIEW_PLATFORM_NAME[platform]}` : "Profile setup";
 
-/** Any post or profile item's title: its own, else (profile) "LinkedIn banner", else the caption's first line. */
+/** "Banner, profile picture and bio" (what a profile item changes; "" when nothing yet). */
+export function partsLine(platform: ReviewPlatform, parts: readonly ProfilePart[]): string {
+  const names = parts.map((p) => partName(platform, p));
+  if (!names.length) return "";
+  const text =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+/** Any post or profile item's title: its own, else (profile) "LinkedIn profile", else the caption's first line. */
 export function itemTitle(post: {
   title: string | null;
   caption: string;
   kind?: PostKind;
-  profile_part?: ProfilePart | null;
   platforms?: readonly ReviewPlatform[];
 }): string {
   const own = post.title?.trim();
   if (own) return own;
-  if (post.kind === "profile") return profileTitle(post.platforms?.[0], post.profile_part ?? null);
+  if (post.kind === "profile") return profileTitle(post.platforms?.[0]);
   return firstLine(post.caption, 60);
 }
 
 export type ProfileCheck = { ok: boolean; text: string };
 
+type CheckImage = { type: string; width: number | null; height: number | null };
+
 /**
- * What saving needs (blockers) and how the part will look (checks), for the editor:
- * - a banner or profile picture needs one image; a bio needs text, within the platform's limit;
+ * What saving needs (blockers) and how the parts will look (checks), for the editor:
+ * - at least one part; a bio within the platform's limit; each image a photo;
  * - checks: a banner close to the platform's shape, a square profile picture, the bio's length.
  */
 export function profileChecks(input: {
   platform: ReviewPlatform;
-  part: ProfilePart;
   bio: string;
-  image: { type: string; width: number | null; height: number | null } | null;
+  banner: CheckImage | null;
+  avatar: CheckImage | null;
 }): { blockers: string[]; checks: ProfileCheck[] } {
-  const { platform, part, bio, image } = input;
+  const { platform, bio } = input;
+  const banner = hasBanner(platform) ? input.banner : null;
   const name = REVIEW_PLATFORM_NAME[platform];
   const blockers: string[] = [];
   const checks: ProfileCheck[] = [];
-  if (part === "bio") {
-    const length = Array.from(bio.trim()).length;
-    const limit = BIO_LIMIT[platform];
-    if (!length) blockers.push("Write the bio.");
-    else if (length > limit)
-      blockers.push(`${name} bios take up to ${limit} characters. This one has ${length}.`);
-    else checks.push({ ok: true, text: `Bio fits (${length} of ${limit})` });
-    return { blockers, checks };
-  }
-  const what = partName(platform, part);
-  if (!image) {
-    blockers.push(`Add the ${what}: one image.`);
-    return { blockers, checks };
-  }
-  if (image.type !== "image") {
-    blockers.push(`The ${what} is one image (not a video or PDF).`);
-    return { blockers, checks };
-  }
-  if (!image.width || !image.height) return { blockers, checks };
-  const shape = image.width / image.height;
-  if (part === "avatar") {
-    const square = Math.abs(shape - 1) <= 0.05;
-    checks.push(
-      square
-        ? { ok: true, text: "Profile picture is square" }
-        : { ok: false, text: "Not square: the sides are cut off in the circle" },
+  const length = Array.from(bio.trim()).length;
+  const limit = BIO_LIMIT[platform];
+  if (!length && !banner && !input.avatar)
+    blockers.push(
+      hasBanner(platform)
+        ? `Add at least one part: the ${partName(platform, "banner")}, profile picture or bio.`
+        : "Add at least one part: the profile picture or bio.",
     );
-  } else {
-    const want = BANNER_RATIO[platform];
-    if (want) {
-      const fits = Math.abs(shape / want.ratio - 1) <= 0.1;
+  for (const [part, image] of [
+    ["banner", banner],
+    ["avatar", input.avatar],
+  ] as const) {
+    if (!image) continue;
+    const what = partName(platform, part);
+    if (image.type !== "image") {
+      blockers.push(`The ${what} is one image (not a video or PDF).`);
+      continue;
+    }
+    if (!image.width || !image.height) continue;
+    const shape = image.width / image.height;
+    if (part === "avatar") {
+      const square = Math.abs(shape - 1) <= 0.05;
       checks.push(
-        fits
-          ? { ok: true, text: `${partLabel(platform, part)} fits ${want.label}` }
-          : { ok: false, text: `${name} crops it to ${want.label}` },
+        square
+          ? { ok: true, text: "Profile picture is square" }
+          : {
+              ok: false,
+              text: "Profile picture isn’t square: the sides are cut off in the circle",
+            },
       );
+    } else {
+      const want = BANNER_RATIO[platform];
+      if (want) {
+        const fits = Math.abs(shape / want.ratio - 1) <= 0.1;
+        checks.push(
+          fits
+            ? { ok: true, text: `${partLabel(platform, part)} fits ${want.label}` }
+            : { ok: false, text: `${name} crops the ${what} to ${want.label}` },
+        );
+      }
     }
   }
+  if (length > limit)
+    blockers.push(`${name} bios take up to ${limit} characters. This one has ${length}.`);
+  else if (length) checks.push({ ok: true, text: `Bio fits (${length} of ${limit})` });
   return { blockers, checks };
 }
 

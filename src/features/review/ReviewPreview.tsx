@@ -8,6 +8,7 @@
 // Round D (15 Dec 2026): the phone kits; a Profile view on every platform. The team's pins and boxes are on the phone
 // (the view on screen is saved with the note), and the new note's box opens under it. Drawing needs the saved media:
 // until changes are saved the phone says so instead.
+import { GridSwitch } from "./GridSwitch";
 import { CircleAlert, CircleCheck, CircleDashed } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { VersionStatus } from "../../../supabase/functions/_shared/review-versions";
@@ -61,7 +62,6 @@ export function ReviewPreview({
   captions,
   media,
   own = {},
-  others,
   goesLiveAt,
   poll,
   thread,
@@ -80,7 +80,6 @@ export function ReviewPreview({
   /** The main media; a version in `own` shows its own. */
   media: PreviewMedia[];
   own?: OwnMedia<PreviewMedia>;
-  others: PreviewMedia[];
   goesLiveAt: string | null;
   poll: Poll | null;
   thread: PreviewThreadPart[];
@@ -176,6 +175,7 @@ export function ReviewPreview({
       </div>
 
       <div className="flex flex-col gap-3 rounded-card bg-soft px-4 py-6 md:px-8 md:py-8">
+        {platform && view === "profile" && <GridSwitch />}
         {platform ? (
           <PinLayerContext.Provider value={layer}>
             <PlatformView
@@ -184,7 +184,6 @@ export function ReviewPreview({
               format={format}
               caption={captionFor(platform, caption, captions)}
               media={shown}
-              others={others}
               goesLiveAt={goesLiveAt}
               poll={poll}
               thread={thread}

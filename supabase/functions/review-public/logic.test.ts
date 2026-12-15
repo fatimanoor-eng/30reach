@@ -36,6 +36,27 @@ describe("review-public requests", () => {
       });
   });
 
+  it("Round F: profile needs a token and one of the five platforms", () => {
+    expect(parseRequest({ action: "profile", token: TOKEN, platform: "tiktok" })).toEqual({
+      action: "profile",
+      token: TOKEN,
+      platform: "tiktok",
+      preview: false,
+    });
+    expect(
+      parseRequest({ action: "profile", token: TOKEN, platform: "x", preview: true }),
+    ).toMatchObject({ preview: true });
+    for (const platform of [undefined, "", "youtube", "all", 3])
+      expect(parseRequest({ action: "profile", token: TOKEN, platform })).toEqual({
+        error: "bad_request",
+        field: "platform",
+      });
+    expect(parseRequest({ action: "profile", token: "bad", platform: "x" })).toEqual({
+      error: "bad_request",
+      field: "token",
+    });
+  });
+
   it("reads the opened mark, the name and the preview flag on load", () => {
     expect(
       parseRequest({ action: "load", token: TOKEN, opened: true, name: "  Doug ", preview: true }),

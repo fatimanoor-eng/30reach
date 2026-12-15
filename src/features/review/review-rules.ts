@@ -122,6 +122,8 @@ export type ReviewMedia = {
   height: number | null;
   /** PDFs: the page count (read with pdf.js when it's added). */
   pages?: number | null;
+  /** Profile setup items (overnight 1.1): which part of the profile this image is. */
+  part?: "banner" | "avatar";
 };
 
 /** Instagram carousels hold 20 (since 2024); X shows 4 (its check suggests a thread). */
@@ -276,20 +278,6 @@ export function xGrid(n: number): { col: string; row: string }[] {
       { col: "span 1", row: "span 1" },
     ];
   return Array.from({ length: 4 }, () => ({ col: "span 1", row: "span 1" }));
-}
-
-/** Profile grid (22e): this post, then the link's other posts, then grey placeholders, to fill `size`. */
-export function gridTiles<T>(
-  current: T,
-  others: readonly T[],
-  size = 12,
-): ({ kind: "current"; item: T } | { kind: "other"; item: T } | { kind: "empty" })[] {
-  const tiles: ({ kind: "current"; item: T } | { kind: "other"; item: T } | { kind: "empty" })[] = [
-    { kind: "current", item: current },
-    ...others.slice(0, size - 1).map((item) => ({ kind: "other" as const, item })),
-  ];
-  while (tiles.length < size) tiles.push({ kind: "empty" });
-  return tiles;
 }
 
 // ───────────────────────────────────────────── Goes live (Eastern Time)

@@ -8,7 +8,6 @@ import {
   feedCut,
   firstLine,
   goesLiveLabel,
-  gridTiles,
   isoToEt,
   JPEG_QUALITY,
   MAX_IMAGE_SIDE,
@@ -163,17 +162,6 @@ describe("layouts", () => {
     expect(xGrid(1)).toHaveLength(1);
     expect(xGrid(3)[0].row).toBe("span 2");
     expect(xGrid(7)).toHaveLength(4);
-  });
-  it("fills the profile grid", () => {
-    const tiles = gridTiles("me", ["a", "b"], 6);
-    expect(tiles.map((t) => t.kind)).toEqual([
-      "current",
-      "other",
-      "other",
-      "empty",
-      "empty",
-      "empty",
-    ]);
   });
 });
 

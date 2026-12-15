@@ -15,12 +15,13 @@ import { PageHeader } from "../../../app/PageHeader";
 import { BackLink } from "../../../components/BackLink";
 import { Button } from "../../../components/Button";
 import { Card } from "../../../components/Card";
+import { BlipIdle } from "../../../components/blip/BlipPoses";
 import { EmptyState } from "../../../components/EmptyState";
 import { LoadError } from "../../../components/LoadError";
 import { SkeletonCard } from "../../../components/Skeleton";
 import { useToast } from "../../../components/toast-context";
 import { useClientPath } from "../../../lib/useClient";
-import { reviewUrl, useSendUpdate } from "../review-api";
+import { type ReviewPost, reviewUrl, useSendUpdate } from "../review-api";
 import { RoundPill } from "../RoundPill";
 import { currentRound, internalState, notSentYet } from "../round-rules";
 import { AddPostTile } from "./AddPostTile";
@@ -36,6 +37,7 @@ import {
   unseenNotesOn,
   waitingChip,
 } from "./link-summary";
+import { DeletePostDialog } from "../DeletePostDialog";
 import { LinkPostCard, type RoundState } from "./LinkPostCard";
 import { LinkSettingsMenu } from "./LinkSettingsMenu";
 import { Chip, LinkStatusPill, ProgressBar } from "./parts";
@@ -58,6 +60,7 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
   const toast = useToast();
   const sendUpdate = useSendUpdate(data.clientId);
   const [sending, setSending] = useState<"first" | "again" | null>(null);
+  const [deleting, setDeleting] = useState<ReviewPost | null>(null);
 
   const row = drafts ? null : (data.rows.find((r) => r.link.id === linkId) ?? null);
   const link = row?.link ?? null;
@@ -127,6 +130,7 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
   const ids = new Set(posts.map((x) => x.id));
   const linkNotes = comments.filter((c) => ids.has(c.post_id));
   const unsent = posts.filter((x) => notSentYet(x, round));
+  const inReview = posts.some((x) => x.status === "in_review");
   const reviewer = link?.reviewer_name ?? null;
   const roundState = (post: (typeof posts)[number]): RoundState | null => {
     if (!link || post.status !== "in_review") return null;
@@ -197,7 +201,9 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
               {internal ? (
                 <Button
                   icon={<Send size={16} aria-hidden="true" />}
-                  disabled={ended}
+                  // Overnight 1.4: nothing in review, nothing to send (the strip below says what to do).
+                  disabled={ended || !inReview}
+                  aria-describedby={inReview ? undefined : "not-sent-hint"}
                   onClick={() => setSending("first")}
                   aria-label="Send to client"
                 >
@@ -223,7 +229,21 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
           data-testid="not-sent"
           className="mb-5 rounded-card border border-line bg-surface p-4 md:mb-6 md:px-5"
         >
-          <p className="text-body font-medium">{`Not sent to ${reviewer ?? "the client"} yet`}</p>
+          {inReview ? (
+            <p className="text-body font-medium">{`Not sent to ${reviewer ?? "the client"} yet`}</p>
+          ) : (
+            <div className="flex items-center gap-3">
+              <BlipIdle still className="h-auto w-9 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-body font-medium">Nothing to send yet</p>
+                <p id="not-sent-hint" className="text-body-sm text-muted">
+                  {posts.length
+                    ? "Add a post to the review link (drafts stay with the team), then preview it as the client and send."
+                    : `Add this week’s posts. When they’re ready, preview them as ${reviewer ?? "the client"} and send the link.`}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -287,6 +307,7 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
             }
             newestNote={newestClientNote(post.id, comments)}
             round={roundState(post)}
+            onDelete={() => setDeleting(post)}
           />
         ))}
         <AddPostTile
@@ -300,6 +321,19 @@ export function ReviewLinkPage({ drafts = false }: { drafts?: boolean }) {
       </div>
 
       {link && posts.length > 0 && <p className="mt-6 text-small text-muted">{FOOTNOTE}</p>}
+
+      <DeletePostDialog
+        post={deleting}
+        clientId={data.clientId}
+        onClose={() => setDeleting(null)}
+        onDeleted={(post) => {
+          setDeleting(null);
+          toast.show({
+            title: post.kind === "profile" ? "Profile setup deleted" : "Post deleted",
+            pose: "success",
+          });
+        }}
+      />
 
       {link && data.clientId && sending && (
         <SendDialog

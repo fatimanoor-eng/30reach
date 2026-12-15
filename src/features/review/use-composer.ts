@@ -6,8 +6,9 @@
 // Round B1 (14 Dec, 24c): a version per platform. Each version uses the main media or its own ("Its own media" starts
 // as a copy of the main list; files are shared by path, so a file is only removed when nothing uses it). The
 // version being edited (`selected`) is the one the panel and the preview show, and where pasted images go.
-// Round B2 (14 Dec): a profile setup item (kind "profile"): one platform, one part. A banner or profile picture is one
-// image (a new one replaces it), a bio is the main caption; no date.
+// Round B2 (14 Dec): a profile setup item (kind "profile"): one platform, no date.
+// Overnight 1.1 (15 Dec): it holds every part at once: the banner and profile picture are one image each in the main
+// media (tagged with `part`; a new one replaces it), the bio is the main caption.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchLinkCard,
@@ -20,7 +21,7 @@ import {
   useSavePost,
   type VersionDraft,
 } from "./review-api";
-import { partFor, type PostKind, type ProfilePart } from "./profile-rules";
+import { hasBanner, type PostKind, type ProfileImagePart } from "./profile-rules";
 import {
   blankPoll,
   type Captions,
@@ -32,6 +33,7 @@ import {
   normalizePlatforms,
   normalizeUrl,
   partMediaProblem,
+  platformsAfterAdd,
   type Poll,
   resolveFormats,
 } from "./review-formats";
@@ -58,6 +60,8 @@ export type ComposerItem = {
   width: number | null;
   height: number | null;
   pages?: number | null;
+  /** Profile items: the part this image is. */
+  part?: ProfileImagePart;
   /** While uploading: a local preview. */
   localUrl?: string;
   /** 0–1 while uploading; undefined when the file is stored. */
@@ -73,8 +77,6 @@ export type ComposerState = {
   postId: string;
   /** Round B2: a post, or a profile setup item. */
   kind: PostKind;
-  /** A profile item's part (null for posts). */
-  profilePart: ProfilePart | null;
   /** Not inserted yet: the first save inserts. */
   isNew: boolean;
   /** The main media. */
@@ -101,8 +103,10 @@ export type ComposerState = {
   savedAt: string | null;
 };
 
-/** Where dropped files go: the main media, a version's own media, or an X thread part (by its key). */
-export type MediaTarget = "main" | { own: ReviewPlatform } | { part: string };
+/** Where dropped files go: the main media, a version's own media, an X thread part (by its key), or one part of a
+ * profile item (its banner or profile picture). */
+export type MediaTarget =
+  "main" | { own: ReviewPlatform } | { part: string } | { profile: ProfileImagePart };
 
 const blankLink = (): LinkState => ({ input: "", card: null, loading: false });
 const newPart = (): ComposerPart => ({ key: crypto.randomUUID(), text: "", items: [] });
@@ -110,8 +114,7 @@ const newPart = (): ComposerPart => ({ key: crypto.randomUUID(), text: "", items
 const blank = (kind: PostKind = "post"): ComposerState => ({
   postId: crypto.randomUUID(),
   kind,
-  // A new profile item starts on LinkedIn's banner (23e); the team picks the platform and part.
-  profilePart: kind === "profile" ? "banner" : null,
+  // A new profile item starts on LinkedIn (23e); the team picks the platform.
   isNew: true,
   items: [],
   own: {},
@@ -135,7 +138,6 @@ const toItem = (m: ReviewMedia): ComposerItem => ({ ...m, key: m.path });
 const fromPost = (post: ReviewPost): ComposerState => ({
   postId: post.id,
   kind: post.kind ?? "post",
-  profilePart: post.profile_part ?? null,
   isNew: false,
   items: post.media.map(toItem),
   own: Object.fromEntries(
@@ -164,10 +166,12 @@ const fromPost = (post: ReviewPost): ComposerState => ({
 const stored = (items: ComposerItem[]): ReviewMedia[] =>
   items
     .filter((i) => !i.error)
-    .map(({ path, type, width, height, pages }) =>
+    .map(({ path, type, width, height, pages, part }) =>
       type === "pdf"
         ? { path, type, width, height, pages: pages ?? null }
-        : { path, type, width, height },
+        : part
+          ? { path, type, width, height, part }
+          : { path, type, width, height },
     );
 
 /** Every file in the post (a file shared by the main media and a version's own media is listed once). */
@@ -181,6 +185,7 @@ const allItems = (s: ComposerState) => {
 /** The list a target points at (null: a thread part that's gone). */
 function listOf(s: ComposerState, target: MediaTarget): ComposerItem[] | null {
   if (target === "main") return s.items;
+  if ("profile" in target) return s.items.filter((i) => i.part === target.profile);
   if ("own" in target) return s.own[target.own] ?? null;
   return s.thread.find((p) => p.key === target.part)?.items ?? null;
 }
@@ -192,6 +197,13 @@ function withList(
   change: (items: ComposerItem[]) => ComposerItem[],
 ): ComposerState {
   if (target === "main") return { ...s, items: change(s.items) };
+  if ("profile" in target) {
+    const mine = change(s.items.filter((i) => i.part === target.profile));
+    const others = s.items.filter((i) => i.part !== target.profile);
+    // Banner first, then the picture (the order they're saved in).
+    const items = target.profile === "banner" ? [...mine, ...others] : [...others, ...mine];
+    return { ...s, items };
+  }
   if ("own" in target)
     return { ...s, own: { ...s.own, [target.own]: change(s.own[target.own] ?? []) } };
   return {
@@ -262,10 +274,11 @@ export function useComposer(clientId: string | undefined) {
         target !== "main" && "part" in target
           ? state.thread.find((p) => p.key === target.part)
           : null;
+      const profilePart = target !== "main" && "profile" in target ? target.profile : undefined;
       const existing = listOf(state, target);
       if (!existing) return [];
       const profile = state.kind === "profile";
-      // A profile item's banner or picture is one image: a new one replaces it.
+      // A profile item's banner or picture is one image: a new one replaces it (only its own part).
       const { accept: checked, errors } = checkAdd(profile ? [] : existing, files);
       let accept = checked;
       if (profile) {
@@ -302,8 +315,16 @@ export function useComposer(clientId: string | undefined) {
         height: null,
         localUrl: URL.createObjectURL(file),
         progress: 0,
+        ...(profilePart ? { part: profilePart } : {}),
       }));
-      update((s) => withList(s, target, (items) => (profile ? fresh : [...items, ...fresh])));
+      update((s) => {
+        const next = withList(s, target, (items) => (profile ? fresh : [...items, ...fresh]));
+        if (profile || target !== "main") return next;
+        // A PDF on a post ticked for Instagram: LinkedIn is the one that can take it.
+        const platforms = platformsAfterAdd(next.platforms, next.items, next.own);
+        if (platforms.join() === next.platforms.join()) return next;
+        return { ...next, platforms, selected: platforms[0] ?? next.selected };
+      });
       for (const { file, type, path } of added)
         void (async () => {
           try {
@@ -389,19 +410,10 @@ export function useComposer(clientId: string | undefined) {
     [update],
   );
 
-  /** A profile item's platform (one only). Its part stays if the platform takes it, else the platform's first. */
+  /** A profile item's platform (one only). A banner stays in the form but isn't saved for Instagram or TikTok. */
   const setProfilePlatform = useCallback(
     (platform: ReviewPlatform) =>
-      update((s) => ({
-        ...s,
-        platforms: [platform],
-        selected: platform,
-        profilePart: partFor(platform, s.profilePart ?? "avatar"),
-      })),
-    [update],
-  );
-  const setProfilePart = useCallback(
-    (part: ProfilePart) => update((s) => ({ ...s, profilePart: part })),
+      update((s) => ({ ...s, platforms: [platform], selected: platform })),
     [update],
   );
 
@@ -499,11 +511,14 @@ export function useComposer(clientId: string | undefined) {
         : normalizePlatforms(state.platforms, state.items, state.own),
     [profile, state.platforms, state.items, state.own],
   );
-  // A profile item: its one image (none for a bio).
+  // A profile item: its banner (where the platform has one) and its profile picture.
   const media: ReviewMedia[] = profile
-    ? state.profilePart === "bio"
-      ? []
-      : stored(state.items).slice(0, 1)
+    ? stored(
+        state.items.filter(
+          (i) =>
+            i.part === "avatar" || (i.part === "banner" && hasBanner(platforms[0] ?? "linkedin")),
+        ),
+      )
     : stored(state.items);
   const formats = useMemo(
     () => (profile ? {} : resolveFormats(platforms, state.formats, state.items, state.own)),
@@ -512,8 +527,11 @@ export function useComposer(clientId: string | undefined) {
   /** The files a version shows: its own, else the main media. */
   const itemsFor = (p: ReviewPlatform) => mediaFor(p, state.items, state.own);
   /** Where pasted or dropped files go for the version being edited. */
-  const selectedTarget: MediaTarget =
-    state.selected && state.own[state.selected] ? { own: state.selected } : "main";
+  const selectedTarget: MediaTarget = profile
+    ? { profile: "avatar" }
+    : state.selected && state.own[state.selected]
+      ? { own: state.selected }
+      : "main";
 
   /** The post and its versions as they'd be saved now (also what "Saving sends … back" compares). */
   function draftOf(status: ReviewStatus | null): PostDraft {
@@ -528,12 +546,11 @@ export function useComposer(clientId: string | undefined) {
         id: state.postId,
         review_link_id: state.linkId,
         title: state.title.trim() || null,
-        caption: state.profilePart === "bio" ? state.caption : "",
+        caption: state.caption,
         media,
         goes_live_at: null,
         status: status ?? state.status ?? "draft",
         kind: "profile",
-        profile_part: state.profilePart,
         versions: platforms.map((p) => ({
           platform: p,
           format: "profile",
@@ -573,7 +590,6 @@ export function useComposer(clientId: string | undefined) {
       goes_live_at: state.goesLive ? etToIso(state.goesLive) : null,
       status: status ?? state.status ?? "draft",
       kind: "post",
-      profile_part: null,
       versions,
     };
   }
@@ -627,7 +643,6 @@ export function useComposer(clientId: string | undefined) {
     setOwnMedia,
     setPlatform,
     setProfilePlatform,
-    setProfilePart,
     select,
     itemsFor,
     selectedTarget,

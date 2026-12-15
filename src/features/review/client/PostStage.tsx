@@ -12,13 +12,15 @@ import { type ReactNode, useState } from "react";
 import { SegmentedControl } from "../../../components/SegmentedControl";
 import { MediaView } from "../PhoneFrame";
 import { PLATFORM_LOGO } from "../PlatformChips";
+import { useProfileGrid } from "../grid-context";
+import { GridSwitch } from "../GridSwitch";
 import { profileLine } from "../profile-rules";
 import { previewViews, type PreviewView } from "../review-formats";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "../review-rules";
 import { postTitle } from "../review-share";
 import { VERSION_STATUS_DOT } from "../version-rules";
+import { partImage } from "../profile-rules";
 import { type PageView, ProfilePage } from "../views/profile-page";
-import type { PreviewMedia } from "../identity";
 import { tabLabel } from "./decide-rules";
 import { postMeta, TONE_BG, TONE_WORD, toneOf, viewText } from "./page-rules";
 import { DecisionButtons, PostPhone, StatusPill } from "./parts";
@@ -179,18 +181,17 @@ export function NoteHint({ children }: { children: ReactNode }) {
 export function PostStage({
   s,
   post,
-  others,
   onAsk,
   onOpen,
 }: {
   s: PostReviewState;
   post: PublicPost;
-  others: PreviewMedia[];
   onAsk: () => void;
   /** Open a phone big (23f). */
   onOpen: (view: PreviewView) => void;
 }) {
   const profile = post.kind === "profile";
+  const grid = useProfileGrid();
   const format = s.shown.formats[s.platform] ?? null;
   const views = previewViews(s.platform, format).map((v) => v.view);
   const [pageView, setPageView] = useState<PageView>("desktop");
@@ -255,10 +256,17 @@ export function PostStage({
         >
           {views.map((view) => {
             const text = viewText(s.platform, format, view);
+            const sub = view === "profile" && grid?.pulled ? grid.pulled : text.sub;
             return (
               <div key={view} className="flex min-h-0 min-w-0 flex-col items-center">
                 <p className="text-body-sm font-medium">{text.title}</p>
-                <p className="text-small text-muted">{text.sub}</p>
+                <p className="text-center text-small text-muted">{sub}</p>
+                {/* Round F: the switch over the profile; the same room over the others keeps the phones level. */}
+                {grid?.afterLabel && (
+                  <div className="mt-2 flex h-11 items-center">
+                    {view === "profile" && <GridSwitch pulled={false} />}
+                  </div>
+                )}
                 <div
                   data-testid={`stage-${view}`}
                   className="group [container-type:size] relative mt-3 flex min-h-0 w-full flex-1 cursor-zoom-in justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/65))]"
@@ -268,13 +276,7 @@ export function PostStage({
                     onOpen(view);
                   }}
                 >
-                  <PostPhone
-                    s={s}
-                    others={others}
-                    view={view}
-                    drawable
-                    onPlaced={() => onOpen(view)}
-                  />
+                  <PostPhone s={s} view={view} drawable onPlaced={() => onOpen(view)} />
                   <button
                     type="button"
                     onClick={() => onOpen(view)}
@@ -307,17 +309,22 @@ export function ProfileItem({
   post,
   platform,
   view,
+  fitted = true,
 }: {
   post: PublicPost;
   platform: ReviewPlatform;
   view: PageView;
+  /**
+   * Desktop: the phone is fitted to the stage's height. Overnight 1.3: on a phone the page scrolls, there's no
+   * height to fit to (100cqh was 0, so the profile drew 0 px wide): the phone takes the width.
+   */
+  fitted?: boolean;
 }) {
-  if (!post.profile_part) return null;
   const page = (
     <ProfilePage
       platform={platform}
-      part={post.profile_part}
-      image={post.media[0] ?? null}
+      banner={partImage(post.media, "banner")}
+      avatar={partImage(post.media, "avatar")}
       bio={post.caption}
       view={view}
     />
@@ -326,9 +333,11 @@ export function ProfileItem({
     <div className="mt-5 min-h-0 w-full flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-200">{page}</div>
     </div>
-  ) : (
+  ) : fitted ? (
     <div className="[container-type:size] mt-5 flex min-h-0 w-full flex-1 justify-center [&_figure]:w-[min(100%,18.75rem,calc(100cqh*30/65))]">
       {page}
     </div>
+  ) : (
+    <div className="mt-5 flex w-full justify-center [&_figure]:w-[min(100%,18.75rem)]">{page}</div>
   );
 }

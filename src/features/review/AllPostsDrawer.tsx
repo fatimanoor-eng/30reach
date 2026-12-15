@@ -8,9 +8,9 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Drawer } from "../../components/Drawer";
 import { EmptyState } from "../../components/EmptyState";
 import { PLATFORM_LOGO } from "./PlatformChips";
-import { profileLine } from "./profile-rules";
+import { itemTitle, profileLine } from "./profile-rules";
 import { type ReviewLink, type ReviewPost, useDeletePost } from "./review-api";
-import { etDay, firstLine, goesLiveLabel, REVIEW_PLATFORM_NAME } from "./review-rules";
+import { etDay, goesLiveLabel, REVIEW_PLATFORM_NAME } from "./review-rules";
 import { STATUS_LABEL, STATUS_PILL } from "./review-share";
 
 export function AllPostsDrawer({
@@ -94,7 +94,7 @@ export function AllPostsDrawer({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-body-sm font-medium">
-                        {post.title?.trim() || firstLine(post.caption)}
+                        {itemTitle(post)}
                       </span>
                       <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-muted">
                         <span
@@ -145,7 +145,7 @@ export function AllPostsDrawer({
                   </button>
                   <button
                     type="button"
-                    aria-label={`Delete “${firstLine(post.caption, 40)}”`}
+                    aria-label={`Delete “${itemTitle(post)}”`}
                     onClick={() => setDeleting(post)}
                     className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-soft hover:text-spark-text"
                   >
@@ -161,7 +161,7 @@ export function AllPostsDrawer({
         open={!!deleting}
         onClose={() => !remove.isPending && setDeleting(null)}
         title="Delete this post?"
-        description={`“${firstLine(deleting?.caption ?? "", 60)}”${
+        description={`“${deleting ? itemTitle(deleting) : ""}”${
           deleting?.created_at ? ` from ${etDay(deleting.created_at)}` : ""
         } and its files are deleted for good.`}
         confirmLabel="Delete post"

@@ -9,7 +9,7 @@ export const TITLE_MAX = 80;
 
 /**
  * The post's title, else its caption's first line cut at ~60 characters. Round B2: a profile setup item without a
- * title is "LinkedIn banner", "Instagram profile picture" (profile-rules.ts).
+ * title is "LinkedIn profile" (profile-rules.ts).
  */
 export const postTitle = itemTitle;
 

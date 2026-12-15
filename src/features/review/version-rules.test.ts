@@ -51,7 +51,6 @@ const draft = (over: Partial<PostDraft> = {}): PostDraft => ({
   goes_live_at: null,
   status: "in_review",
   kind: "post",
-  profile_part: null,
   versions: saved.versions.map(
     ({ platform, format, caption, media, poll, thread, link, position }) => ({
       platform,

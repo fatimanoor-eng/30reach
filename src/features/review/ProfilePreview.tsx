@@ -4,19 +4,18 @@ import { useState } from "react";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import type { PreviewMedia } from "./identity";
 import { PLATFORM_LOGO } from "./PlatformChips";
-import type { ProfilePart } from "./profile-rules";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "./review-rules";
 import { type PageView, ProfilePage } from "./views/profile-page";
 
 export function ProfilePreview({
   platform,
-  part,
-  image,
+  banner,
+  avatar,
   bio,
 }: {
   platform: ReviewPlatform;
-  part: ProfilePart;
-  image: PreviewMedia | null;
+  banner: PreviewMedia | null;
+  avatar: PreviewMedia | null;
   bio: string;
 }) {
   const [view, setView] = useState<PageView>("desktop");
@@ -44,7 +43,7 @@ export function ProfilePreview({
         />
       </div>
       <div className={view === "phone" ? "mx-auto w-full max-w-75" : "w-full"}>
-        <ProfilePage platform={platform} part={part} image={image} bio={bio} view={view} />
+        <ProfilePage platform={platform} banner={banner} avatar={avatar} bio={bio} view={view} />
       </div>
     </section>
   );

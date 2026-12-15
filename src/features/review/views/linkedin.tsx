@@ -26,7 +26,8 @@ import { BrandAvatar, PhoneFrame, Placeholder } from "../PhoneFrame";
 import { NoPins, Shot } from "../PinLayer";
 import { pollFooter } from "../review-formats";
 import { DocumentView, LinkCard, PollBox } from "./formats";
-import { CaptionText, NavBar, NavTab, NO_CAPTION, ThisPost } from "./parts";
+import { useProfileGrid } from "../grid-context";
+import { CaptionText, GridPosts, NavBar, NavTab, NO_CAPTION, ThisPost } from "./parts";
 import { Bio, Cover, Stat } from "./profile";
 import { singleAspect } from "./shape";
 import type { ViewProps } from "./types";
@@ -240,6 +241,7 @@ export function LinkedInPost({
 /** The company page: cover, square logo, name, bio, Follow / Visit website; Posts, with this post outlined. */
 export function LinkedInProfile({ caption, media, format, poll, link }: ViewProps) {
   const who = useIdentity("linkedin");
+  const followers = useProfileGrid()?.followers;
   return (
     <PhoneFrame label="LinkedIn company page" bottom={<LiNav />}>
       <NoPins>
@@ -252,7 +254,8 @@ export function LinkedInProfile({ caption, media, format, poll, link }: ViewProp
           <p className="pt-1 text-card font-bold">{who.name}</p>
           <Bio who={who} platform="linkedin" className="text-phone" />
           <p aria-hidden="true" className="flex items-center gap-1 pt-0.5 text-phone-sm text-muted">
-            <Placeholder className="h-2 w-16" /> · <Stat inline label="followers" />
+            <Placeholder className="h-2 w-16" /> ·{" "}
+            <Stat inline label="followers" value={followers} />
           </p>
           <div aria-hidden="true" className="flex gap-2 pt-3 text-small font-semibold">
             <span className="flex h-8 flex-1 items-center justify-center gap-1 rounded-full bg-li-blue text-white">
@@ -274,20 +277,22 @@ export function LinkedInProfile({ caption, media, format, poll, link }: ViewProp
           <span className="py-2">People</span>
         </div>
         <div aria-hidden="true" className="h-1.5 bg-bg" />
-        <ThisPost>
-          {/* On the page itself there's no Follow on its own post (kit 8014:87). */}
-          <LiHeader who={who} follow={false} />
-          <LiBody
-            text={caption.trim()}
-            media={media}
-            format={format}
-            poll={poll}
-            link={link}
-            opened={false}
-            max={60}
-          />
-          <LiReactions />
-        </ThisPost>
+        <GridPosts who={who}>
+          <ThisPost>
+            {/* On the page itself there's no Follow on its own post (kit 8014:87). */}
+            <LiHeader who={who} follow={false} />
+            <LiBody
+              text={caption.trim()}
+              media={media}
+              format={format}
+              poll={poll}
+              link={link}
+              opened={false}
+              max={60}
+            />
+            <LiReactions />
+          </ThisPost>
+        </GridPosts>
       </NoPins>
     </PhoneFrame>
   );

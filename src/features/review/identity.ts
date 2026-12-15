@@ -15,6 +15,8 @@ export type PreviewMedia = {
   height: number | null;
   /** PDFs (LinkedIn documents). */
   pages?: number | null;
+  /** Profile setup items: which part of the profile the image is. */
+  part?: "banner" | "avatar";
 };
 
 export type Identity = {

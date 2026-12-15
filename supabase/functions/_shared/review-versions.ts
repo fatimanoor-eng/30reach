@@ -31,8 +31,6 @@ export type PostContent<M = unknown> = {
   caption: string;
   media: M[];
   goes_live_at: string | null;
-  /** Round B2: a profile item's part (banner / avatar / bio); null for posts. */
-  profile_part?: string | null;
 };
 
 /** What the client sees for a version: its own caption and media, else the post's main ones. */
@@ -105,7 +103,6 @@ export function versionsReset(
   const mediaChanged = !sameJson(before.post.media, after.post.media);
   const allChanged =
     (before.post.title ?? null) !== (after.post.title ?? null) ||
-    (before.post.profile_part ?? null) !== (after.post.profile_part ?? null) ||
     !sameInstant(before.post.goes_live_at, after.post.goes_live_at);
   const out: string[] = [];
   for (const old of before.versions) {
@@ -167,9 +164,12 @@ export function staleVersions<V extends { platform: string; updated_at: string }
   });
 }
 
-/** "Approve all": the versions it changes (the ones not approved yet). */
+/**
+ * "Approve all": the versions it changes, the ones still to review. Overnight 1.3: not one the client asked changes
+ * on (approving all right after asking would undo the request); that one is approved on its own tab.
+ */
 export function approveAll<V extends { platform: string; status: VersionStatus }>(
   versions: readonly V[],
 ): string[] {
-  return versions.filter((v) => v.status !== "approved").map((v) => v.platform);
+  return versions.filter((v) => v.status === "to_review").map((v) => v.platform);
 }

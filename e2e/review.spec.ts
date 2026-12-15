@@ -1004,14 +1004,14 @@ test.describe("Review formats (round 2)", () => {
     await uploadsDone(page);
     await expect(page.getByText("PDF · 3 pages")).toBeVisible();
     expect(stub.uploads[0]).toMatch(/\/1\.pdf$/);
+    // Overnight 1.3: no ticked platform could take it, so LinkedIn is on (it was Instagram, which can't).
     await expect(
-      page.getByText("A PDF posts to LinkedIn only (as a document).", { exact: true }),
+      versionsList(page).getByRole("button", { name: /^LinkedIn, Document/ }),
     ).toBeVisible();
-    for (const name of ["Facebook", "X", "TikTok"])
+    for (const name of ["Instagram", "Facebook", "X", "TikTok"])
       await expect(
         versionsList(page).getByRole("button", { name: `Turn on ${name}` }),
       ).toContainText("Off · a PDF posts to LinkedIn only (as a document)");
-    await turnOn(page, "LinkedIn");
     await mainCaption(page).fill("Our GLP-1 guide, in 3 pages.");
     await expect(page.getByLabel("LinkedIn format")).toHaveValue("document");
     const doc = phone(page).getByTestId("document");

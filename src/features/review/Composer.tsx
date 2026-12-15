@@ -26,6 +26,7 @@ import { TITLE_MAX } from "./review-share";
 import type { Composer as ComposerApi } from "./use-composer";
 import { VersionPanel } from "./VersionPanel";
 import { VersionsList } from "./VersionsList";
+import { type SaveBlockers, useReportBlockers } from "./save-blockers";
 
 export const NEW_LINK = "__new";
 
@@ -38,6 +39,7 @@ export function Composer({
   resetNote,
   onSave,
   onError,
+  onBlockers,
 }: {
   composer: ComposerApi;
   clientId: string;
@@ -49,6 +51,8 @@ export function Composer({
   resetNote: string;
   onSave: (status: "draft" | "in_review") => void;
   onError: (messages: string[]) => void;
+  /** Overnight 1.2: why it can't be saved (the leave dialog's Save uses them). */
+  onBlockers?: (blockers: SaveBlockers) => void;
 }) {
   const { state, update, platforms, formats } = composer;
   // The main caption is counted against the platforms that use it (not the ones edited under the preview).
@@ -87,6 +91,7 @@ export function Composer({
     format,
   });
   const reasonId = useId();
+  useReportBlockers(blockers, onBlockers);
 
   return (
     <section

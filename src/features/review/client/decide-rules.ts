@@ -2,7 +2,6 @@
 // changes" are about the tab being looked at; "or approve all 4 platforms at once" approves the rest (approving
 // only, Fatima's answer 1). After a decision the page moves on: the post's next platform still to review, else the
 // next post still to review.
-import { partName, type ProfilePart } from "../profile-rules";
 import { REVIEW_PLATFORM_NAME, REVIEW_PLATFORMS, type ReviewPlatform } from "../review-rules";
 import type { ClientStatus } from "../review-share";
 import type { PublicPost, PublicVersion } from "./public-api";
@@ -31,11 +30,12 @@ const sorted = (versions: readonly Version[]) =>
   );
 
 /**
- * "or approve all 4 platforms at once" (none approved yet), "or approve the 2 left at once" (some are). Null when
+ * "or approve all 4 platforms at once" (none decided yet), "or approve the 2 left at once" (some are). Null when
  * there's nothing it would add to the main button: one platform, or the only one left is the one on screen.
+ * Overnight 1.3: "left" = still to review; a version with changes asked isn't swept up (approveAll, shared).
  */
 export function approveAllLine(versions: readonly Version[], current: ReviewPlatform) {
-  const left = notApproved(versions);
+  const left = sorted(versions).filter((v) => v.status === "to_review");
   if (versions.length < 2 || !left.length) return null;
   if (left.length === 1 && left[0].platform === current) return null;
   return left.length === versions.length
@@ -43,14 +43,9 @@ export function approveAllLine(versions: readonly Version[], current: ReviewPlat
     : `approve the ${left.length} left at once`;
 }
 
-/** The main button: "Approve Instagram", or (a profile item) "Approve the banner". */
-export function approveLabel(
-  platform: ReviewPlatform,
-  profilePart: ProfilePart | null | undefined,
-): string {
-  return profilePart
-    ? `Approve the ${partName(platform, profilePart)}`
-    : `Approve ${REVIEW_PLATFORM_NAME[platform]}`;
+/** The main button: "Approve Instagram", or (a profile item) "Approve the profile". */
+export function approveLabel(platform: ReviewPlatform, profile = false): string {
+  return profile ? "Approve the profile" : `Approve ${REVIEW_PLATFORM_NAME[platform]}`;
 }
 
 export type NextStep =

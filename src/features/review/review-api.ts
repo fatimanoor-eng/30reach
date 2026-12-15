@@ -14,12 +14,13 @@
 // Sending is two SQL functions (send_review_round / send_review_update).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
+import { type GridDb, loadGridData } from "../../../supabase/functions/_shared/profile-grid";
 import {
   lastDecision,
   postStatus,
   type VersionStatus,
 } from "../../../supabase/functions/_shared/review-versions";
-import type { PostKind, ProfilePart } from "./profile-rules";
+import type { PostKind } from "./profile-rules";
 import type { Captions, FormatId, Formats, LinkCard, Poll, ThreadPart } from "./review-formats";
 import type { ClientStatus } from "./review-share";
 import { type ReviewMedia, REVIEW_PLATFORMS, type ReviewPlatform } from "./review-rules";
@@ -93,7 +94,6 @@ type PostRow = {
   /** Part 2: shown to the client in the list (empty = the caption's first line). */
   title: string | null;
   kind: PostKind;
-  profile_part: ProfilePart | null;
   created_at: string;
   updated_at: string;
   versions: ReviewVersion[];
@@ -117,7 +117,7 @@ export type ReviewPost = PostRow & {
 
 const VERSION_COLUMNS =
   "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
-const POST_COLUMNS = `id, client_id, review_link_id, caption, media, goes_live_at, status, sent_at, title, kind, profile_part, created_at, updated_at, versions:review_versions(${VERSION_COLUMNS})`;
+const POST_COLUMNS = `id, client_id, review_link_id, caption, media, goes_live_at, status, sent_at, title, kind, created_at, updated_at, versions:review_versions(${VERSION_COLUMNS})`;
 const LINK_COLUMNS =
   "id, client_id, name, created_at, share_token, expires_at, revoked_at, reviewer_name, client_opened_at, client_opened_name, current_round_id";
 
@@ -148,7 +148,6 @@ export function withVersions(row: PostRow): ReviewPost {
     title: row.title ?? null,
     sent_at: row.sent_at ?? null,
     kind: row.kind ?? "post",
-    profile_part: row.profile_part ?? null,
     versions,
     platforms: versions.map((v) => v.platform),
     formats,
@@ -206,6 +205,8 @@ export function useReviewPosts(clientId: string | undefined) {
 export function useCreateLink(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (name: string): Promise<ReviewLink> => {
       const reviewer = lastReviewerName(
         queryClient.getQueryData<ReviewLink[]>(reviewLinksKey(clientId)),
@@ -244,16 +245,25 @@ export type VersionDraft = Pick<
 
 export type PostDraft = Pick<
   ReviewPost,
-  | "id"
-  | "review_link_id"
-  | "caption"
-  | "media"
-  | "goes_live_at"
-  | "status"
-  | "title"
-  | "kind"
-  | "profile_part"
+  "id" | "review_link_id" | "caption" | "media" | "goes_live_at" | "status" | "title" | "kind"
 > & { versions: VersionDraft[] };
+
+/**
+ * Overnight 1.4: a write that failed, in words: offline says so (and that nothing on screen is lost); anything else
+ * gets `fallback`.
+ */
+/** Throws the offline message before a write starts, when the browser knows it's offline. */
+function offlineFirst(fallback: string) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) throw failed(fallback);
+}
+
+export function failed(fallback: string): Error {
+  return new Error(
+    typeof navigator !== "undefined" && navigator.onLine === false
+      ? "You’re offline. Nothing on screen is lost: try again once you’re back online."
+      : fallback,
+  );
+}
 
 /**
  * Save a post and its versions together (save_review_post: insert the first time, update after; versions turned off
@@ -262,6 +272,8 @@ export type PostDraft = Pick<
 export function useSavePost(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async ({
       draft,
       isNew,
@@ -271,19 +283,21 @@ export function useSavePost(clientId: string | undefined) {
       isNew: boolean;
       removed: string[];
     }): Promise<ReviewPost> => {
+      // Offline: say so at once (the request would wait on the session's refresh, retrying, with "Saving…" up).
+      offlineFirst("Couldn’t save the post. Try again.");
       const { versions, ...post } = draft;
       const { error: saveError } = await supabase.rpc("save_review_post", {
         p_post: { ...post, client_id: clientId },
         p_versions: versions,
         p_is_new: isNew,
       });
-      if (saveError) throw new Error("Couldn’t save the post. Try again.");
+      if (saveError) throw failed("Couldn’t save the post. Try again.");
       const { data, error } = await supabase
         .from("review_posts")
         .select(POST_COLUMNS)
         .eq("id", draft.id)
         .single();
-      if (error) throw new Error("Couldn’t save the post. Try again.");
+      if (error) throw failed("Couldn’t save the post. Try again.");
       // The post is saved; a file left over here only costs storage, so a failure isn't shown.
       if (removed.length) await removeFiles(removed);
       return withVersions(data as unknown as PostRow);
@@ -296,10 +310,13 @@ export function useSavePost(clientId: string | undefined) {
 export function useDeletePost(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (post: Pick<ReviewPost, "id">) => {
+      offlineFirst("Couldn’t delete the post. Try again.");
       await removeFolder(clientId!, post.id);
       const { error } = await supabase.from("review_posts").delete().eq("id", post.id);
-      if (error) throw new Error("Couldn’t delete the post. Try again.");
+      if (error) throw failed("Couldn’t delete the post. Try again.");
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: reviewPostsKey(clientId) }),
   });
@@ -338,6 +355,39 @@ export function useMediaUrls(paths: readonly string[]) {
       for (const row of data ?? []) if (row.path && row.signedUrl) out.set(row.path, row.signedUrl);
       return out;
     },
+  });
+}
+
+/**
+ * Round F: one platform's real profile grid for the team editor, read with the team's own access (RLS): the client's
+ * own pulled posts and its approved Review posts not on `linkId` (the editor adds that link's posts itself). The
+ * same queries review-public runs for the client (loadGridData).
+ */
+export function useTeamGrid(
+  clientId: string | undefined,
+  platform: ReviewPlatform | null,
+  linkId: string | null,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["review_grid", clientId, platform, linkId],
+    enabled: enabled && !!clientId && !!platform,
+    staleTime: 30 * 60_000,
+    refetchOnWindowFocus: true,
+    queryFn: () =>
+      loadGridData(
+        supabase as unknown as GridDb,
+        async (bucket, paths) => {
+          const out = new Map<string, string>();
+          if (!paths.length) return out;
+          const { data, error } = await supabase.storage.from(bucket).createSignedUrls(paths, 3600);
+          if (error) throw error;
+          for (const row of data ?? [])
+            if (row.path && row.signedUrl) out.set(row.path, row.signedUrl);
+          return out;
+        },
+        { clientId: clientId!, platform: platform!, excludeLink: linkId },
+      ),
   });
 }
 
@@ -414,6 +464,8 @@ export const reviewUrl = (token: string, origin = window.location.origin) => `${
 export function useUpdateLink(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async ({
       id,
       ...change
@@ -449,6 +501,8 @@ export function useUpdateLink(clientId: string | undefined) {
 export function useNewToken(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (id: string) => {
       const { data, error } = await supabase.rpc("new_review_token", { p_link: id });
       const row = (Array.isArray(data) ? data[0] : data) as
@@ -536,6 +590,8 @@ export function useReviewComments(clientId: string | undefined) {
 export function useAddTeamComment(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (c: {
       post_id: string;
       author_name: string;
@@ -574,6 +630,8 @@ export function useAddTeamComment(clientId: string | undefined) {
 export function useResolveComment(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async ({ id, resolved }: { id: string; resolved: boolean }) => {
       const resolved_at = resolved ? new Date().toISOString() : null;
       const me = resolved
@@ -597,6 +655,8 @@ export function useResolveComment(clientId: string | undefined) {
 export function useHideComment(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async ({ id, hidden }: { id: string; hidden: boolean }) => {
       const { error } = await supabase
         .from("review_comments")
@@ -656,6 +716,8 @@ function refreshAfterSend(queryClient: ReturnType<typeof useQueryClient>, client
 export function useSendRound(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async ({ linkId, message }: { linkId: string; message: string }) => {
       const { data, error } = await supabase.rpc("send_review_round", {
         p_link: linkId,
@@ -674,6 +736,8 @@ export function useSendRound(clientId: string | undefined) {
 export function useSendUpdate(clientId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (linkId: string) => {
       const { data, error } = await supabase.rpc("send_review_update", { p_link: linkId });
       if (error) throw sendError(error.code, error.message);
@@ -704,6 +768,8 @@ export function useReviewReads(enabled: boolean) {
 export function useMarkRead() {
   const queryClient = useQueryClient();
   return useMutation({
+    // Overnight 1.4: offline, fail with the reason at once (React Query would wait, paused, showing nothing).
+    networkMode: "always",
     mutationFn: async (postId: string) => {
       const seen_at = new Date().toISOString();
       await supabase

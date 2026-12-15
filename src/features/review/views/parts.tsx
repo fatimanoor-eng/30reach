@@ -6,11 +6,13 @@
 // (PinLayer) so pins sit on the phone.
 import { ChevronLeft, ChevronRight, Clapperboard, Play } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import type { PreviewMedia } from "../identity";
-import { HomeIndicator, MediaView, Placeholder } from "../PhoneFrame";
+import { GRID_SIZE, type GridItem } from "../../../../supabase/functions/_shared/profile-grid";
+import { useProfileGrid } from "../grid-context";
+import type { Identity, PreviewMedia } from "../identity";
+import { BrandAvatar, HomeIndicator, MediaView, Placeholder } from "../PhoneFrame";
 import { Shot } from "../PinLayer";
 import { usePinLayer, useSlide } from "../pin-layer";
-import { captionParts, feedCut, gridTiles } from "../review-rules";
+import { captionParts, etDay, feedCut } from "../review-rules";
 
 export const NO_CAPTION = "No caption yet.";
 
@@ -213,7 +215,7 @@ export function NavTab({
 export function ThisPostTag({ className = "" }: { className?: string }) {
   return (
     <span
-      className={`pointer-events-none z-10 rounded-xs bg-flash px-1.5 py-px text-phone-sm leading-tight font-medium text-ink ${className}`}
+      className={`pointer-events-none z-10 rounded-xs bg-flash px-1.5 py-px text-phone-sm leading-tight font-medium whitespace-nowrap text-ink ${className}`}
     >
       This post
     </span>
@@ -242,47 +244,71 @@ export function ThisPost({
   );
 }
 
+/** A grid tile's picture: a still for videos (a dozen playing at once is too much), grey for text and PDFs. */
+function TileMedia({ media }: { media: PreviewMedia | null }) {
+  if (media?.url && media.type === "video")
+    return (
+      <video
+        src={media.url}
+        muted
+        playsInline
+        preload="metadata"
+        aria-hidden="true"
+        className="block size-full bg-ink object-cover"
+      />
+    );
+  if (media?.url && media.type === "image")
+    return <MediaView media={media} className="size-full" />;
+  return <span aria-hidden="true" className="block size-full bg-soft" />;
+}
+
 /**
- * Tiles for a 3-column profile grid (3:4, 1 px apart): this post first (outlined, "This post"), the link's other
- * posts, then grey. `views`: TikTok's play count on each (a grey bar: we don't have it).
+ * Round F: a 3-column profile grid (3:4, 1 px apart) from the page's grid (grid-context): this post (outlined,
+ * "This post"), the client's real posts and approved Review posts, newest first; grey tiles only when nothing real
+ * is shown. Without a grid (the kits page): this post and 11 grey tiles. `views`: TikTok's play count on each (a
+ * grey bar: we don't have it).
  */
 export function ProfileTiles({
   current,
-  others,
   views = false,
   reel = false,
-  count = 12,
 }: {
   current: PreviewMedia | undefined;
-  others: PreviewMedia[];
   views?: boolean;
   /** This post is a Reel (Instagram marks it). */
   reel?: boolean;
-  count?: number;
 }) {
+  const grid = useProfileGrid();
+  const items = grid?.items ?? [{ key: "this", source: "this" as const }];
+  const fill = grid ? grid.fill : GRID_SIZE - 1;
   return (
-    <div className="grid grid-cols-3 gap-px">
-      {gridTiles(current, others, count).map((t, i) =>
-        t.kind === "empty" ? (
-          <span key={i} aria-hidden="true" className="aspect-[3/4] bg-soft" />
-        ) : (
+    <div data-testid="profile-grid" className="grid grid-cols-3 gap-px">
+      {items.map((t) =>
+        t.source === "this" ? (
           <span
-            key={i}
-            data-testid={t.kind === "current" ? "this-post" : undefined}
-            className={`relative aspect-[3/4] overflow-hidden bg-soft ${
-              t.kind === "current" ? "outline-3 -outline-offset-3 outline-flash" : ""
-            }`}
+            key={t.key}
+            data-testid="this-post"
+            className="relative aspect-[3/4] overflow-hidden bg-soft outline-3 -outline-offset-3 outline-flash"
           >
-            <MediaView media={t.item} className="size-full" />
-            {t.kind === "current" && <ThisPostTag className="absolute top-1.5 left-1.5" />}
-            {reel && t.kind === "current" && (
+            <MediaView media={current} className="size-full" />
+            <ThisPostTag className="absolute top-1.5 left-1.5" />
+            {reel && (
               <Clapperboard
                 size={14}
                 aria-label="Reel"
                 className="absolute top-1.5 right-1.5 text-white drop-shadow"
               />
             )}
-            {views && t.kind === "other" && (
+          </span>
+        ) : (
+          <span
+            key={t.key}
+            data-testid="grid-tile"
+            data-source={t.source}
+            className="relative aspect-[3/4] overflow-hidden bg-soft"
+          >
+            <TileMedia media={"media" in t ? t.media : null} />
+            {views && (
               <span
                 aria-hidden="true"
                 className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white drop-shadow"
@@ -294,7 +320,51 @@ export function ProfileTiles({
           </span>
         ),
       )}
+      {Array.from({ length: fill }, (_, i) => (
+        <span key={`fill${i}`} aria-hidden="true" className="aspect-[3/4] bg-soft" />
+      ))}
     </div>
+  );
+}
+
+/**
+ * Round F, for the platforms whose page is a list (Facebook, X, LinkedIn): the grid's posts newer than this one
+ * above it, this post (`children`), then the older ones, each as a short row (date, caption, picture).
+ */
+export function GridPosts({ who, children }: { who: Identity; children: ReactNode }) {
+  const grid = useProfileGrid();
+  const items = grid?.items ?? [];
+  const at = items.findIndex((t) => t.source === "this");
+  const row = (t: GridItem<PreviewMedia>) => (
+    <div
+      key={t.key}
+      data-testid="grid-post"
+      data-source={t.source}
+      className="border-t-6 border-bg px-3 py-3 text-phone"
+    >
+      <div className="flex items-center gap-2">
+        <BrandAvatar who={who} className="size-8" />
+        <span className="min-w-0">
+          <span className="block truncate font-semibold">{who.name}</span>
+          <span className="block text-phone-sm text-muted">{t.date ? etDay(t.date) : ""}</span>
+        </span>
+      </div>
+      {t.caption.trim() && (
+        <p className="line-clamp-3 pt-2 break-words whitespace-pre-line">{t.caption.trim()}</p>
+      )}
+      {t.media?.url && t.media.type !== "pdf" && (
+        <span className="mt-2 block aspect-[4/3] overflow-hidden rounded-xs bg-soft">
+          <TileMedia media={t.media} />
+        </span>
+      )}
+    </div>
+  );
+  return (
+    <>
+      {at > 0 && items.slice(0, at).map(row)}
+      {children}
+      {items.slice(at + 1).map(row)}
+    </>
   );
 }
 

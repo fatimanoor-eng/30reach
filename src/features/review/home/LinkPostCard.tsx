@@ -2,8 +2,11 @@
 // "Changes asked" the client's newest note. The whole card opens the post.
 // Round C (24d): before the link is sent the pill says "Ready" (no unresolved internal note) or how many internal
 // notes are still open; in a client round a post added since the last send is "Not sent yet".
+// Overnight 1.2 (15 Dec): a ⋯ menu beside the title with Delete (above the card's link, so it doesn't open the post).
 import { MessageSquare } from "lucide-react";
 import { Link } from "react-router";
+import { MoreMenu } from "../../../components/MoreMenu";
+import { deleteLabel } from "../delete-rules";
 import { PLATFORM_LOGO } from "../PlatformChips";
 import { profileLine } from "../profile-rules";
 import type { ReviewPost } from "../review-api";
@@ -41,6 +44,7 @@ export function LinkPostCard({
   notes,
   newestNote,
   round = null,
+  onDelete,
 }: {
   post: ReviewPost;
   url: string | undefined;
@@ -52,6 +56,8 @@ export function LinkPostCard({
   newestNote: SummaryComment | null;
   /** Round C: the post's state while the link is internal, or "not sent yet" in a client round. */
   round?: RoundState | null;
+  /** Overnight 1.2: the ⋯ menu's Delete (no menu without it). */
+  onDelete?: () => void;
 }) {
   const status: CardStatus =
     post.status !== "in_review" ? "draft" : round ? round.state : post.client_status;
@@ -68,7 +74,13 @@ export function LinkPostCard({
       }`}
     >
       <div className="relative">
-        <Cover media={post.media[0]} url={url} className="aspect-[4/5] w-full" />
+        <Cover
+          media={post.media[0]}
+          url={url}
+          text={post.caption}
+          page
+          className="aspect-[4/5] w-full"
+        />
         <span
           data-testid="card-status"
           className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-small"
@@ -93,15 +105,26 @@ export function LinkPostCard({
         )}
       </div>
       <div className="flex flex-1 flex-col gap-1.5 p-3.5">
-        <h3 className="text-body-sm font-medium">
-          {/* The whole card is the link (::after); 44 px tall on phones for the tap-target check. */}
-          <Link
-            to={to}
-            className="line-clamp-2 min-h-11 after:absolute after:inset-0 after:content-[''] md:min-h-0"
-          >
-            {cardTitle(post)}
-          </Link>
-        </h3>
+        <div className="flex items-start justify-between gap-1">
+          <h3 className="min-w-0 text-body-sm font-medium">
+            {/* The whole card is the link (::after); 44 px tall on phones for the tap-target check. */}
+            <Link
+              to={to}
+              className="line-clamp-2 min-h-11 after:absolute after:inset-0 after:content-[''] md:min-h-0"
+            >
+              {cardTitle(post)}
+            </Link>
+          </h3>
+          {onDelete && (
+            // Above the card's link layer; pulled into the padding so it doesn't push the title.
+            <div className="relative z-10 -mt-2 -mr-2 md:-mt-1.5 md:-mr-1.5">
+              <MoreMenu
+                label={`More for “${cardTitle(post)}”`}
+                items={[{ label: deleteLabel(post), danger: true, onSelect: onDelete }]}
+              />
+            </div>
+          )}
+        </div>
         <div className="flex items-center justify-between gap-2 text-small text-muted">
           <span>
             {post.kind === "profile"

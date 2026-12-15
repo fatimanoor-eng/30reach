@@ -160,6 +160,13 @@ report(
   "comment with a made-up token",
   `HTTP ${comment.status} ${short(comment.body)}`,
 );
+// Round F: the profile grid action checks the token like the others.
+const profileBad = await publicFn({ action: "profile", token: madeUp, platform: "instagram" });
+report(
+  profileBad.status === 404 && profileBad.body?.error === "link_ended",
+  "profile with a made-up token",
+  `HTTP ${profileBad.status} ${short(profileBad.body)}`,
+);
 
 const ids = async (token, label) => {
   const res = await publicFn({ action: "load", token });
@@ -457,6 +464,33 @@ async function checkRounds() {
       load.status === 200 && ids.length === 1 && ids[0] === sentId,
       "only sent posts reach the client",
       `HTTP ${load.status}; ${ids.includes(sentId) ? "sent post in" : "sent post MISSING"}, ${ids.includes(waitingId) ? "unsent post IN" : "unsent post out"}`,
+    );
+    // Round F: the profile grid only for a platform a post on this link has; this link's own posts never come
+    // back as "approved" (the page adds them itself).
+    const noPlatform = await publicFn({ action: "profile", token, platform: "instagram" });
+    report(
+      noPlatform.status === 404 && noPlatform.body?.error === "post_not_found",
+      "profile: a platform no post on the link has",
+      `HTTP ${noPlatform.status} ${short(noPlatform.body)}`,
+    );
+    await admin("POST", "review_versions", {
+      post_id: sentId,
+      platform: "instagram",
+      format: "post",
+      status: "approved",
+    });
+    const grid = await publicFn({ action: "profile", token, platform: "instagram" });
+    const gridKeys = Object.keys(grid.body ?? {})
+      .sort()
+      .join(",");
+    report(
+      grid.status === 200 &&
+        gridKeys === "approved,followers,pulled_at,real" &&
+        Array.isArray(grid.body.real) &&
+        grid.body.real.length <= 12 &&
+        !grid.body.approved.some((t) => t.key === sentId),
+      "profile: the grid for a platform on the link",
+      `HTTP ${grid.status}; keys ${gridKeys || short(grid.body)}; ${grid.body?.real?.length ?? "?"} pulled, ${grid.body?.approved?.length ?? "?"} approved`,
     );
     // Round D: the profile previews need the client's bio (a string, or null when none is set yet).
     const sent = load.body?.client ?? {};

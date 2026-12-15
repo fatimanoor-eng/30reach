@@ -5,11 +5,11 @@
 // Esc closes (or cancels the note being written first), arrow keys switch views.
 // The phone is the usual 300 × 650 kit scaled up with a transform (pins are in % of what's on screen, so they land in
 // the same place at any size).
+import { GridSwitch } from "../GridSwitch";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../components/Button";
 import { useNativeModal } from "../../../components/useNativeModal";
-import type { PreviewMedia } from "../identity";
 import type { PreviewView } from "../review-formats";
 import { REVIEW_PLATFORM_NAME } from "../review-rules";
 import { viewText } from "./page-rules";
@@ -39,7 +39,6 @@ function useScale() {
 export function PhoneGallery({
   s,
   post,
-  others,
   views,
   view,
   onView,
@@ -48,7 +47,6 @@ export function PhoneGallery({
 }: {
   s: PostReviewState;
   post: PublicPost;
-  others: PreviewMedia[];
   views: PreviewView[];
   /** The view open, or null when closed. */
   view: PreviewView | null;
@@ -76,7 +74,7 @@ export function PhoneGallery({
       className="m-0 h-dvh max-h-none w-screen max-w-none bg-transparent p-0 backdrop:bg-ink/75"
       onKeyDown={(e) => {
         const t = e.target as HTMLElement;
-        if (t.closest("textarea, input") || s.draft) return;
+        if (t.closest("textarea, input, [data-own-keys]") || s.draft) return;
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
           go(e.key === "ArrowLeft" ? -1 : 1);
@@ -87,6 +85,9 @@ export function PhoneGallery({
         <div className="flex size-full gap-6 p-6">
           <div className="relative flex min-w-0 flex-1 flex-col items-center">
             <div className="flex w-full items-center justify-center">
+              {shown === "profile" && (
+                <GridSwitch className="absolute top-0 left-0 rounded-card bg-surface p-2" />
+              )}
               <div
                 role="radiogroup"
                 aria-label="View"
@@ -131,7 +132,7 @@ export function PhoneGallery({
                   }
                 />
               )}
-              <BigPhone s={s} others={others} view={shown} scale={scale} asking={asking} />
+              <BigPhone s={s} view={shown} scale={scale} asking={asking} />
               {views.length > 1 && (
                 <ViewArrow
                   side="next"
@@ -210,13 +211,11 @@ function ViewArrow({
 /** The phone scaled up, and the note popover beside the pin or box being written. */
 function BigPhone({
   s,
-  others,
   view,
   scale,
   asking,
 }: {
   s: PostReviewState;
-  others: PreviewMedia[];
   view: PreviewView;
   scale: number;
   asking: boolean;
@@ -253,7 +252,7 @@ function BigPhone({
         className="absolute top-0 left-0 origin-top-left [&_figure]:w-75"
         style={{ width: PHONE_W, transform: `scale(${scale})` }}
       >
-        <PostPhone s={s} others={others} view={view} drawable={!asking} />
+        <PostPhone s={s} view={view} drawable={!asking} />
       </div>
       {draftHere && <NotePopover ref={popover} s={s} box={draftHere.w != null} />}
     </div>

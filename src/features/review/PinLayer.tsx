@@ -1,6 +1,6 @@
 // Round D (15 Dec 2026): pins and boxes on the phone previews. The views draw the post's media through <Shot> (and the
 // carousel); when a PinLayer is provided, each shot carries the notes of its slide and, for the team, takes new ones.
-//   - A pin's x / y are % of the slide's own shape (the same box PinnedMedia uses), so a pin lands on the same spot
+//   - A pin's x / y are % of the slide's own shape (the same box on every view), so a pin lands on the same spot
 //     whatever crops it: the 4:5 feed, a Facebook collage tile, full screen. The shot keeps that box and covers its
 //     cell with it (container query units), the way object-cover does.
 //   - The slide shown is the layer's, so the notes rail and the phone agree on it.

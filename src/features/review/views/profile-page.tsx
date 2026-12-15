@@ -1,14 +1,14 @@
 // Round B2 (14 Dec 2026, Figma 23e "How your page looks on LinkedIn"): a profile setup item on the platform's page,
-// on a computer or a phone. The part under review (banner, profile picture or bio) is the new one, outlined in
-// yellow like "This post" on the profile grid; the rest is what we know (name, handle, logo, website) and grey bars
-// for what we don't (follower counts, the current bio). Round D's phone kits replace the phone layouts.
+// on a computer or a phone. Overnight 1.1 (15 Dec): every part under review (banner, profile picture, bio) is shown
+// at once, each outlined in yellow like "This post" on the profile grid; a part that isn't changing shows what we
+// know (the logo, the bio from Client settings) or grey bars (the current banner, follower counts).
 import { Grid3x3, Heart, Bookmark, Clapperboard, SquareUser } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "../../../components/Avatar";
 import { initialsFor } from "../../../lib/auth/domain";
 import { type Identity, type PreviewMedia, useIdentity } from "../identity";
 import { MediaView, PhoneFrame, Placeholder } from "../PhoneFrame";
-import type { ProfilePart } from "../profile-rules";
+import { bioFor } from "../profile-rules";
 import { REVIEW_PLATFORM_NAME, type ReviewPlatform } from "../review-rules";
 import { IgNav } from "./instagram";
 import { TikTokNav } from "./tiktok";
@@ -17,10 +17,11 @@ export type PageView = "desktop" | "phone";
 
 type Props = {
   platform: ReviewPlatform;
-  part: ProfilePart;
-  /** The new banner or profile picture (null: not uploaded yet). */
-  image: PreviewMedia | null;
-  /** The new bio. */
+  /** The new banner (null: it stays as it is). */
+  banner: PreviewMedia | null;
+  /** The new profile picture (null: it stays as it is). */
+  avatar: PreviewMedia | null;
+  /** The new bio ("": it stays as it is). */
   bio: string;
   view: PageView;
 };
@@ -72,15 +73,15 @@ function PageBody(p: Props & { who: Identity }) {
   }
 }
 
-/** The banner: the new one when it's the part under review, else a grey band (we don't have the current one). */
+/** The banner: the new one when it's under review, else a grey band (we don't have the current one). */
 function Banner({ p, ratio }: { p: Props; ratio: string }) {
-  const isNew = p.part === "banner";
+  const isNew = !!p.banner;
   return (
     <div
       data-testid={isNew ? "new-part" : undefined}
       className={`relative w-full overflow-hidden bg-soft ${ratio}`}
     >
-      {isNew && p.image && <MediaView media={p.image} className="absolute inset-0 size-full" />}
+      {p.banner && <MediaView media={p.banner} className="absolute inset-0 size-full" />}
       {/* The banner fills its card edge to edge, which clips an outline outside it: drawn inside, over the image. */}
       {isNew && (
         <span
@@ -106,9 +107,9 @@ function Picture({
   square?: boolean;
   className?: string;
 }) {
-  const isNew = p.part === "avatar";
+  const isNew = !!p.avatar;
   const shape = square ? "rounded-control" : "rounded-full";
-  const src = isNew ? p.image?.url : who.logo;
+  const src = isNew ? p.avatar?.url : who.logo;
   return (
     <span
       data-testid={isNew ? "new-part" : undefined}
@@ -131,21 +132,25 @@ function Picture({
   );
 }
 
-/** The bio: the new one when it's under review, else grey bars (the current bio isn't known here). */
-function Bio({ p, className = "" }: { p: Props; className?: string }) {
-  if (p.part !== "bio")
+/** The bio: the new one when it's under review, else the one from Client settings, else grey bars. */
+function Bio({ p, who, className = "" }: { p: Props; who: Identity; className?: string }) {
+  const bio = p.bio.trim();
+  if (!bio) {
+    const current = bioFor(who.bio, p.platform);
+    if (current) return <p className={`break-words whitespace-pre-line ${className}`}>{current}</p>;
     return (
       <span aria-hidden="true" className={`flex flex-col gap-1.5 ${className}`}>
         <Placeholder className="h-2.5 w-4/5" />
         <Placeholder className="h-2.5 w-1/2" />
       </span>
     );
+  }
   return (
     <p
       data-testid="new-part"
-      className={`rounded-xs break-words whitespace-pre-line ${NEW} ${className} ${p.bio.trim() ? "" : "text-muted"}`}
+      className={`rounded-xs break-words whitespace-pre-line ${NEW} ${className}`}
     >
-      {p.bio.trim() || "The bio goes here."}
+      {bio}
     </p>
   );
 }
@@ -191,7 +196,7 @@ function LinkedInPage(p: Props & { who: Identity }) {
           className={wide ? "-mt-12" : "-mt-8"}
         />
         <p className={`mt-2 font-medium ${wide ? "text-heading" : "text-card"}`}>{p.who.name}</p>
-        <Bio p={p} className={`mt-1 ${wide ? "text-body" : "text-small"}`} />
+        <Bio p={p} who={p.who} className={`mt-1 ${wide ? "text-body" : "text-small"}`} />
         {p.who.website && <p className="mt-1.5 text-small text-muted">{p.who.website}</p>}
         <div className="flex gap-2 py-4">
           <Pill tone="bg-blue text-white">+ Follow</Pill>
@@ -217,7 +222,7 @@ function FacebookPage(p: Props & { who: Identity }) {
           className={wide ? "-mt-14" : "-mt-10"}
         />
         <p className={`mt-2 font-medium ${wide ? "text-heading" : "text-card"}`}>{p.who.name}</p>
-        <Bio p={p} className={`mt-1.5 ${wide ? "text-body-sm" : "text-small"}`} />
+        <Bio p={p} who={p.who} className={`mt-1.5 ${wide ? "text-body-sm" : "text-small"}`} />
         <div className="flex gap-2 py-4">
           <Pill tone="bg-blue text-white">Follow</Pill>
           <Pill tone="bg-soft text-ink">Message</Pill>
@@ -245,7 +250,7 @@ function XPage(p: Props & { who: Identity }) {
         </div>
         <p className={`mt-2 font-medium ${wide ? "text-heading" : "text-card"}`}>{p.who.name}</p>
         <p className="text-small text-muted">@{p.who.handle}</p>
-        <Bio p={p} className={`mt-2 ${wide ? "text-body-sm" : "text-small"}`} />
+        <Bio p={p} who={p.who} className={`mt-2 ${wide ? "text-body-sm" : "text-small"}`} />
         {p.who.website && <p className="mt-1.5 pb-3 text-small text-blue">{p.who.website}</p>}
       </div>
       <Tabs items={["Posts", "Replies", "Media"]} wide={wide} />
@@ -304,7 +309,7 @@ function InstagramPage(p: Props & { who: Identity }) {
             </div>
             <Counts labels={["posts", "followers", "following"]} />
             <p className="text-body-sm font-medium">{p.who.name}</p>
-            <Bio p={p} className="text-body-sm" />
+            <Bio p={p} who={p.who} className="text-body-sm" />
             {p.who.website && <p className="text-small text-blue">{p.who.website}</p>}
           </div>
         </div>
@@ -321,7 +326,7 @@ function InstagramPage(p: Props & { who: Identity }) {
       </div>
       <div className="flex flex-col gap-1 px-3 pt-2.5">
         <p className="text-small font-medium">{p.who.name}</p>
-        <Bio p={p} className="text-small" />
+        <Bio p={p} who={p.who} className="text-small" />
         {p.who.website && <p className="text-small text-blue">{p.who.website}</p>}
       </div>
       <div className="flex gap-1.5 px-3 pt-3">
@@ -372,7 +377,7 @@ function TikTokPage(p: Props & { who: Identity }) {
               <Pill tone="bg-soft text-ink">Message</Pill>
             </div>
             <Counts labels={["Following", "Followers", "Likes"]} />
-            <Bio p={p} className="text-body-sm" />
+            <Bio p={p} who={p.who} className="text-body-sm" />
           </div>
         </div>
         {tabs}
@@ -392,7 +397,7 @@ function TikTokPage(p: Props & { who: Identity }) {
         >
           Follow
         </span>
-        <Bio p={p} className="w-full text-center text-small" />
+        <Bio p={p} who={p.who} className="w-full text-center text-small" />
       </div>
       {tabs}
       <Tiles />

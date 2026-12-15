@@ -3,6 +3,7 @@ import {
   test,
   type Browser,
   type BrowserContext,
+  type Locator,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -11,6 +12,7 @@ import {
   decideTargets,
   staleVersions,
   type VersionStatus,
+  versionsReset,
 } from "../supabase/functions/_shared/review-versions";
 import { clientNotes, postFromVersions } from "../supabase/functions/review-public/logic";
 import { NEW_LINK_CONTACTS } from "../src/lib/agency";
@@ -51,6 +53,8 @@ type Db = {
   calls: Row[];
   /** Round C: send_review_round / send_review_update calls. */
   sends: Row[];
+  /** Round F: what review-public `profile` answers per platform (none: no pulled posts, nothing approved). */
+  grid?: Record<string, Row>;
 };
 
 const link = (over: Row = {}): Row => ({
@@ -149,11 +153,13 @@ async function stubPublic(target: BrowserContext, db: Db) {
           404,
         ),
       );
-    // Round C: only posts sent to the client, and only the notes it may see (the function's own rule).
-    const onLink = db.posts.filter(
-      (p) => p.review_link_id === l.id && p.status === "in_review" && p.sent_at,
-    );
+    // Round C: only posts sent to the client, and only the notes it may see (the function's own rule). Overnight
+    // 1.3: the team's preview of a Round 1 link shows the posts not sent yet, as a draft (the stub trusts the flag).
     const current = String(storedLink(l).current_round_id);
+    const draft = body.action === "load" && body.preview === true && current.endsWith(":r1");
+    const onLink = db.posts.filter(
+      (p) => p.review_link_id === l.id && p.status === "in_review" && (draft || p.sent_at),
+    );
     const visible = (postId: unknown) =>
       clientNotes(
         db.comments
@@ -174,6 +180,8 @@ async function stubPublic(target: BrowserContext, db: Db) {
         type: m.type,
         width: m.width,
         height: m.height,
+        ...(m.type === "pdf" ? { pages: m.pages ?? null } : {}),
+        ...(m.part ? { part: m.part } : {}),
         url: `${MEDIA}/${m.path}`,
       }));
 
@@ -186,6 +194,7 @@ async function stubPublic(target: BrowserContext, db: Db) {
         });
       return r.fulfill(
         json({
+          ...(draft ? { preview: "draft" } : {}),
           link: {
             name: l.name,
             expires_at: l.expires_at,
@@ -209,7 +218,6 @@ async function stubPublic(target: BrowserContext, db: Db) {
               media: publicMedia(p.media as Row[], String(p.id)),
               goes_live_at: p.goes_live_at,
               kind: p.kind ?? "post",
-              profile_part: p.profile_part ?? null,
               ...fromVersions,
               thread: thread.map((part, n) => ({
                 text: part.text,
@@ -225,6 +233,22 @@ async function stubPublic(target: BrowserContext, db: Db) {
             };
           }),
         }),
+      );
+    }
+
+    // Round F: the grid only for a platform a post on the link has (as the function does).
+    if (body.action === "profile") {
+      if (!onLink.some((p) => versionsOf(p).some((v) => v.platform === body.platform)))
+        return r.fulfill(json({ error: "post_not_found" }, 404));
+      return r.fulfill(
+        json(
+          db.grid?.[String(body.platform)] ?? {
+            pulled_at: null,
+            followers: null,
+            real: [],
+            approved: [],
+          },
+        ),
       );
     }
 
@@ -398,10 +422,24 @@ async function stubTeam(page: Page, db: Db) {
     db.reads = db.reads.filter((x) => x.post_id !== body.post_id).concat(body);
     return r.fulfill({ status: 201, body: "" });
   });
+  // Signing (POST) answers as Storage does: a URL relative to /storage/v1, which the client completes. The file
+  // itself (GET) is a small solid PNG.
   await page.route("**/storage/v1/object/sign/review-media**", (r) => {
+    if (r.request().method() === "GET")
+      return r.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: solidPng(colourOf(new URL(r.request().url()).pathname), 40, 50),
+      });
     const { paths } = r.request().postDataJSON() as { paths: string[] };
     return r.fulfill(
-      json(paths.map((p) => ({ path: p, signedURL: `${MEDIA}/${p}`, error: null }))),
+      json(
+        paths.map((p) => ({
+          path: p,
+          signedURL: `/object/sign/review-media/${p}?token=t`,
+          error: null,
+        })),
+      ),
     );
   });
 }
@@ -736,21 +774,26 @@ test.describe("Review link (client)", () => {
     await client.context().close();
   });
 
-  // Round B2 (Figma 23e): a profile setup item, on the platform's page; approving it says which part.
-  test("a LinkedIn banner: the page view, then Approve the banner", async ({ browser }, info) => {
+  // Round B2 (Figma 23e) + overnight 1.1: a profile setup item holds the whole profile (banner, picture, bio), shown
+  // together on the platform's page and approved as one.
+  test("a LinkedIn profile: every part on the page, then Approve the profile", async ({
+    browser,
+  }, info) => {
     const db = freshDb();
     db.posts.push({
       id: "p-4",
       client_id: CLIENT,
       review_link_id: "link-4",
       title: null,
-      caption: "",
-      media: [{ path: `${CLIENT}/p-4/blue.png`, type: "image", width: 1128, height: 191 }],
+      caption: "Physician-led weight care, online.",
+      media: [
+        { path: `${CLIENT}/p-4/blue.png`, type: "image", width: 1128, height: 191, part: "banner" },
+        { path: `${CLIENT}/p-4/red.png`, type: "image", width: 400, height: 400, part: "avatar" },
+      ],
       goes_live_at: null,
       status: "in_review",
       sent_at: SENT_AT,
       kind: "profile",
-      profile_part: "banner",
       created_at: "2026-12-09T12:00:00Z",
       updated_at: "2026-12-09T12:00:00Z",
       versions: [
@@ -778,11 +821,12 @@ test.describe("Review link (client)", () => {
     await expect(bar).toContainText("Post 4 of 4");
     const item = postArea(client);
     await expect(item.getByText("Profile setup · LinkedIn").first()).toBeVisible();
-    await expect(item.getByTestId("new-part")).toBeVisible();
+    await expect(item.getByTestId("new-part")).toHaveCount(3);
+    await expect(item.getByText("Physician-led weight care, online.")).toBeVisible();
     // One platform: no tabs, no "approve all".
     await expect(item.getByRole("radio", { name: /LinkedIn,/ })).toHaveCount(0);
     await expect(item.getByRole("button", { name: /approve all/ })).toHaveCount(0);
-    await expect(item.getByRole("button", { name: "Approve the banner" })).toBeVisible();
+    await expect(item.getByRole("button", { name: "Approve the profile" })).toBeVisible();
     if (isWide(client)) {
       await expect(item.getByRole("radio", { name: "Desktop" })).toBeChecked();
       await expect(client).toHaveScreenshot("client-profile.png");
@@ -796,7 +840,7 @@ test.describe("Review link (client)", () => {
       await expect(item).toHaveScreenshot("client-profile.png");
     }
 
-    await item.getByRole("button", { name: "Approve the banner" }).click();
+    await item.getByRole("button", { name: "Approve the profile" }).click();
     const dialog = client.getByRole("dialog", { name: "What’s your name?" });
     await dialog.getByLabel("Your name").fill("Dana");
     await dialog.getByRole("button", { name: "Continue" }).click();
@@ -1508,3 +1552,732 @@ function solidPng(rgb: [number, number, number], width: number, height: number):
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
+
+// ───────────────────────────────────────────── Overnight 1.3 (15 Dec 2026): a real week, start to end
+
+/** Real-size files made in the browser: phone photos (JPEG 3024 × 4032), a wide photo, a short video, a PDF. */
+async function realFiles(page: Page) {
+  const made = await page.evaluate(async () => {
+    const jpeg = async (w: number, h: number, hue: number, label: string) => {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const g = c.getContext("2d")!;
+      const grad = g.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, `hsl(${hue} 60% 55%)`);
+      grad.addColorStop(1, `hsl(${(hue + 40) % 360} 55% 30%)`);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "white";
+      g.font = `bold ${Math.round(w / 8)}px sans-serif`;
+      g.fillText(label, w / 10, h / 2);
+      const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.92));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    };
+    const video = async () => {
+      const c = document.createElement("canvas");
+      c.width = 540;
+      c.height = 960;
+      const g = c.getContext("2d")!;
+      const rec = new MediaRecorder(c.captureStream(30), { mimeType: "video/webm" });
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.start();
+      for (let i = 0; i < 30; i++) {
+        g.fillStyle = `hsl(${i * 8} 60% 50%)`;
+        g.fillRect(0, 0, 540, 960);
+        g.fillStyle = "white";
+        g.font = "bold 80px sans-serif";
+        g.fillText(`Clip ${i}`, 60, 480);
+        await new Promise((r) => setTimeout(r, 33));
+      }
+      rec.stop();
+      await new Promise((r) => (rec.onstop = r));
+      return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
+    };
+    const photos = [];
+    for (let i = 0; i < 6; i++) photos.push(await jpeg(3024, 4032, i * 50, `Slide ${i + 1}`));
+    return {
+      photos,
+      single: await jpeg(4032, 3024, 200, "Walk"),
+      video: await video(),
+    };
+  });
+  const { PDFDocument } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < 8; i++)
+    doc.addPage([1080, 1350]).drawText(`Page ${i + 1}`, { x: 80, y: 1200, size: 72 });
+  return {
+    photos: made.photos.map((b, i) => ({
+      name: `IMG_10${i}.jpg`,
+      mimeType: "image/jpeg",
+      buffer: Buffer.from(b),
+    })),
+    single: { name: "IMG_200.jpg", mimeType: "image/jpeg", buffer: Buffer.from(made.single) },
+    // The browser records WebM; named .mp4 like a phone's export (the player reads what's inside).
+    video: { name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.from(made.video) },
+    pdf: { name: "guide.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) },
+  };
+}
+
+/** The team's writes this walk needs on top of stubTeam: new links, saving posts, uploads, deleting files. */
+async function stubTeamWrites(page: Page, db: Db) {
+  const uploaded = new Map<string, { body: Buffer; type: string }>();
+  await page.route("**/rest/v1/review_links**", (r) => {
+    const req = r.request();
+    if (req.method() !== "POST") return r.fallback();
+    const body = req.postDataJSON() as Row;
+    const row = {
+      id: body.id,
+      client_id: CLIENT,
+      name: body.name,
+      reviewer_name: body.reviewer_name ?? null,
+      created_at: new Date().toISOString(),
+      share_token: "W".repeat(43),
+      expires_at: "2030-01-10T04:59:00.000Z",
+      revoked_at: null,
+      client_opened_at: null,
+      client_opened_name: null,
+      round: 1,
+    };
+    db.links.unshift(row);
+    return r.fulfill(json(storedLink(row), 201));
+  });
+  await page.route("**/rest/v1/rpc/save_review_post", (r) => {
+    const { p_post, p_versions, p_is_new } = r.request().postDataJSON() as {
+      p_post: Row;
+      p_versions: Row[];
+      p_is_new: boolean;
+    };
+    const now = new Date().toISOString();
+    const old = db.posts.find((p) => p.id === p_post.id);
+    const before = old ? versionsOf(old) : [];
+    // As the database does: a version keeps its status unless what it shows changed (then back to To review).
+    const reset = old
+      ? versionsReset(
+          { post: old as never, versions: before as never },
+          { post: p_post as never, versions: p_versions as never },
+        )
+      : [];
+    const versions = p_versions.map((v) => {
+      const was = before.find((b) => b.platform === v.platform);
+      const back = !was || reset.includes(String(v.platform));
+      return {
+        ...v,
+        status: back ? "to_review" : was.status,
+        decided_by_name: back ? null : (was.decided_by_name ?? null),
+        decided_at: back ? null : (was.decided_at ?? null),
+        changed_after_approval: !!was && back && was.status === "approved",
+        updated_at: back ? now : was.updated_at,
+      };
+    });
+    const row = {
+      ...(old ?? { created_at: now, sent_at: null }),
+      ...p_post,
+      kind: p_post.kind ?? "post",
+      updated_at: now,
+      versions,
+    };
+    if (p_is_new) db.posts.push(row);
+    else Object.assign(old!, row);
+    return r.fulfill({ status: 204, body: "" });
+  });
+  // Reading one post back after a save (?id=eq.…): that row, as an object.
+  await page.route("**/rest/v1/review_posts**", (r) => {
+    const id = new URL(r.request().url()).searchParams.get("id")?.replace("eq.", "");
+    if (r.request().method() !== "GET" || !id) return r.fallback();
+    return r.fulfill(json(storedPost(db.posts.find((p) => p.id === id)!)));
+  });
+  await page.route("**/storage/v1/object/upload/sign/review-media/**", (r) => {
+    const path = decodeURIComponent(
+      new URL(r.request().url()).pathname.split("/object/upload/sign/review-media/")[1],
+    );
+    if (r.request().method() === "POST")
+      return r.fulfill(json({ url: `/object/upload/sign/review-media/${path}?token=t` }));
+    // The upload is multipart (as storage-js sends it): keep the file part's bytes and type.
+    const raw = r.request().postDataBuffer();
+    const boundary = /boundary=(.+)$/.exec(r.request().headers()["content-type"] ?? "")?.[1];
+    if (raw && boundary) {
+      for (const part of raw.toString("latin1").split(`--${boundary}`)) {
+        const type = /content-type: *([^\r\n]+)/i.exec(part)?.[1];
+        const start = part.indexOf("\r\n\r\n");
+        if (!type || start < 0) continue;
+        const bytes = part.slice(start + 4).replace(/\r\n$/, "");
+        uploaded.set(path, { body: Buffer.from(bytes, "latin1"), type });
+      }
+    }
+    return r.fulfill(json({ Key: `review-media/${path}` }));
+  });
+  // The files just uploaded, served back at their signed URL, so the cards and previews show the real thing.
+  await page.route("**/storage/v1/object/sign/review-media/**", (r) => {
+    const path = new URL(r.request().url()).pathname.split("/object/sign/review-media/")[1];
+    const file = r.request().method() === "GET" && uploaded.get(decodeURIComponent(path));
+    if (!file) return r.fallback();
+    return r.fulfill({
+      status: 200,
+      contentType: file.type,
+      // pdf.js fetches the document (cross-origin, like the real signed URLs).
+      headers: { "access-control-allow-origin": "*" },
+      body: file.body,
+    });
+  });
+  await page.route("**/storage/v1/object/list/review-media", (r) => r.fulfill(json([])));
+  await page.route("**/storage/v1/object/review-media", (r) => r.fulfill(json([])));
+  /** The client's browser: the same uploaded files at the function's signed URLs. */
+  return (context: BrowserContext) =>
+    context.route(`${MEDIA}/**`, (r) => {
+      const file = uploaded.get(decodeURIComponent(new URL(r.request().url()).pathname.slice(1)));
+      if (!file) return r.fallback();
+      return r.fulfill({
+        status: 200,
+        contentType: file.type,
+        // pdf.js fetches the document (cross-origin, like the real signed URLs).
+        headers: { "access-control-allow-origin": "*" },
+        body: file.body,
+      });
+    });
+}
+
+test.describe("A real week (overnight walkthrough)", () => {
+  test.use({ actionTimeout: 15_000 });
+  test("new link, five real posts, send, the client decides, fix, approve, all done", async ({
+    page,
+    browser,
+  }, info) => {
+    test.setTimeout(240_000);
+    const shots = process.env.WALK_SHOTS;
+    const shot = async (p: Page, name: string) => {
+      // The team's pages scroll; the client's are fitted to the screen, and a full-page capture would resize it
+      // under an open sheet.
+      if (shots)
+        await p.screenshot({
+          path: `${shots}/${info.project.name}-${name}.png`,
+          fullPage: p === page,
+        });
+    };
+    const db: Db = { links: [], posts: [], comments: [], reads: [], calls: [], sends: [] };
+    await stubTeam(page, db);
+    const serveUploads = await stubTeamWrites(page, db);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const files = await (async () => {
+      await page.goto("/");
+      return realFiles(page);
+    })();
+
+    // A first-time team member: no links yet.
+    await ready(page, "/review");
+    await shot(page, "01-review-empty");
+    await page.getByRole("button", { name: "New link" }).first().click();
+    const newLink = page.getByRole("dialog", { name: "New review link" });
+    await newLink.getByLabel("Name").fill("OBU · Week 1");
+    await newLink.getByRole("button", { name: "Make link" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "OBU · Week 1" })).toBeVisible();
+    await shot(page, "02-link-empty");
+
+    // Who reviews for the client.
+    await page.getByRole("button", { name: "Link settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Link settings" });
+    await settings.getByLabel("Reviewer name").fill("Doug");
+    await settings.getByLabel("Name", { exact: true }).click();
+    await expect.poll(() => db.links[0].reviewer_name).toBe("Doug");
+    await page.keyboard.press("Escape");
+
+    const addPost = async () => {
+      await page.getByRole("button", { name: "Add post" }).click();
+      await page.getByRole("list", { name: "Add" }).getByRole("button", { name: /^Post/ }).click();
+      await expect(page.getByRole("heading", { name: "New post" })).toBeVisible();
+    };
+    const input = () => page.getByTestId("review-file-input");
+    const versions = () => page.getByRole("list", { name: "Versions" });
+    const turnOn = (name: string) =>
+      versions()
+        .getByRole("button", { name: `Turn on ${name}`, exact: true })
+        .click();
+    const done = () => expect(page.getByRole("progressbar")).toHaveCount(0);
+    const save = async () => {
+      await page.getByRole("button", { name: "Add to review link" }).click();
+      await expect(page.getByText("Added to OBU · Week 1")).toBeVisible();
+      // The address follows the saved post before going back.
+      await expect(page).not.toHaveURL(/\/new$/);
+      await page.getByRole("link", { name: "OBU · Week 1" }).first().click();
+      await expect(page.getByRole("heading", { level: 1, name: "OBU · Week 1" })).toBeVisible();
+    };
+
+    // 1. A 6-photo carousel on Instagram and Facebook.
+    await addPost();
+    await input().setInputFiles(files.photos);
+    await expect(page.getByTestId("review-thumb")).toHaveCount(6);
+    await done();
+    await page
+      .getByLabel("Main caption")
+      .fill("Hunger was never the problem. Six things we learned this year.\n\n#OurBestUs #GLP1");
+    await turnOn("Facebook");
+    await page.getByLabel("Goes live").fill("2026-12-28T12:00");
+    await shot(page, "03-carousel-filled");
+    await save();
+
+    // 2. One wide photo on Instagram and LinkedIn.
+    await addPost();
+    await input().setInputFiles([files.single]);
+    await done();
+    await page
+      .getByLabel("Main caption")
+      .fill("Small steps count. A walk after dinner is a start.");
+    await turnOn("LinkedIn");
+    await page.getByLabel("Goes live").fill("2026-12-29T12:00");
+    await shot(page, "04-single-filled");
+    await save();
+
+    // 3. A video: Instagram Reel and TikTok.
+    await addPost();
+    await input().setInputFiles([files.video]);
+    await done();
+    await page.getByLabel("Main caption").fill("30 seconds on why we start slow. #OurBestUs");
+    await turnOn("TikTok");
+    await page.getByLabel("Goes live").fill("2026-12-30T12:00");
+    await shot(page, "05-video-filled");
+    await save();
+
+    // 4. Text only, on X.
+    await addPost();
+    await page
+      .getByLabel("Main caption")
+      .fill("Hunger isn’t a willpower problem. It’s biology. We treat it like it.");
+    await turnOn("X");
+    await page.getByLabel("Goes live").fill("2026-12-31T12:00");
+    await shot(page, "06-text-filled");
+    await save();
+
+    // 5. A LinkedIn document.
+    await addPost();
+    await input().setInputFiles([files.pdf]);
+    await done();
+    await page.getByLabel("Main caption").fill("Our 8-page guide to the first month.");
+    await page.getByLabel("Goes live").fill("2027-01-01T12:00");
+    await shot(page, "07-pdf-filled");
+    await save();
+
+    await expect(page.getByRole("article")).toHaveCount(5);
+    await expect(page.getByTestId("cover-page")).toBeVisible();
+    await shot(page, "08-link-five");
+
+    // Preview as client, before sending: the five posts, marked as a preview.
+    const href = (await page
+      .getByRole("link", { name: "Preview as client" })
+      .getAttribute("href"))!;
+    const preview = await clientPage(browser, info, db);
+    await serveUploads(preview.context());
+    await preview.goto(new URL(href, "http://x").pathname + "?preview=1");
+    await preview.getByRole("button", { name: "Start with post 1" }).click();
+    await expect(preview.getByTestId("draft-preview")).toContainText("not sent to Doug yet");
+    await expect(preview.getByRole("navigation", { name: "Posts" }).first()).toContainText(
+      /Post 1 of 5/,
+    );
+    await shot(preview, "09-preview");
+    await preview.context().close();
+
+    // Send to client (just the link).
+    await page.getByRole("button", { name: "Send to client" }).click();
+    const send = page.getByRole("dialog", { name: "Send OBU · Week 1 to Doug?" });
+    await expect(send).toBeVisible();
+    await shot(page, "10-send");
+    await send.getByRole("button", { name: "Just copy the link" }).click();
+    await expect(page.getByText("Round 2 started. Link copied.")).toBeVisible();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+
+    // The client: approves the carousel, a box note and changes on the photo's Instagram, approves the rest.
+    const client = await clientPage(browser, info, db);
+    await serveUploads(client.context());
+    await openAsClient(client, new URL(copied).pathname.slice(3), { intro: true });
+    const intro = client.getByRole("dialog", { name: "Hi Doug, OBU · Week 1 is ready for you" });
+    await expect(intro).toBeVisible();
+    await shot(client, "11-client-intro");
+    await intro.getByRole("button", { name: "Start with post 1" }).click();
+    const area = postArea(client);
+    const nameAsk = client.getByRole("dialog", { name: "What’s your name?" });
+    const giveName = async () => {
+      if (await nameAsk.isVisible().catch(() => false)) {
+        await nameAsk.getByRole("button", { name: "Continue" }).click();
+        await expect(nameAsk).toBeHidden();
+      }
+    };
+    const approveThis = async () => {
+      const all = area.getByRole("button", { name: /approve all \d platforms at once/i });
+      if (await all.isVisible()) await all.click();
+      else
+        await area
+          .getByRole("button", { name: /^Approve / })
+          .first()
+          .click();
+      await giveName();
+    };
+    await expect(area.getByRole("heading", { level: 1 })).toContainText("Hunger was never");
+    await shot(client, "12-client-post1");
+    // Offline: the decision says so and nothing changes; back online it goes through.
+    await client.context().setOffline(true);
+    await approveThis();
+    await expect(client.getByText(/You’re offline\. Nothing on screen is lost/)).toBeVisible();
+    expect(versionsOf(db.posts[0]).map((v) => v.status)).toEqual(["to_review", "to_review"]);
+    await client.context().setOffline(false);
+    await approveThis();
+    await expect(area.getByRole("heading", { level: 1 })).toContainText("Small steps");
+
+    // A box on the photo, then changes asked on Instagram.
+    const drag = async (target: ReturnType<Page["getByRole"]>) => {
+      const b = (await target.boundingBox())!;
+      await client.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.3);
+      await client.mouse.down();
+      await client.mouse.move(b.x + b.width * 0.7, b.y + b.height * 0.6, { steps: 6 });
+      await client.mouse.up();
+    };
+    if (isWide(client)) {
+      await area.getByRole("button", { name: "Open “In the feed” big" }).click();
+      const big = client.getByRole("dialog", { name: /^Instagram, / });
+      await drag(big.getByRole("button", { name: "Leave a note on the post" }));
+      const pop = big.getByRole("form", { name: "New note" });
+      await pop.getByRole("textbox", { name: "New note" }).fill("This corner is too dark");
+      await pop.getByRole("button", { name: "Add note" }).click();
+      await giveName();
+      await expect(big.getByRole("button", { name: "Box 1", exact: true })).toBeVisible();
+      await shot(client, "13-client-box");
+      await client.keyboard.press("Escape");
+      await expect(big).toBeHidden();
+    } else {
+      const target = area.getByRole("button", { name: "Leave a note on the post" }).first();
+      await target.scrollIntoViewIfNeeded();
+      if (isPhone(client)) await target.tap();
+      else await drag(target);
+      const sheet = client.getByRole("dialog", { name: /^Note \d on Instagram/ });
+      // The tap's own click must not close the sheet it opened (it lands on the new backdrop).
+      await client.waitForTimeout(500);
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole("textbox", { name: "Your note" }).fill("This corner is too dark");
+      await shot(client, "13-client-box");
+      await sheet.getByRole("button", { name: "Add note" }).click();
+      await giveName();
+    }
+    await expect.poll(() => db.comments.length).toBe(1);
+    await area.getByRole("button", { name: "Ask for changes" }).first().click();
+    await client
+      .getByRole("textbox", { name: "What should change on Instagram?" })
+      .fill("A warmer photo, please");
+    await (
+      isWide(client)
+        ? notesOn(client, "Instagram")
+        : client.getByRole("dialog", { name: "Ask for changes" })
+    )
+      .getByRole("button", { name: "Ask for changes" })
+      .click();
+    await expect(client.getByText("Changes asked on Instagram. On to LinkedIn.")).toBeVisible();
+    await shot(client, "14-client-changes");
+    await approveThis();
+    for (const title of ["30 seconds", "Hunger isn’t", "Our 8-page guide"]) {
+      await expect(area.getByRole("heading", { level: 1 })).toContainText(title);
+      await shot(client, `15-client-${title.slice(0, 6).replace(/\W/g, "")}`);
+      await approveThis();
+    }
+    await expect(client.getByRole("main").getByRole("listitem").nth(1)).toContainText(/changes/i);
+    await shot(client, "16-client-end");
+    expect(
+      db.posts.map((p) =>
+        versionsOf(p)
+          .map((v) => `${v.platform}:${v.status}`)
+          .join(","),
+      ),
+    ).toEqual([
+      "instagram:approved,facebook:approved",
+      "instagram:changes,linkedin:approved",
+      "instagram:approved,tiktok:approved",
+      "x:approved",
+      "linkedin:approved",
+    ]);
+
+    // The team: the photo's card says what Doug asked; open it and look.
+    await page.reload();
+    await page.locator("h1").first().waitFor();
+    await shot(page, "17-team-after-client");
+
+    // The team fixes it (a new photo and caption), saves it back to Doug, and lets him know.
+    await page
+      .getByRole("article")
+      .filter({ hasText: "Small steps" })
+      .getByRole("link")
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { name: /Small steps/ }).first()).toBeVisible();
+    await shot(page, "18-team-open-changes");
+    await page
+      .getByLabel("Main caption")
+      .fill("Small steps count. A warm walk after dinner is a start.");
+    await page.getByRole("button", { name: "Add to review link" }).click();
+    const back = page.getByRole("dialog").filter({ hasText: /LinkedIn/ });
+    if (await back.isVisible().catch(() => false)) {
+      await shot(page, "19-team-send-back");
+      await back.getByRole("button", { name: "Save and send back" }).click();
+    }
+    await expect(page.getByText("Added to OBU · Week 1")).toBeVisible();
+    await page.getByRole("link", { name: "OBU · Week 1" }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "OBU · Week 1" })).toBeVisible();
+    await shot(page, "20-team-after-fix");
+
+    // Doug looks again: the fixed post is the one to review; he approves it, and it's all done.
+    await client.reload();
+    await client.locator("h1").first().waitFor();
+    await shot(client, "21-client-again");
+    await expect(area.getByRole("heading", { level: 1 })).toContainText("Small steps");
+    await approveThis();
+    await expect(
+      client.getByRole("heading", { level: 1, name: "That’s everything, thank you!" }),
+    ).toBeVisible();
+    await shot(client, "22-client-all-done");
+    expect(db.posts.flatMap((p) => versionsOf(p).map((v) => v.status))).toEqual(
+      Array(8).fill("approved"),
+    );
+    await page.reload();
+    await page.locator("h1").first().waitFor();
+    await expect(page.getByText("All approved")).toBeVisible();
+    await shot(page, "23-team-all-approved");
+    await client.context().close();
+  });
+});
+
+// Round F (15 Dec 2026, 23c 7972:2): the profile screens show this post, the client's real latest posts (from its own
+// pulled accounts) and Review posts approved elsewhere, with "On <date> / After all N".
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+const tile = (key: string, date: string, colour: string, caption = "") => ({
+  key,
+  date,
+  caption,
+  format: "image",
+  media: { key, type: "image", url: `${MEDIA}/grid/${colour}.png`, width: null, height: null },
+});
+const sources = (scope: Locator) =>
+  scope
+    .locator('[data-testid="this-post"], [data-testid="grid-tile"]')
+    .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.source ?? "this"));
+
+test.describe("Real profile grid (Round F)", () => {
+  test("the client: real posts after this one, On 14 Dec / After all 3, followers; Facebook as a list", async ({
+    browser,
+  }, info) => {
+    const db = freshDb();
+    // p-1 (14 Dec) to review; p-2 (16 Dec) approved; p-3 (18 Dec) to review.
+    db.posts = [
+      post("p-1", "Hunger was never the problem", "2026-12-14T17:00:00.000Z", "blue"),
+      post("p-2", "Small steps", "2026-12-16T17:00:00.000Z", "green", {
+        client_status: "approved",
+      }),
+      post("p-3", "Walk it off", "2026-12-18T17:00:00.000Z", "red"),
+    ].map(storedPost);
+    db.grid = {
+      instagram: {
+        pulled_at: daysAgo(2),
+        followers: 1248,
+        real: [
+          tile("real:r1", "2026-12-10T15:00:00Z", "green"),
+          tile("real:r2", "2026-12-05T15:00:00Z", "red"),
+        ],
+        approved: [
+          tile("other-week", "2026-12-17T17:00:00Z", "blue"),
+          tile("too-late", "2026-12-20T17:00:00Z", "blue"),
+        ],
+      },
+      facebook: {
+        pulled_at: daysAgo(2),
+        followers: 12_400,
+        real: [
+          tile("real:f1", "2026-12-11T15:00:00Z", "green", "Our clinic hours over the holidays"),
+        ],
+        approved: [],
+      },
+    };
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    await expect(
+      client.getByRole("heading", { name: "Hunger was never the problem" }),
+    ).toBeVisible();
+
+    let profile: Locator;
+    if (isWide(client)) profile = client.getByTestId("stage-profile");
+    else {
+      await client
+        .getByRole("radiogroup", { name: "View" })
+        .getByRole("radio", { name: "Profile" })
+        .click();
+      profile = client.locator("main");
+    }
+    const grid = profile.getByTestId("profile-grid");
+    // On 14 Dec: this post, then the pulled posts (the approved ones go live later), no grey tiles.
+    await expect.poll(() => sources(grid)).toEqual(["this", "real", "real"]);
+    await expect(grid.locator('[aria-hidden="true"].aspect-\\[3\\/4\\]')).toHaveCount(0);
+    await expect(profile.getByTestId("stat-value")).toHaveText("1,248");
+    await expect(client.getByText("From your accounts, pulled 2 days ago")).toBeVisible();
+    const sw = client.getByRole("radiogroup", { name: "Profile grid" });
+    await expect(sw.getByRole("radio", { name: "On 14 Dec" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    // The stage's phone is short: its screen scrolls to the grid, as a person would.
+    await grid.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    if (isWide(client))
+      await expect(client.getByTestId("stage-profile")).toHaveScreenshot("grid-on.png");
+
+    // After all 3: every post on the link and what's approved up to its last day (18 Dec), newest first.
+    await sw.getByRole("radio", { name: "After all 3" }).click();
+    await expect
+      .poll(() => sources(grid))
+      .toEqual(["link", "approved", "link", "this", "real", "real"]);
+    // The stage's phone is short: its screen scrolls to the grid, as a person would.
+    await grid.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    if (isWide(client))
+      await expect(client.getByTestId("stage-profile")).toHaveScreenshot("grid-after.png");
+    expect(db.calls.filter((c) => c.action === "profile").map((c) => c.platform)).toEqual([
+      "instagram",
+    ]);
+
+    // Facebook's page is a list: this post, then the pulled post as a row.
+    if (isWide(client)) {
+      await client.getByRole("radio", { name: /^Facebook/ }).click();
+      const fb = client.getByTestId("stage-profile");
+      // The switch stays on After all: the link's other two posts above this one, the pulled post below.
+      await expect(fb.getByTestId("grid-post")).toHaveCount(3);
+      await client.getByRole("radio", { name: "On 14 Dec" }).click();
+      await expect(fb.getByTestId("grid-post")).toHaveCount(1);
+      await expect(fb.getByText("Our clinic hours over the holidays")).toBeVisible();
+      await expect(fb.getByTestId("stat-value")).toHaveText("12.4K");
+    }
+    await noSidewaysScroll(client);
+    await client.context().close();
+  });
+
+  test("the client: no pulled posts and nothing approved → this post and grey tiles, no switch for one post", async ({
+    browser,
+  }, info) => {
+    const db = freshDb();
+    db.posts = [
+      post("p-1", "Hunger was never the problem", "2026-12-14T17:00:00.000Z", "blue"),
+    ].map(storedPost);
+    const client = await clientPage(browser, info, db);
+    await openAsClient(client);
+    let profile: Locator;
+    if (isWide(client)) profile = client.getByTestId("stage-profile");
+    else {
+      await client
+        .getByRole("radiogroup", { name: "View" })
+        .getByRole("radio", { name: "Profile" })
+        .click();
+      profile = client.locator("main");
+    }
+    await expect.poll(() => db.calls.some((c) => c.action === "profile")).toBe(true);
+    const grid = profile.getByTestId("profile-grid");
+    await expect(grid.getByTestId("this-post")).toBeVisible();
+    await expect(grid.locator("> span")).toHaveCount(12);
+    await expect(profile.getByTestId("stat-value")).toHaveCount(0);
+    await expect(client.getByRole("radiogroup", { name: "Profile grid" })).toHaveCount(0);
+    await client.context().close();
+  });
+
+  test("the team: the same grid from the client's own pull and approved posts (with RLS)", async ({
+    page,
+  }) => {
+    const db = freshDb();
+    await stubTeam(page, db);
+    // The team reads the tables itself: its own is_self row, the newest pull, its posts and followers.
+    await page.route("**/rest/v1/competitors**", (r) =>
+      r.fulfill(
+        json(
+          new URL(r.request().url()).searchParams.get("is_self") === "eq.true"
+            ? [{ id: "self-1" }]
+            : [],
+        ),
+      ),
+    );
+    await page.route("**/rest/v1/pulls**", (r) =>
+      r.fulfill(
+        json([{ id: "pull-1", started_at: daysAgo(3), finished_at: daysAgo(3), carried: {} }]),
+      ),
+    );
+    await page.route("**/rest/v1/posts**", (r) =>
+      r.fulfill(
+        json([
+          {
+            id: "r1",
+            external_id: "x1",
+            posted_at: "2026-12-10T15:00:00Z",
+            caption: "",
+            format: "image",
+            thumbnail_path: `${CLIENT}/pull-1/green.png`,
+          },
+          {
+            id: "r2",
+            external_id: "x2",
+            posted_at: "2026-12-05T15:00:00Z",
+            caption: "",
+            format: "image",
+            thumbnail_path: `${CLIENT}/pull-1/red.png`,
+          },
+        ]),
+      ),
+    );
+    await page.route("**/rest/v1/pull_tasks**", (r) => r.fulfill(json([{ followers: 980 }])));
+    await page.route("**/rest/v1/review_versions**", (r) =>
+      r.fulfill(
+        json([
+          {
+            platform: "instagram",
+            status: "approved",
+            format: "post",
+            caption: null,
+            media: null,
+            post: {
+              id: "elsewhere",
+              review_link_id: "link-9",
+              kind: "post",
+              goes_live_at: "2026-12-15T17:00:00Z",
+              caption: "From another week",
+              media: [
+                { path: `${CLIENT}/elsewhere/blue.png`, type: "image", width: 1080, height: 1350 },
+              ],
+            },
+          },
+        ]),
+      ),
+    );
+    await page.route("**/storage/v1/object/sign/post-thumbs**", (r) => {
+      if (r.request().method() === "GET")
+        return r.fulfill({
+          status: 200,
+          contentType: "image/png",
+          body: solidPng(colourOf(new URL(r.request().url()).pathname), 40, 50),
+        });
+      const { paths } = r.request().postDataJSON() as { paths: string[] };
+      return r.fulfill(
+        json(
+          paths.map((p) => ({
+            path: p,
+            signedURL: `/object/sign/post-thumbs/${p}?token=t`,
+            error: null,
+          })),
+        ),
+      );
+    });
+    await ready(page, "/review/link-4/p-1");
+    const preview = page.getByRole("region", { name: "Preview" });
+    await preview
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: "Profile" })
+      .click();
+    const grid = preview.getByTestId("profile-grid");
+    // On 14 Dec: the approved post from another week goes live on the 15th, after this one.
+    await expect.poll(() => sources(grid)).toEqual(["this", "real", "real"]);
+    await expect(preview.getByTestId("stat-value")).toHaveText("980");
+    await expect(preview.getByText("From OBU Health’s accounts, pulled 3 days ago")).toBeVisible();
+    await preview.getByRole("radio", { name: "After all 3" }).click();
+    await expect
+      .poll(() => sources(grid))
+      .toEqual(["link", "link", "approved", "this", "real", "real"]);
+    await expect(grid.getByTestId("grid-tile").first().locator("img")).toBeVisible();
+    await grid.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await expect(preview.locator("figure").first()).toHaveScreenshot("team-grid-after.png");
+  });
+});

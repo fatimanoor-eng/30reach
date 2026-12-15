@@ -172,27 +172,36 @@ describe("versionsReset (same cases as the triggers, scripts/check-review.mjs)",
 });
 
 describe("approveAll", () => {
-  it("the versions not approved yet", () => {
+  it("Overnight 1.3: the versions still to review, not one with changes asked", () => {
     expect(
       approveAll([
         { platform: "instagram", status: "approved" },
         { platform: "x", status: "changes" },
         { platform: "linkedin", status: "to_review" },
       ]),
-    ).toEqual(["x", "linkedin"]);
+    ).toEqual(["linkedin"]);
   });
 });
 
-describe("Round B2: a profile item's part", () => {
-  it("changing the part sends the version back, like a new date", () => {
-    const profile = { ...post, media: [img(1)], goes_live_at: null, profile_part: "avatar" };
+describe("Overnight 1.1: a profile item's parts", () => {
+  it("a new image or bio sends the profile back; nothing changed keeps it", () => {
+    const profile = { ...post, media: [{ ...img(1), part: "avatar" }], goes_live_at: null };
     const decided = [
       { ...version("linkedin"), format: "profile", status: "approved" as VersionStatus },
     ];
     expect(
       versionsReset(
         { post: profile, versions: decided },
-        { post: { ...profile, profile_part: "banner" }, versions: decided },
+        {
+          post: { ...profile, media: [...profile.media, { ...img(2), part: "banner" }] },
+          versions: decided,
+        },
+      ),
+    ).toEqual(["linkedin"]);
+    expect(
+      versionsReset(
+        { post: profile, versions: decided },
+        { post: { ...profile, caption: "A new bio" }, versions: decided },
       ),
     ).toEqual(["linkedin"]);
     expect(
@@ -211,8 +220,8 @@ describe("Round B2: decideTargets", () => {
     expect(decideTargets(versions, "x", "approved")).toEqual({ platforms: ["x"] });
     expect(decideTargets(versions, "linkedin", "changes")).toEqual({ platforms: ["linkedin"] });
   });
-  it("all = the versions not approved yet, approving only", () => {
-    expect(decideTargets(versions, "all", "approved")).toEqual({ platforms: ["x", "linkedin"] });
+  it("all = the versions still to review, approving only", () => {
+    expect(decideTargets(versions, "all", "approved")).toEqual({ platforms: ["linkedin"] });
     expect(decideTargets(versions, "all", "changes")).toEqual({ error: "decision" });
   });
   it("a platform the post doesn't have", () => {

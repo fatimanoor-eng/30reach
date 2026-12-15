@@ -5,12 +5,12 @@
 //   that screen (the kit's screen without the phone around it). A tap drops a pin (a drag draws a box from tablet
 //   width) and opens the note sheet (23k). At the bottom: "2 notes on Instagram" (the notes, in a sheet), "Approve
 //   all 4", Approve Instagram, Ask for changes (a sheet asking what should change).
+import { GridSwitch } from "../GridSwitch";
 import { MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { ResponsiveDialog } from "../../../components/ResponsiveDialog";
 import { SegmentedControl } from "../../../components/SegmentedControl";
 import { FeedbackThread } from "../FeedbackThread";
-import type { PreviewMedia } from "../identity";
 import { BarePhone } from "../phone-context";
 import { profileLine } from "../profile-rules";
 import { previewViews, type PreviewView, viewLabel } from "../review-formats";
@@ -23,15 +23,7 @@ import { PlatformTabs, ProfileItem } from "./PostStage";
 import type { PublicPost } from "./public-api";
 import type { PostReviewState } from "./use-post-review";
 
-export function MobileReview({
-  s,
-  post,
-  others,
-}: {
-  s: PostReviewState;
-  post: PublicPost;
-  others: PreviewMedia[];
-}) {
+export function MobileReview({ s, post }: { s: PostReviewState; post: PublicPost }) {
   const profile = post.kind === "profile";
   const format = s.shown.formats[s.platform] ?? null;
   const views = previewViews(s.platform, format).map((v) => v.view);
@@ -79,7 +71,7 @@ export function MobileReview({
                 { value: "desktop", label: "Desktop" },
               ]}
             />
-            <ProfileItem post={post} platform={s.platform} view={pageView} />
+            <ProfileItem post={post} platform={s.platform} view={pageView} fitted={false} />
           </>
         ) : (
           <>
@@ -95,9 +87,10 @@ export function MobileReview({
                 options={views.map((v) => ({ value: v, label: viewLabel(v, s.platform) }))}
               />
             )}
+            {view === "profile" && <GridSwitch />}
             <BarePhone.Provider value>
               <div className="mx-auto w-full max-w-105">
-                <PostPhone s={s} others={others} view={view} drawable />
+                <PostPhone s={s} view={view} drawable />
               </div>
             </BarePhone.Provider>
           </>

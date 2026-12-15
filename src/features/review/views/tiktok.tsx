@@ -22,6 +22,7 @@ import { useIdentity } from "../identity";
 import { BrandAvatar, PhoneFrame, Placeholder } from "../PhoneFrame";
 import { NoPins, Shot } from "../PinLayer";
 import { useSlide } from "../pin-layer";
+import { useProfileGrid } from "../grid-context";
 import { CaptionText, Carousel, Dots, NavBar, NavTab, NO_CAPTION, ProfileTiles } from "./parts";
 import { Bio, Stat } from "./profile";
 import type { ViewProps } from "./types";
@@ -141,8 +142,9 @@ export function TikTokPost({ caption, media, format }: ViewProps) {
   );
 }
 
-export function TikTokProfile({ media, others }: ViewProps) {
+export function TikTokProfile({ media }: ViewProps) {
   const who = useIdentity("tiktok");
+  const followers = useProfileGrid()?.followers;
   return (
     <PhoneFrame label="TikTok profile" bottom={<TikTokNav dark={false} />}>
       <NoPins>
@@ -152,7 +154,7 @@ export function TikTokProfile({ media, others }: ViewProps) {
           <span className="text-small font-semibold">@{who.handle}</span>
           <div aria-hidden="true" className="flex w-full justify-around pt-1">
             <Stat label="Following" />
-            <Stat label="Followers" />
+            <Stat label="Followers" value={followers} />
             <Stat label="Likes" />
           </div>
           <div aria-hidden="true" className="flex gap-1.5 pt-2">
@@ -171,7 +173,7 @@ export function TikTokProfile({ media, others }: ViewProps) {
             <span className="h-0.5 w-15 bg-ink" />
           </span>
         </div>
-        <ProfileTiles current={media[0]} others={others} views />
+        <ProfileTiles current={media[0]} views />
       </NoPins>
     </PhoneFrame>
   );

@@ -2,6 +2,7 @@
 // come from Client settings; what we don't have (counts, a cover, highlights, a category) stays grey, never a made-up
 // number.
 import type { Identity } from "../identity";
+import { followerCount } from "../grid-rules";
 import { Placeholder } from "../PhoneFrame";
 import { bioFor } from "../profile-rules";
 import type { ReviewPlatform } from "../review-rules";
@@ -34,25 +35,41 @@ export function Bio({
 /** A count we don't have: a grey bar over (or before) its label. */
 export function Stat({
   label,
+  value,
   inline = false,
   center = true,
 }: {
   label: string;
+  /** Round F: the real count (followers from the last pull); none → a grey bar. */
+  value?: number | null;
   /** "▬ followers" on one line (Facebook, X, LinkedIn). */
   inline?: boolean;
   center?: boolean;
 }) {
+  const known = value != null;
   if (inline)
     return (
       <span className="inline-flex items-center gap-1">
-        <Placeholder className="h-2 w-6" />
+        {known ? (
+          <span data-testid="stat-value" className="font-semibold text-ink">
+            {followerCount(value)}
+          </span>
+        ) : (
+          <Placeholder className="h-2 w-6" />
+        )}
         <span>{label}</span>
       </span>
     );
   return (
     <span className={`flex flex-col gap-1 ${center ? "items-center" : ""}`}>
-      <Placeholder className="h-3 w-8" />
-      <span className="text-phone whitespace-nowrap text-muted">{label}</span>
+      {known ? (
+        <span data-testid="stat-value" className="text-phone leading-3 font-semibold">
+          {followerCount(value)}
+        </span>
+      ) : (
+        <Placeholder className="h-3 w-8" />
+      )}
+      <span className="text-phone-sm whitespace-nowrap text-muted">{label}</span>
     </span>
   );
 }

@@ -108,6 +108,20 @@ export function normalizePlatforms(
   );
 }
 
+/**
+ * Overnight 1.3 (15 Dec 2026): after media is added, if none of the ticked platforms can take it (a PDF on a post
+ * ticked for Instagram), tick the ones that can instead (LinkedIn). Otherwise the ticks stay as they are.
+ */
+export function platformsAfterAdd(
+  platforms: readonly ReviewPlatform[],
+  media: readonly MediaLike[],
+  own: OwnMedia = {},
+): ReviewPlatform[] {
+  if (normalizePlatforms(platforms, media, own).length) return [...platforms];
+  const usable = REVIEW_PLATFORMS.filter((p) => !platformBlocked(p, mediaFor(p, media, own)));
+  return usable.length && usable.length < REVIEW_PLATFORMS.length ? usable : [...platforms];
+}
+
 /** Does the format fit the media? null = yes, else why not (shown on the greyed-out option). */
 export function formatBlocked(
   platform: ReviewPlatform,
@@ -219,10 +233,6 @@ export function resolveFormats(
   }
   return out;
 }
-
-/** Full screen 9:16 formats: Feed / Full screen in the View toggle. */
-export const isFullScreen = (format: FormatId | null | undefined) =>
-  format === "story" || format === "reel";
 
 /** Formats with no caption on the platform (a Story has none). */
 export const hasCaption = (format: FormatId | null | undefined) => format !== "story";

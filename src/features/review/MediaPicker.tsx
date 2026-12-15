@@ -13,7 +13,7 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { AlertCircle, FileText, Plus, Upload, X } from "lucide-react";
-import { type DragEvent, useRef, useState } from "react";
+import { type DragEvent, useId, useRef, useState } from "react";
 import { MAX_IMAGES, mediaSummary } from "./review-rules";
 import type { Composer as ComposerApi, ComposerItem, MediaTarget } from "./use-composer";
 
@@ -29,6 +29,7 @@ export function MediaPicker({
   urls,
   onError,
   single = false,
+  inputTestId = "review-file-input",
 }: {
   composer: ComposerApi;
   /** The list it edits: the main media or a version's own. */
@@ -39,7 +40,10 @@ export function MediaPicker({
   onError: (messages: string[]) => void;
   /** Round B2: a profile item's one photo (images only, a new one replaces it; no order, no cover). */
   single?: boolean;
+  /** Overnight 1.1: a profile item has two pickers (banner, picture), each with its own file input for tests. */
+  inputTestId?: string;
 }) {
+  const labelId = useId();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const sensors = useSensors(
@@ -72,7 +76,7 @@ export function MediaPicker({
   return (
     <div>
       <div className="mb-2.5 flex items-baseline justify-between gap-2">
-        <span className="text-body-sm font-medium" id="media-label">
+        <span className="text-body-sm font-medium" id={labelId}>
           {label}
         </span>
         <span className="text-small text-muted">{mediaSummary(items)}</span>
@@ -85,7 +89,7 @@ export function MediaPicker({
         className="sr-only"
         tabIndex={-1}
         aria-hidden="true"
-        data-testid="review-file-input"
+        data-testid={inputTestId}
         onChange={(e) => {
           add(e.target.files);
           e.target.value = "";
@@ -93,6 +97,7 @@ export function MediaPicker({
       />
       <button
         type="button"
+        aria-describedby={labelId}
         onClick={() => input.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
@@ -131,7 +136,7 @@ export function MediaPicker({
             onDragCancel={() => (keyboardSlot.at = null)}
           >
             <ol
-              aria-labelledby="media-label"
+              aria-labelledby={labelId}
               className="mt-3 grid grid-cols-4 gap-2 @sm:grid-cols-5 @xl:grid-cols-7"
             >
               {items.map((item, i) => (
@@ -161,9 +166,27 @@ export function MediaPicker({
           {items.length > 1 && (
             <p className="mt-2.5 text-small text-muted">Drag to change the order.</p>
           )}
+          <UploadFailures items={items} />
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Overnight 1.4: why a file didn't upload, in words (the thumbnail's own label is short, and a tooltip never shows
+ * on a phone), with what to do next.
+ */
+function UploadFailures({ items }: { items: readonly { error?: string }[] }) {
+  const failed = items.filter((i) => i.error);
+  if (!failed.length) return null;
+  const reasons = [...new Set(failed.map((i) => i.error!))];
+  return (
+    <p role="alert" data-testid="upload-failed" className="mt-2.5 text-small text-spark-text">
+      {failed.length === 1 ? "1 file didn’t upload" : `${failed.length} files didn’t upload`}:{" "}
+      {reasons.join(" ")} Remove {failed.length === 1 ? "it" : "them"} and add{" "}
+      {failed.length === 1 ? "it" : "them"} again.
+    </p>
   );
 }
 

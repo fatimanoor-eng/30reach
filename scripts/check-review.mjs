@@ -486,80 +486,82 @@ async function checkProfile() {
         media: [],
         goes_live_at: null,
         kind: "profile",
-        profile_part: "banner",
         ...over,
       }).then(() => id);
     };
     const version = (postId, platform, format = "profile") =>
       admin("POST", "review_versions", { post_id: postId, platform, format, position: 0 });
+    // Overnight 1.1: one item holds every part; its images say which part they are.
+    const banner = (n) => ({ ...img(n), part: "banner" });
+    const avatar = (n) => ({ ...img(n), part: "avatar" });
 
     await refusedWith(
       "profile item with a date",
-      () => newPost({ media: [img(1)], goes_live_at: "2026-12-28T17:00:00Z" }),
+      () => newPost({ media: [banner(1)], goes_live_at: "2026-12-28T17:00:00Z" }),
       "review_posts_profile_content_check",
     );
     await refusedWith(
-      "profile item with 2 images",
-      () => newPost({ media: [img(1), img(2)] }),
+      "profile item with two banners",
+      () => newPost({ media: [banner(1), banner(2)] }),
+      "review_posts_profile_content_check",
+    );
+    await refusedWith(
+      "profile image without a part",
+      () => newPost({ media: [img(1)] }),
       "review_posts_profile_content_check",
     );
     await refusedWith(
       "profile item with a video",
-      () => newPost({ media: [img(1, "video")] }),
+      () => newPost({ media: [{ ...img(1, "video"), part: "avatar" }] }),
       "review_posts_profile_content_check",
     );
     await refusedWith(
-      "bio with an image",
-      () => newPost({ profile_part: "bio", caption: "Hi", media: [img(1)] }),
+      "profile item with 3 images",
+      () => newPost({ media: [banner(1), avatar(2), { ...img(3), part: "avatar" }] }),
       "review_posts_profile_content_check",
-    );
-    await refusedWith(
-      "post with a profile part",
-      () => newPost({ kind: "post", profile_part: "banner" }),
-      "review_posts_kind_profile_part_check",
     );
 
-    const banner = await newPost({ media: [img(1)] });
-    report(true, "LinkedIn banner item", "accepted (no date, one image)");
+    const whole = await newPost({ media: [banner(1), avatar(2)], caption: "Our bio" });
+    report(true, "LinkedIn profile item", "accepted (banner + picture + bio, no date)");
     await refusedWith(
-      "banner on Instagram",
-      () => version(banner, "instagram"),
+      "a profile with a banner on Instagram",
+      () => version(whole, "instagram"),
       "profile_part_platform",
     );
     await refusedWith(
       "profile item, post format",
-      () => version(banner, "linkedin", "images"),
+      () => version(whole, "linkedin", "images"),
       "profile_format",
     );
-    await accepted("LinkedIn version", () => version(banner, "linkedin"));
+    await accepted("LinkedIn version", () => version(whole, "linkedin"));
     await refusedWith(
       "a second platform",
-      () => version(banner, "facebook"),
+      () => version(whole, "facebook"),
       "profile_one_platform",
     );
 
-    // A change of part sends the approved version back, marked "changed after approval".
-    await admin("PATCH", `review_versions?post_id=eq.${banner}`, { status: "approved" });
-    await admin("PATCH", `review_posts?id=eq.${banner}`, { profile_part: "avatar" });
+    // A new bio sends the approved profile back, marked "changed after approval".
+    await admin("PATCH", `review_versions?post_id=eq.${whole}`, { status: "approved" });
+    await admin("PATCH", `review_posts?id=eq.${whole}`, { caption: "A new bio" });
     const [after] = await admin(
       "GET",
-      `review_versions?post_id=eq.${banner}&select=status,changed_after_approval`,
+      `review_versions?post_id=eq.${whole}&select=status,changed_after_approval`,
     );
     report(
       after?.status === "to_review" && after.changed_after_approval === true,
-      "part changed: back to To review",
+      "bio changed: back to To review",
       `status ${after?.status}, changed_after_approval ${after?.changed_after_approval}`,
     );
 
-    const avatar = await newPost({ profile_part: "avatar", media: [img(2)] });
-    await accepted("Instagram profile picture", () => version(avatar, "instagram"));
+    const insta = await newPost({ media: [avatar(2)], caption: "Hi" });
+    await accepted("Instagram profile (picture + bio)", () => version(insta, "instagram"));
     await refusedWith(
-      "Instagram picture → banner",
-      () => admin("PATCH", `review_posts?id=eq.${avatar}`, { profile_part: "banner" }),
+      "Instagram profile + a banner",
+      () => admin("PATCH", `review_posts?id=eq.${insta}`, { media: [avatar(2), banner(3)] }),
       "profile_part_platform",
     );
 
-    const post = await newPost({ kind: "post", profile_part: null, caption: "A post" });
+    const post = await newPost({ kind: "post", caption: "A post" });
     await refusedWith(
       "post with the profile format",
       () => version(post, "instagram"),

@@ -30,6 +30,7 @@ import { BrandAvatar, PhoneFrame, Placeholder } from "../PhoneFrame";
 import { NoPins, Shot } from "../PinLayer";
 import { useSlide } from "../pin-layer";
 import { etDay } from "../review-rules";
+import { useProfileGrid } from "../grid-context";
 import {
   CaptionText,
   Carousel,
@@ -179,8 +180,9 @@ export function InstagramPost({
   );
 }
 
-export function InstagramProfile({ media, others, format }: ViewProps) {
+export function InstagramProfile({ media, format }: ViewProps) {
   const who = useIdentity("instagram");
+  const followers = useProfileGrid()?.followers;
   return (
     <PhoneFrame label="Instagram profile" bottom={<IgNav />}>
       <NoPins>
@@ -197,11 +199,11 @@ export function InstagramProfile({ media, others, format }: ViewProps) {
             who={who}
             className="aspect-square w-full"
             ring
-            ringClassName="w-[26%] max-w-19"
+            ringClassName="w-[23%] max-w-19"
           />
-          <div aria-hidden="true" className="flex min-w-0 flex-1 justify-between gap-1 pl-1">
+          <div aria-hidden="true" className="flex min-w-0 flex-1 justify-between gap-0.5">
             <Stat label="posts" />
-            <Stat label="followers" />
+            <Stat label="followers" value={followers} />
             <Stat label="following" />
           </div>
         </div>
@@ -241,7 +243,7 @@ export function InstagramProfile({ media, others, format }: ViewProps) {
             <SquareUser size={20} />
           </span>
         </div>
-        <ProfileTiles current={media[0]} others={others} reel={format === "reel"} />
+        <ProfileTiles current={media[0]} reel={format === "reel"} />
       </NoPins>
     </PhoneFrame>
   );

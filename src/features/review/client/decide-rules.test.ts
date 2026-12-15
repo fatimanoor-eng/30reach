@@ -46,8 +46,15 @@ describe("approveAllLine", () => {
   });
   it("some approved: the N left", () => {
     expect(
-      approveAllLine([v("instagram", "approved"), v("x"), v("facebook", "changes")], "x"),
-    ).toBe("approve the 2 left at once");
+      approveAllLine([v("instagram", "approved"), v("x"), v("facebook"), v("tiktok")], "x"),
+    ).toBe("approve the 3 left at once");
+  });
+  it("Overnight 1.3: a version with changes asked isn't swept up", () => {
+    // Changes on Instagram, LinkedIn on screen: only LinkedIn left, and it's the main button.
+    expect(approveAllLine([v("instagram", "changes"), v("linkedin")], "linkedin")).toBeNull();
+    expect(approveAllLine([v("instagram", "changes"), v("x"), v("facebook")], "x")).toBe(
+      "approve the 2 left at once",
+    );
   });
   it("the only one left is on screen: no line (the main button does it)", () => {
     expect(approveAllLine([v("instagram", "approved"), v("x")], "x")).toBeNull();
@@ -64,12 +71,11 @@ describe("approveAllLine", () => {
 
 describe("approveLabel", () => {
   it("a post: the platform", () => {
-    expect(approveLabel("instagram", null)).toBe("Approve Instagram");
+    expect(approveLabel("instagram")).toBe("Approve Instagram");
   });
-  it("a profile item: the part, by the platform's name for it", () => {
-    expect(approveLabel("linkedin", "banner")).toBe("Approve the banner");
-    expect(approveLabel("facebook", "banner")).toBe("Approve the cover photo");
-    expect(approveLabel("x", "avatar")).toBe("Approve the profile picture");
+  it("a profile item: the whole profile", () => {
+    expect(approveLabel("linkedin", true)).toBe("Approve the profile");
+    expect(approveLabel("instagram", true)).toBe("Approve the profile");
   });
 });
 

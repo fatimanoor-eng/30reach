@@ -8,7 +8,6 @@ import { Check, PenLine, SendHorizontal } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../../components/Button";
 import { FeedbackThread } from "../FeedbackThread";
-import type { PreviewMedia } from "../identity";
 import { PinLayerContext } from "../pin-layer";
 import { PlatformView } from "../PlatformViews";
 import { captionFor, type PreviewView } from "../review-formats";
@@ -21,14 +20,11 @@ import type { PostReviewState } from "./use-post-review";
 /** One phone, as the client sees it. `drawable`: a click drops a pin, a drag draws a box (not on the profile). */
 export function PostPhone({
   s,
-  others,
   view,
   drawable,
   onPlaced,
 }: {
   s: PostReviewState;
-  /** The other posts' covers on this link (the profile grid). */
-  others: PreviewMedia[];
   view: PreviewView;
   drawable: boolean;
   /** A pin or box was just placed on this phone. */
@@ -60,7 +56,6 @@ export function PostPhone({
         format={format}
         caption={captionFor(s.platform, post.caption, post.captions)}
         media={post.media}
-        others={others}
         goesLiveAt={post.goes_live_at}
         poll={post.poll}
         thread={post.thread}
@@ -85,8 +80,7 @@ export function StatusPill({ status }: { status: PublicPost["client_status"] }) 
 /** The platform's decision on screen: "Approve Instagram", or "Instagram approved" once it is. */
 function approveText(s: PostReviewState, post: PublicPost) {
   const profile = post.kind === "profile";
-  if (s.version?.status !== "approved")
-    return approveLabel(s.platform, profile ? post.profile_part : null);
+  if (s.version?.status !== "approved") return approveLabel(s.platform, profile);
   return profile || post.platforms.length === 1
     ? "Approved"
     : `${REVIEW_PLATFORM_NAME[s.platform]} approved`;

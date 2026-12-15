@@ -28,9 +28,11 @@ import { BrandAvatar, MediaView, PhoneFrame, Placeholder } from "../PhoneFrame";
 import { NoPins, Shot } from "../PinLayer";
 import { useSlide } from "../pin-layer";
 import { LinkCard } from "./formats";
+import { useProfileGrid } from "../grid-context";
 import {
   CaptionText,
   FrameButtons,
+  GridPosts,
   NavBar,
   NavTab,
   NO_CAPTION,
@@ -261,6 +263,7 @@ export function FacebookPost({
 /** The page: cover, picture, name, counts, bio, Follow / Message, tabs; this post first, outlined. */
 export function FacebookProfile({ caption, media, format, link }: ViewProps) {
   const who = useIdentity("facebook");
+  const followers = useProfileGrid()?.followers;
   return (
     <PhoneFrame label="Facebook page" bottom={<FbNav />}>
       <NoPins>
@@ -272,7 +275,7 @@ export function FacebookProfile({ caption, media, format, link }: ViewProps) {
           </span>
           <p className="pt-1 text-card font-bold">{who.name}</p>
           <p aria-hidden="true" className="flex items-center gap-1 text-phone text-muted">
-            <Stat inline label="followers" /> · <Stat inline label="following" />
+            <Stat inline label="followers" value={followers} /> · <Stat inline label="following" />
           </p>
           <Bio who={who} platform="facebook" className="pt-1.5 text-phone" />
           <div aria-hidden="true" className="flex gap-1.5 pt-3 text-small font-semibold">
@@ -294,18 +297,20 @@ export function FacebookProfile({ caption, media, format, link }: ViewProps) {
           <span className="py-2.5">Reels</span>
         </div>
         <Separator />
-        <ThisPost tagClass="top-2.5 right-10">
-          <FbHeader who={who} close={false} />
-          <FbBody
-            text={caption.trim()}
-            media={media}
-            format={format}
-            link={link}
-            opened={false}
-            max={60}
-          />
-          <FbActions />
-        </ThisPost>
+        <GridPosts who={who}>
+          <ThisPost tagClass="top-2.5 right-10">
+            <FbHeader who={who} close={false} />
+            <FbBody
+              text={caption.trim()}
+              media={media}
+              format={format}
+              link={link}
+              opened={false}
+              max={60}
+            />
+            <FbActions />
+          </ThisPost>
+        </GridPosts>
       </NoPins>
     </PhoneFrame>
   );

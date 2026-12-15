@@ -48,6 +48,14 @@ export type PublicRequest =
       preview: boolean;
     }
   | {
+      /** Round F: the profile grid's data for one platform (loaded when a profile screen first opens). */
+      action: "profile";
+      token: string;
+      platform: string;
+      /** "Preview as client" on a link not sent yet: only for a signed-in team member (index.ts checks). */
+      preview: boolean;
+    }
+  | {
       action: "comment";
       token: string;
       postId: string;
@@ -137,6 +145,10 @@ export function parseRequest(body: Record<string, unknown>): PublicRequest | Bad
       name: cleanName(body.name),
       preview: body.preview === true,
     };
+  if (action === "profile") {
+    if (!isPlatform(body.platform)) return { error: "bad_request", field: "platform" };
+    return { action, token, platform: body.platform, preview: body.preview === true };
+  }
   if (action !== "comment" && action !== "decide") return { error: "bad_request", field: "action" };
 
   const postId = text(body.post_id);
@@ -245,6 +257,8 @@ export type StoredMedia = {
   width: number | null;
   height: number | null;
   pages?: number | null;
+  /** Profile setup items (overnight 1.1): which part of the profile the image is. */
+  part?: "banner" | "avatar";
 };
 
 /** Every file a post shows (its media, then each thread part's), for one batch of signed URLs. */
@@ -260,6 +274,7 @@ export function publicMedia(m: StoredMedia, key: string, urls: Map<string, strin
     width: m.width ?? null,
     height: m.height ?? null,
     ...(m.type === "pdf" ? { pages: m.pages ?? null } : {}),
+    ...(m.part ? { part: m.part } : {}),
     url: urls.get(m.path) ?? null,
   };
 }

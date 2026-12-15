@@ -14,18 +14,25 @@
 // preview (ProfilePreview). Feedback shows the pins and decisions of the platform the preview shows.
 // Round D (15 Dec 2026): the pins and boxes are on the phone. The notes' state (useTeamNotes) is here, shared by the
 // phone (ReviewPreview) and the Notes rail (TeamFeedback).
+// Overnight 1.2 (15 Dec): leaving with unsaved changes, by any way out (Back, another post, the sidebar), asks Save /
+// Discard / Keep editing (LeaveDialog, with React Router's blocker). The header's ⋯ menu deletes the post.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BackLink } from "../../components/BackLink";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { LoadError } from "../../components/LoadError";
+import { MoreMenu } from "../../components/MoreMenu";
 import { SkeletonCard } from "../../components/Skeleton";
 import { useToast } from "../../components/toast-context";
 import { useClient, useClientPath } from "../../lib/useClient";
 import { AllPostsDrawer } from "./AllPostsDrawer";
 import { Composer } from "./Composer";
+import type { SaveBlockers } from "./save-blockers";
+import { deleteLabel } from "./delete-rules";
+import { DeletePostDialog } from "./DeletePostDialog";
+import { LeaveDialog } from "./LeaveDialog";
 import { dropFiles, peekFiles, usePasteFiles } from "./home/paste";
 import type { PreviewMedia } from "./identity";
 import { IdentityContext, useTeamIdentity } from "./identity";
@@ -34,6 +41,7 @@ import {
   type ReviewPost,
   useMarkRead,
   useMediaUrls,
+  useTeamGrid,
   useReviewComments,
   useReviewLinks,
   useReviewPosts,
@@ -47,7 +55,10 @@ import { NewNote, TeamFeedback } from "./TeamFeedback";
 import { useTeamNotes } from "./use-team-notes";
 import { domainOf, normalizeUrl } from "./review-formats";
 import { etToIso } from "./review-rules";
+import { captionFor } from "./review-formats";
+import { ProfileGridContext, useGridState } from "./grid-context";
 import { ProfileComposer } from "./ProfileComposer";
+import { hasBanner, partImage } from "./profile-rules";
 import { ProfilePreview } from "./ProfilePreview";
 import { ReviewPreview } from "./ReviewPreview";
 import { type ComposerItem, useComposer } from "./use-composer";
@@ -82,9 +93,13 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const [search] = useSearchParams();
   const newKind = search.get("kind") === "profile" ? "profile" : "post";
   const [drawerOpen, setDrawerOpen] = useState(false);
-  /** Leaving a post with unsaved changes: what to do once they agree. */
+  /** Leaving a post with unsaved changes: what to do once they choose (Save or Discard). */
   const [pending, setPending] = useState<(() => void) | null>(null);
-  const [discarding, setDiscarding] = useState(false);
+  const [leaving, setLeaving] = useState<"saving" | "discarding" | null>(null);
+  const [blockers, setBlockers] = useState<SaveBlockers>({ add: [], draft: [] });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  /** Set while we navigate on purpose (after a save, discard or delete), so the blocker lets it through. */
+  const passing = useRef(false);
   /** Saving would undo an approval: the save to run once they agree. */
   const [confirmSave, setConfirmSave] = useState<"draft" | "in_review" | null>(null);
 
@@ -155,16 +170,56 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         width: i.width,
         height: i.height,
         pages: i.pages,
+        ...(i.part ? { part: i.part } : {}),
       }));
   const media = toPreview(state.items);
   const ownPreview = Object.fromEntries(
     Object.entries(state.own).map(([p, items]) => [p, toPreview(items!)]),
   );
-  const others: PreviewMedia[] = state.linkId
-    ? allPosts
-        .filter((p) => p.review_link_id === state.linkId && p.id !== state.postId && p.media[0])
-        .map((p) => ({ ...p.media[0], key: p.id, url: urls.data?.get(p.media[0].path) ?? null }))
-    : [];
+  // Round F: the real profile grid for the platform on the preview (this link's posts from what's loaded here).
+  const gridPlatform =
+    state.selected && composer.platforms.includes(state.selected)
+      ? state.selected
+      : (composer.platforms[0] ?? null);
+  const gridData = useTeamGrid(
+    clientId,
+    gridPlatform,
+    state.linkId,
+    state.kind !== "profile" && !!gridPlatform,
+  );
+  const grid = useGridState({
+    current: {
+      key: state.postId,
+      date: state.goesLive ? etToIso(state.goesLive) : null,
+      caption: gridPlatform
+        ? captionFor(gridPlatform, state.caption, state.captions)
+        : state.caption,
+    },
+    link:
+      state.linkId && gridPlatform
+        ? allPosts
+            .filter(
+              (p) =>
+                p.review_link_id === state.linkId &&
+                p.id !== state.postId &&
+                p.kind !== "profile" &&
+                p.platforms.includes(gridPlatform),
+            )
+            .map((p) => ({
+              key: p.id,
+              date: p.goes_live_at,
+              caption: captionFor(gridPlatform, p.caption, p.captions),
+              media: p.media[0]
+                ? { ...p.media[0], key: p.id, url: urls.data?.get(p.media[0].path) ?? null }
+                : null,
+              approved: p.versions.some(
+                (v) => v.platform === gridPlatform && v.status === "approved",
+              ),
+            }))
+        : [],
+    data: gridData.data,
+    who: client.data?.name ?? "the client",
+  });
 
   // The pins are on the saved media of the platform the preview shows: its own, else the main media.
   const feedbackPlatform =
@@ -217,10 +272,41 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
     id ? (links.data?.find((l) => l.id === id)?.name ?? "Review link") : "Drafts";
   const home = state.linkId ? `/review/${state.linkId}` : "/review/drafts";
 
-  /** Run `go` now, or after "Discard changes?" when the open post has unsaved work. */
+  const unsaved = composer.dirty || composer.uploading;
+  const unsavedRef = useRef(unsaved);
+  useEffect(() => {
+    unsavedRef.current = unsaved;
+  });
+  /** Any navigation away from this post (the sidebar, the browser's Back) while it has unsaved work. */
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !passing.current && unsavedRef.current && currentLocation.pathname !== nextLocation.pathname,
+  );
+  /** Navigate on purpose: the blocker lets it through. */
+  const pass = (go: () => void) => {
+    passing.current = true;
+    try {
+      go();
+    } finally {
+      setTimeout(() => (passing.current = false), 0);
+    }
+  };
+  /** Run `go` now, or after Save / Discard when the open post has unsaved work. */
   const leave = (go: () => void) => {
-    if (composer.dirty || composer.uploading) setPending(() => go);
+    if (unsaved) setPending(() => go);
     else go();
+  };
+  const leaveOpen = !!pending || blocker.state === "blocked";
+  /** Go where they were going (after Save or Discard). */
+  const goOn = () => {
+    const go = pending;
+    setPending(null);
+    if (blocker.state === "blocked") pass(() => blocker.proceed());
+    else if (go) pass(go);
+  };
+  const stay = () => {
+    setPending(null);
+    if (blocker.state === "blocked") blocker.reset();
   };
   const startNew = () =>
     leave(() => {
@@ -255,7 +341,8 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
     else void save(status);
   }
 
-  async function save(status: "draft" | "in_review") {
+  /** Save; then `then` (leaving), else the address follows the post. False when it didn't save. */
+  async function save(status: "draft" | "in_review", then?: () => void): Promise<boolean> {
     try {
       const post = await composer.submit(status);
       const link = links.data?.find((l) => l.id === post.review_link_id)?.name;
@@ -263,20 +350,33 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         title: status === "in_review" ? `Added to ${link ?? "the review link"}` : "Draft saved",
         pose: "success",
       });
-      // The address follows the post: its id once saved, its link if it moved.
-      const to = path(postPath(post.review_link_id, post.id));
-      if (location.pathname !== to) navigate(to, { replace: true });
+      if (then) then();
+      else {
+        // The address follows the post: its id once saved, its link if it moved.
+        const to = path(postPath(post.review_link_id, post.id));
+        if (location.pathname !== to) pass(() => navigate(to, { replace: true }));
+      }
+      return true;
     } catch (e) {
       showError(e instanceof Error ? e.message : "Couldn’t save the post. Try again.");
+      return false;
     }
   }
+  // The leave dialog saves the post as it is: in review stays in review, anything else is a draft.
+  const leaveStatus = state.status === "in_review" ? "in_review" : "draft";
+  const leaveBlocked = (leaveStatus === "in_review" ? blockers.add : blockers.draft)[0] ?? null;
+  const leaveSaveLabel = resets.approved.length
+    ? "Save and send back"
+    : leaveStatus === "in_review"
+      ? "Save changes"
+      : "Save draft";
 
   const header = (
     <>
       <BackLink
         fallback={{ label: linkName(state.linkId), to: path(home) }}
         onClick={(e) => {
-          if (!composer.dirty && !composer.uploading) return;
+          if (!unsaved) return;
           e.preventDefault();
           setPending(() => () => navigate(path(home)));
         }}
@@ -293,6 +393,18 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {headerRound && <RoundPill round={headerRound} />}
+            {savedPost && (
+              <MoreMenu
+                label={`More for this ${state.kind === "profile" ? "profile setup" : "post"}`}
+                items={[
+                  {
+                    label: deleteLabel(savedPost),
+                    danger: true,
+                    onSelect: () => setDeleteOpen(true),
+                  },
+                ]}
+              />
+            )}
             <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
               All posts
               <span className="font-mono text-small text-muted">{allPosts.length}</span>
@@ -362,6 +474,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               urls={urls.data}
               onSave={requestSave}
               onError={(messages) => showError(messages.join(" "))}
+              onBlockers={setBlockers}
             />
           ) : (
             <Composer
@@ -373,6 +486,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
               resetNote={resetNote}
               onSave={requestSave}
               onError={(messages) => showError(messages.join(" "))}
+              onBlockers={setBlockers}
             />
           )}
         </div>
@@ -380,64 +494,67 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
           {profile ? (
             <ProfilePreview
               platform={composer.platforms[0] ?? "linkedin"}
-              part={state.profilePart ?? "banner"}
-              image={media[0] ?? null}
+              banner={
+                hasBanner(composer.platforms[0] ?? "linkedin") ? partImage(media, "banner") : null
+              }
+              avatar={partImage(media, "avatar")}
               bio={state.caption}
             />
           ) : (
-            <ReviewPreview
-              // A new or opened post starts on its first platform's feed, the same way every time.
-              key={state.postId}
-              platforms={composer.platforms}
-              platform={state.selected}
-              onPlatform={composer.select}
-              statuses={statuses}
-              formats={composer.formats}
-              caption={state.caption}
-              captions={state.captions}
-              media={media}
-              own={ownPreview}
-              others={others}
-              goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
-              poll={state.poll}
-              thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
-              notes={
-                savedPost && !(!!postLink && rounds.isPending)
-                  ? {
-                      platform: feedbackPlatform,
-                      media: savedMedia,
-                      pins: notes.pins,
-                      active: notes.active,
-                      onPin: notes.setActive,
-                      slide: notes.slide,
-                      onSlide: notes.setSlide,
-                      draft: notes.draft,
-                      onPlace: notes.place,
-                      composer: notes.draft ? (
-                        <NewNote
-                          key={`${notes.draft.slide}`}
-                          n={notes.nextNumber}
-                          box={notes.draft.w != null}
-                          reviewer={noteReviewer}
-                          busy={notes.busy}
-                          onCancel={notes.cancel}
-                          onAdd={notes.addDraftNote}
-                        />
-                      ) : null,
-                    }
-                  : undefined
-              }
-              link={
-                normalizeUrl(state.link.input)
-                  ? (state.link.card ?? {
-                      url: normalizeUrl(state.link.input)!,
-                      domain: domainOf(normalizeUrl(state.link.input)!),
-                      title: null,
-                      image: null,
-                    })
-                  : null
-              }
-            />
+            <ProfileGridContext.Provider value={grid}>
+              <ReviewPreview
+                // A new or opened post starts on its first platform's feed, the same way every time.
+                key={state.postId}
+                platforms={composer.platforms}
+                platform={state.selected}
+                onPlatform={composer.select}
+                statuses={statuses}
+                formats={composer.formats}
+                caption={state.caption}
+                captions={state.captions}
+                media={media}
+                own={ownPreview}
+                goesLiveAt={state.goesLive ? etToIso(state.goesLive) : null}
+                poll={state.poll}
+                thread={state.thread.map((p) => ({ text: p.text, media: toPreview(p.items) }))}
+                notes={
+                  savedPost && !(!!postLink && rounds.isPending)
+                    ? {
+                        platform: feedbackPlatform,
+                        media: savedMedia,
+                        pins: notes.pins,
+                        active: notes.active,
+                        onPin: notes.setActive,
+                        slide: notes.slide,
+                        onSlide: notes.setSlide,
+                        draft: notes.draft,
+                        onPlace: notes.place,
+                        composer: notes.draft ? (
+                          <NewNote
+                            key={`${notes.draft.slide}`}
+                            n={notes.nextNumber}
+                            box={notes.draft.w != null}
+                            reviewer={noteReviewer}
+                            busy={notes.busy}
+                            onCancel={notes.cancel}
+                            onAdd={notes.addDraftNote}
+                          />
+                        ) : null,
+                      }
+                    : undefined
+                }
+                link={
+                  normalizeUrl(state.link.input)
+                    ? (state.link.card ?? {
+                        url: normalizeUrl(state.link.input)!,
+                        domain: domainOf(normalizeUrl(state.link.input)!),
+                        title: null,
+                        image: null,
+                      })
+                    : null
+                }
+              />
+            </ProfileGridContext.Provider>
           )}
         </div>
         {savedPost && (
@@ -468,7 +585,7 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         onNew={startNew}
         onDeleted={(post) => {
           toast.show({ title: "Post deleted", pose: "success" });
-          if (post.id === state.postId) navigate(path(home), { replace: true });
+          if (post.id === state.postId) pass(() => navigate(path(home), { replace: true }));
         }}
         onError={showError}
       />
@@ -486,29 +603,41 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
         }}
       />
 
-      <ConfirmDialog
-        open={!!pending}
-        onClose={() => !discarding && setPending(null)}
-        title="Discard changes?"
-        description={
-          composer.hasUnsavedUploads
-            ? "This post isn’t saved. Its caption and uploaded files will be removed."
-            : "The changes you made since the last save will be lost."
-        }
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        busy={discarding}
-        onConfirm={() => {
-          const go = pending;
-          setDiscarding(true);
+      <LeaveDialog
+        open={leaveOpen}
+        isNew={state.isNew}
+        saveLabel={leaveSaveLabel}
+        blockedBy={leaveBlocked}
+        resetNote={resetNote || null}
+        busy={!!leaving}
+        onStay={stay}
+        onSave={() => {
+          setLeaving("saving");
+          void save(leaveStatus, goOn).finally(() => setLeaving(null));
+        }}
+        onDiscard={() => {
+          setLeaving("discarding");
           void composer
             .discard()
             .catch(() => undefined)
             .finally(() => {
-              setDiscarding(false);
-              setPending(null);
-              go?.();
+              setLeaving(null);
+              goOn();
             });
+        }}
+      />
+
+      <DeletePostDialog
+        post={deleteOpen ? savedPost : null}
+        clientId={clientId}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={(post) => {
+          setDeleteOpen(false);
+          toast.show({
+            title: post.kind === "profile" ? "Profile setup deleted" : "Post deleted",
+            pose: "success",
+          });
+          pass(() => navigate(path(home), { replace: true }));
         }}
       />
     </IdentityContext.Provider>

@@ -1,4 +1,4 @@
-// Review v2, Round C (15 Dec 2026): pins and boxes on the media, in % of the slide (PinnedMedia). Pure, tested.
+// Review v2, Round C (15 Dec 2026): pins and boxes on the media, in % of the slide (PinLayer). Pure, tested.
 // A box is its top-left corner (x, y) with w / h; review-public checks the same rules (cleanBox): inside 0–100, at
 // least BOX_MIN each way.
 

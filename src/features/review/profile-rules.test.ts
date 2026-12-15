@@ -3,10 +3,13 @@ import {
   BIO_LIMIT,
   bioFor,
   itemTitle,
-  partFor,
+  hasBanner,
+  partImage,
   partLabel,
   partName,
   profileChecks,
+  partsIn,
+  partsLine,
   profileLine,
   profileTitle,
   PROFILE_PARTS,
@@ -31,18 +34,44 @@ describe("profile parts", () => {
     expect(partLabel("instagram", "avatar")).toBe("Profile picture");
     expect(partLabel("tiktok", "bio")).toBe("Bio");
   });
-  it("keeps the part when the new platform takes it, else uses its first", () => {
-    expect(partFor("x", "bio")).toBe("bio");
-    expect(partFor("instagram", "banner")).toBe("avatar");
-    expect(partFor("linkedin", "avatar")).toBe("avatar");
+  it("hasBanner: Facebook, X and LinkedIn only", () => {
+    expect(hasBanner("linkedin")).toBe(true);
+    expect(hasBanner("instagram")).toBe(false);
+    expect(hasBanner("tiktok")).toBe(false);
+  });
+  it("partImage finds the image tagged with the part", () => {
+    const media = [
+      { part: "banner" as const, n: 1 },
+      { part: "avatar" as const, n: 2 },
+    ];
+    expect(partImage(media, "avatar")?.n).toBe(2);
+    expect(partImage([{ part: "banner" as const }], "avatar")).toBeNull();
+  });
+  it("partsIn: the parts an item changes, in the platform's order", () => {
+    expect(partsIn("linkedin", [{ part: "avatar" }, { part: "banner" }], " Bio ")).toEqual([
+      "banner",
+      "avatar",
+      "bio",
+    ]);
+    expect(partsIn("instagram", [{ part: "avatar" }], "  ")).toEqual(["avatar"]);
+    // A banner left in the media isn't an Instagram part.
+    expect(partsIn("instagram", [{ part: "banner" }], "Hi")).toEqual(["bio"]);
+  });
+  it("partsLine: what changes, in words", () => {
+    expect(partsLine("facebook", ["banner", "avatar", "bio"])).toBe(
+      "Cover photo, profile picture and bio",
+    );
+    expect(partsLine("x", ["banner"])).toBe("Header");
+    expect(partsLine("instagram", ["avatar", "bio"])).toBe("Profile picture and bio");
+    expect(partsLine("x", [])).toBe("");
   });
 });
 
 describe("titles and lines", () => {
-  it("profileTitle: platform and part", () => {
-    expect(profileTitle("linkedin", "banner")).toBe("LinkedIn banner");
-    expect(profileTitle("instagram", "avatar")).toBe("Instagram profile picture");
-    expect(profileTitle(undefined, "bio")).toBe("Profile setup");
+  it("profileTitle: the platform's profile", () => {
+    expect(profileTitle("linkedin")).toBe("LinkedIn profile");
+    expect(profileTitle("instagram")).toBe("Instagram profile");
+    expect(profileTitle(undefined)).toBe("Profile setup");
   });
   it("profileLine stands where a post shows its date", () => {
     expect(profileLine("linkedin")).toBe("Profile setup · LinkedIn");
@@ -55,10 +84,9 @@ describe("titles and lines", () => {
         title: null,
         caption: "",
         kind: "profile",
-        profile_part: "banner",
         platforms: ["facebook"],
       }),
-    ).toBe("Facebook cover photo");
+    ).toBe("Facebook profile");
     expect(itemTitle({ title: null, caption: "First line\nSecond", kind: "post" })).toBe(
       "First line",
     );
@@ -66,71 +94,72 @@ describe("titles and lines", () => {
 });
 
 describe("profileChecks", () => {
-  it("a bio needs text", () => {
-    expect(profileChecks({ platform: "x", part: "bio", bio: "  ", image: null }).blockers).toEqual([
-      "Write the bio.",
+  const none = { banner: null, avatar: null };
+  it("needs at least one part, named per platform", () => {
+    expect(profileChecks({ platform: "x", bio: "  ", ...none }).blockers).toEqual([
+      "Add at least one part: the header, profile picture or bio.",
+    ]);
+    expect(profileChecks({ platform: "instagram", bio: "", ...none }).blockers).toEqual([
+      "Add at least one part: the profile picture or bio.",
     ]);
   });
+  it("one part is enough", () => {
+    expect(profileChecks({ platform: "x", bio: "Hi", ...none }).blockers).toEqual([]);
+    expect(
+      profileChecks({ platform: "x", bio: "", banner: image(1500, 500), avatar: null }).blockers,
+    ).toEqual([]);
+  });
   it("a bio over the platform's limit blocks saving", () => {
-    const bio = "a".repeat(BIO_LIMIT.tiktok + 1);
-    const r = profileChecks({ platform: "tiktok", part: "bio", bio, image: null });
-    expect(r.blockers).toEqual(["TikTok bios take up to 80 characters. This one has 81."]);
+    const bio = "a".repeat(81);
+    expect(profileChecks({ platform: "tiktok", bio, ...none }).blockers).toEqual([
+      "TikTok bios take up to 80 characters. This one has 81.",
+    ]);
   });
-  it("a bio within the limit passes with a check", () => {
-    const r = profileChecks({ platform: "instagram", part: "bio", bio: "Hello", image: null });
+  it("counts characters, not UTF-16 units", () => {
+    const bio = "🙂".repeat(BIO_LIMIT.tiktok);
+    expect(profileChecks({ platform: "tiktok", bio, ...none }).blockers).toEqual([]);
+  });
+  it("a bio that fits is a check", () => {
+    expect(profileChecks({ platform: "instagram", bio: "Hello", ...none }).checks).toEqual([
+      { ok: true, text: "Bio fits (5 of 150)" },
+    ]);
+  });
+  it("every part is checked at once", () => {
+    const r = profileChecks({
+      platform: "linkedin",
+      bio: "Hello",
+      banner: image(1128, 191),
+      avatar: image(400, 300),
+    });
     expect(r.blockers).toEqual([]);
-    expect(r.checks).toEqual([{ ok: true, text: "Bio fits (5 of 150)" }]);
+    expect(r.checks).toEqual([
+      { ok: true, text: "Banner fits 1128 × 191" },
+      { ok: false, text: "Profile picture isn’t square: the sides are cut off in the circle" },
+      { ok: true, text: "Bio fits (5 of 120)" },
+    ]);
   });
-  it("counts emoji as one character", () => {
-    const bio = "👋".repeat(80);
-    expect(profileChecks({ platform: "tiktok", part: "bio", bio, image: null }).blockers).toEqual(
-      [],
-    );
-  });
-  it("a banner or picture needs one image, not a video", () => {
+  it("a square profile picture passes (5% either way)", () => {
     expect(
-      profileChecks({ platform: "facebook", part: "banner", bio: "", image: null }).blockers,
-    ).toEqual(["Add the cover photo: one image."]);
-    expect(
-      profileChecks({
-        platform: "x",
-        part: "avatar",
-        bio: "",
-        image: image(400, 400, "video"),
-      }).blockers,
-    ).toEqual(["The profile picture is one image (not a video or PDF)."]);
-  });
-  it("a square profile picture passes; a wide one warns without blocking", () => {
-    expect(
-      profileChecks({ platform: "instagram", part: "avatar", bio: "", image: image(400, 410) })
+      profileChecks({ platform: "instagram", bio: "", banner: null, avatar: image(400, 410) })
         .checks,
     ).toEqual([{ ok: true, text: "Profile picture is square" }]);
-    const wide = profileChecks({
-      platform: "instagram",
-      part: "avatar",
-      bio: "",
-      image: image(800, 400),
-    });
-    expect(wide.blockers).toEqual([]);
-    expect(wide.checks[0].ok).toBe(false);
   });
-  it("a banner close to the platform's shape fits; a square one is cropped", () => {
+  it("a banner far from the platform's shape is a warning", () => {
     expect(
-      profileChecks({ platform: "linkedin", part: "banner", bio: "", image: image(1128, 191) })
-        .checks,
-    ).toEqual([{ ok: true, text: "Banner fits 1128 × 191" }]);
-    expect(
-      profileChecks({ platform: "x", part: "banner", bio: "", image: image(1000, 1000) }).checks,
-    ).toEqual([{ ok: false, text: "X crops it to 1500 × 500 (3:1)" }]);
+      profileChecks({ platform: "x", bio: "", banner: image(1000, 1000), avatar: null }).checks,
+    ).toEqual([{ ok: false, text: "X crops the header to 1500 × 500 (3:1)" }]);
   });
-  it("no sizes yet: no checks, no blockers", () => {
-    const r = profileChecks({
-      platform: "x",
-      part: "banner",
-      bio: "",
-      image: { type: "image", width: null, height: null },
-    });
-    expect(r).toEqual({ blockers: [], checks: [] });
+  it("Instagram ignores a banner left in the form", () => {
+    expect(
+      profileChecks({ platform: "instagram", bio: "", banner: image(1500, 500), avatar: null })
+        .blockers,
+    ).toEqual(["Add at least one part: the profile picture or bio."]);
+  });
+  it("a video is refused", () => {
+    expect(
+      profileChecks({ platform: "x", bio: "", banner: null, avatar: image(400, 400, "video") })
+        .blockers,
+    ).toEqual(["The profile picture is one image (not a video or PDF)."]);
   });
 });
 

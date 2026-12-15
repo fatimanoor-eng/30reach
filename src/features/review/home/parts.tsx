@@ -1,26 +1,36 @@
 // Review v2, Round A (Figma 24a / 24b): small pieces the links list and a link's page share: a post's cover
 // thumbnail, the client progress bar and the status chips.
 import { FileText } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ReviewMedia } from "../review-rules";
 import type { ClientStatus } from "../review-share";
 import type { Progress } from "./link-summary";
 
-/** A post's cover: the image, the video's first frame, or a document icon; a soft tile when there's none. */
+/**
+ * A post's cover: the image, the video's first frame, the document's first page (`page`, on the link's cards), or
+ * the caption's opening for a text-only post (`text`); a soft tile when there's none.
+ */
 export function Cover({
   media,
   url,
+  text,
+  page = false,
   className = "",
 }: {
   media: ReviewMedia | undefined;
   url: string | undefined;
+  text?: string;
+  page?: boolean;
   className?: string;
 }) {
   return (
     <span className={`block overflow-hidden bg-soft ${className}`}>
       {media?.type === "pdf" ? (
-        <span className="flex size-full items-center justify-center text-muted">
-          <FileText size={20} aria-hidden="true" />
-        </span>
+        page && url ? (
+          <PdfPage url={url} />
+        ) : (
+          <DocIcon />
+        )
       ) : url && media?.type === "video" ? (
         <video
           src={`${url}#t=0.1`}
@@ -31,7 +41,63 @@ export function Cover({
         />
       ) : url ? (
         <img src={url} alt="" className="size-full object-cover" />
+      ) : !media && text?.trim() ? (
+        <span className="line-clamp-6 block px-4 pt-12 text-body break-words whitespace-pre-line text-muted">
+          {text.trim()}
+        </span>
       ) : null}
+    </span>
+  );
+}
+
+function DocIcon() {
+  return (
+    <span className="flex size-full items-center justify-center text-muted">
+      <FileText size={20} aria-hidden="true" />
+    </span>
+  );
+}
+
+/** A document's first page, drawn small with pdf.js (loaded only when a document card shows); the icon until then. */
+function PdfPage({ url }: { url: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let stop: (() => void) | null = null;
+    let close: (() => void) | null = null;
+    void (async () => {
+      try {
+        const { openPdf, drawPage } = await import("../pdf");
+        const doc = await openPdf(url);
+        close = () => void doc.loadingTask.destroy();
+        if (!alive || !canvas.current) return close();
+        const draw = drawPage(doc, 1, canvas.current, canvas.current.clientWidth || 200);
+        stop = draw.cancel;
+        await draw.done;
+        if (alive) setDrawn(true);
+      } catch {
+        // Stays the icon.
+      }
+    })();
+    return () => {
+      alive = false;
+      stop?.();
+      close?.();
+    };
+  }, [url]);
+  return (
+    <span className="relative block size-full">
+      {!drawn && (
+        <span className="absolute inset-0">
+          <DocIcon />
+        </span>
+      )}
+      <canvas
+        ref={canvas}
+        data-testid="cover-page"
+        className={`block w-full bg-surface ${drawn ? "" : "invisible"}`}
+      />
     </span>
   );
 }

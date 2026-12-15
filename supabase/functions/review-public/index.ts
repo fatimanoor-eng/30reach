@@ -9,10 +9,20 @@
 //       Round A (14 Dec 2026): `opened: true` (the page's first load, not its hourly reload) records
 //       review_links.client_opened_at / client_opened_name, unless `preview: true` comes from a signed-in team
 //       member ("Preview as client"). A failed record never fails the load.
+//       Overnight 1.3 (15 Dec 2026): that team preview on a link still in Round 1 (internal) shows the posts in review
+//       that aren't sent yet, and says `preview: "draft"`. Comments and decisions still need a client round.
 //       Round B1 (14 Dec 2026): a post's platforms, formats, captions, poll / thread / link and status come from its
 //       versions (review_versions); `own_media` lists the versions with their own media. B2 sends the versions.
-//       Round B2 (14 Dec 2026): each post also has `kind` / `profile_part` (profile setup items) and `versions`
+//       Round B2 (14 Dec 2026): each post also has `kind` (profile setup items: images tagged with `part`) and `versions`
 //       (each platform's status, who decided and when, and its updated_at, which `decide` sends back).
+// POST { action: "profile", token, platform, preview? }
+//   → 200 { pulled_at, followers, real: [...], approved: [...] }
+//       Round F (15 Dec 2026): the profile grid for one platform, loaded when a profile screen first opens (so `load`
+//       stays light). Only for a platform a post on this link has (in review and sent; a team preview of a link not
+//       sent yet also sees unsent ones), else 404 post_not_found. `real`: up to 12 of the client's own pulled posts
+//       (only the competitors.is_self row of the link's client, the newest done pull, thumbnails as signed URLs);
+//       `approved`: covers of that client's Review posts approved on this platform on other links, going live
+//       after that pull. Never another client's data (every query is filtered by the link's client_id).
 // POST { action: "comment", token, post_id, name, body, slide?, pin_x?, pin_y?, box_w?, box_h?, view?, platform?,
 //        website? }
 //   → 200 { comment }   (platform: the tab it was left on)
@@ -43,6 +53,7 @@
 import { createContextClient, verifyAuth } from "npm:@supabase/server@1.9.2/core";
 import { json, readJson, type SupabaseClient, withSupabase } from "../_shared/server.ts";
 import { decideTargets, staleVersions } from "../_shared/review-versions.ts";
+import { type GridDb, loadGridData } from "../_shared/profile-grid.ts";
 import {
   byGoLive,
   clientNotes,
@@ -68,7 +79,7 @@ const COMMENT_COLUMNS =
   "id, post_id, author_name, author_kind, body, slide, pin_x, pin_y, box_w, box_h, view, platform, parent_id, round_id, hidden_from_client, resolved_at, created_at";
 const VERSION_COLUMNS =
   "platform, format, caption, media, poll, thread, link, status, decided_by_name, decided_at, changed_after_approval, position, updated_at";
-const POST_COLUMNS = `id, title, caption, media, goes_live_at, kind, profile_part, created_at, versions:review_versions(${VERSION_COLUMNS})`;
+const POST_COLUMNS = `id, title, caption, media, goes_live_at, kind, created_at, versions:review_versions(${VERSION_COLUMNS})`;
 
 type PostRow = {
   id: string;
@@ -77,7 +88,6 @@ type PostRow = {
   media: StoredMedia[];
   goes_live_at: string | null;
   kind: "post" | "profile";
-  profile_part: string | null;
   created_at: string;
   versions: VersionRow[];
 };
@@ -228,25 +238,30 @@ async function load(
   admin: SupabaseClient,
   link: LinkRow & { reviewer_name?: string | null },
   rounds: RoundRow[],
+  teamPreview: boolean,
 ) {
+  // Overnight 1.3: a signed-in team member's "Preview as client" on a link not sent yet (Round 1) sees the posts
+  // that would be sent (in review, not sent yet), marked `preview: "draft"`; the page saves nothing from it.
+  const draft = teamPreview && !withClient(rounds, link.current_round_id ?? null);
+  const postQuery = admin
+    .from("review_posts")
+    .select(POST_COLUMNS)
+    .eq("review_link_id", link.id)
+    .eq("status", "in_review");
   const [brand, platforms, posts] = await Promise.all([
     clientBrand(admin, link.client_id),
     admin
       .from("client_platforms")
       .select("platform, account_handle")
       .eq("client_id", link.client_id),
-    admin
-      .from("review_posts")
-      .select(POST_COLUMNS)
-      .eq("review_link_id", link.id)
-      .eq("status", "in_review")
-      .not("sent_at", "is", null),
+    draft ? postQuery : postQuery.not("sent_at", "is", null),
   ]);
   if (posts.error) throw new Error("posts");
   // Round C: nothing while the link is internal (sent posts always have a client round; this is the backstop).
-  const rows = withClient(rounds, link.current_round_id ?? null)
-    ? ((posts.data ?? []) as PostRow[]).sort(byGoLive)
-    : [];
+  const rows =
+    draft || withClient(rounds, link.current_round_id ?? null)
+      ? ((posts.data ?? []) as PostRow[]).sort(byGoLive)
+      : [];
 
   const ids = rows.map((p) => p.id);
   const comments = ids.length
@@ -285,6 +300,7 @@ async function load(
   }
 
   return {
+    ...(draft ? { preview: "draft" } : {}),
     // Round E: the reviewer's name ("Hi Doug", the initials in the top bar), set by the team.
     link: {
       name: link.name,
@@ -301,7 +317,6 @@ async function load(
         media: p.media.map((m, i) => publicMedia(m, `${p.id}:${i}`, urls)),
         goes_live_at: p.goes_live_at,
         kind: p.kind ?? "post",
-        profile_part: p.profile_part ?? null,
         ...fromVersions,
         thread: thread.map((part, n) => ({
           text: part.text,
@@ -385,13 +400,39 @@ export default {
       const link = found;
       const rounds = await linkRounds(admin, link);
       if (parsed.action === "load") {
+        const team = parsed.preview ? await callerIsTeam(req) : false;
         const [body] = await Promise.all([
-          load(admin, link, rounds),
-          shouldStampOpened(parsed, () => callerIsTeam(req))
+          load(admin, link, rounds, team),
+          shouldStampOpened(parsed, async () => team)
             .then((stamp) => (stamp ? stampOpened(admin, link, parsed.name) : undefined))
             .catch(() => console.error("review-public opened stamp failed")),
         ]);
         return json(body);
+      }
+      if (parsed.action === "profile") {
+        const draft =
+          !withClient(rounds, link.current_round_id ?? null) &&
+          parsed.preview &&
+          (await callerIsTeam(req));
+        if (!draft && !withClient(rounds, link.current_round_id ?? null))
+          return json({ error: "post_not_found" }, 404);
+        const onLink = admin
+          .from("review_posts")
+          .select("id, versions:review_versions!inner(platform)")
+          .eq("review_link_id", link.id)
+          .eq("status", "in_review")
+          .eq("versions.platform", parsed.platform)
+          .limit(1);
+        const has = await (draft ? onLink : onLink.not("sent_at", "is", null));
+        if (has.error) throw new Error("profile post");
+        if (!(has.data ?? []).length) return json({ error: "post_not_found" }, 404);
+        return json(
+          await loadGridData(admin as unknown as GridDb, (b, p) => signed(admin, b, p), {
+            clientId: link.client_id,
+            platform: parsed.platform,
+            excludeLink: link.id,
+          }),
+        );
       }
 
       // Round C: writes only while the link is with the client, checked before anything is saved.

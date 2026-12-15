@@ -14,6 +14,7 @@
 // else All done. The client's name is asked once (their first note or decision) and kept in this browser; the
 // reviewer's name the team set fills it in. Media are signed URLs that last an hour: the page loads again every 50
 // minutes, and at once when a file fails to load.
+import { Eye } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Card } from "../../../components/Card";
@@ -25,7 +26,7 @@ import { TextField } from "../../../components/TextField";
 import { ToastProvider } from "../../../components/ToastProvider";
 import { useToast } from "../../../components/toast-context";
 import { MQ_DESKTOP_UP, useMediaQuery } from "../../../lib/useMediaQuery";
-import { type IdentityFor, IdentityContext, identityFrom, type PreviewMedia } from "../identity";
+import { type IdentityFor, IdentityContext, identityFrom } from "../identity";
 import type { PreviewView } from "../review-formats";
 import type { ReviewPlatform } from "../review-rules";
 import { cleanName, NAME_KEY } from "../review-share";
@@ -43,11 +44,18 @@ import {
 import { NotesPanel } from "./parts";
 import { PhoneGallery } from "./PhoneGallery";
 import { PostRail, PostStage } from "./PostStage";
-import { LinkEnded, type PublicPost, type PublicReview, usePublicReview } from "./public-api";
+import {
+  LinkEnded,
+  type PublicPost,
+  type PublicReview,
+  usePublicGrid,
+  usePublicReview,
+} from "./public-api";
 import { AllDone, EndedPage, IntroDialog } from "./Screens";
 import { ClientTopBar } from "./TopBar";
 import { usePostReview } from "./use-post-review";
-import { previewViews } from "../review-formats";
+import { captionFor, previewViews } from "../review-formats";
+import { type GridLinkPost, ProfileGridContext, useGridState } from "../grid-context";
 
 export function ClientReviewPage() {
   return (
@@ -193,12 +201,6 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
       }
     : null;
 
-  // The profile grid shows the link's other posts (not its profile setup items).
-  const others = (post: PublicPost): PreviewMedia[] =>
-    posts
-      .filter((p) => p.id !== post.id && p.kind !== "profile" && p.media[0])
-      .map((p) => ({ ...p.media[0], key: p.id }));
-
   const you = name || reviewer;
 
   return (
@@ -217,6 +219,17 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
           you={you}
           phone={!wide}
         />
+        {data.preview === "draft" && (
+          <p
+            role="status"
+            data-testid="draft-preview"
+            className="flex items-center justify-center gap-2 border-b border-line bg-soft px-4 py-2 text-center text-body-sm"
+          >
+            <Eye size={16} aria-hidden="true" className="shrink-0 text-muted" />
+            Preview: not sent to {reviewer ?? "the client"} yet. Notes and decisions here aren’t
+            saved.
+          </p>
+        )}
         {!current ? (
           // The link works, there's just nothing in review on it yet.
           <main className="mx-auto w-full max-w-140 px-4 py-10 md:py-16">
@@ -240,8 +253,8 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
             key={current.id}
             post={current}
             posts={posts}
-            others={others(current)}
             token={token}
+            preview={data.preview === "draft"}
             wide={wide}
             requireName={requireName}
             onDecided={onDecided}
@@ -286,8 +299,8 @@ function Loaded({ token, data, wide }: { token: string; data: PublicReview; wide
 function PostView({
   post,
   posts,
-  others,
   token,
+  preview,
   wide,
   requireName,
   onDecided,
@@ -295,8 +308,9 @@ function PostView({
 }: {
   post: PublicPost;
   posts: PublicPost[];
-  others: PreviewMedia[];
   token: string;
+  /** "Preview as client" (the team): the grid of a link not sent yet. */
+  preview: boolean;
   wide: boolean;
   requireName: (then: (name: string) => void) => void;
   onDecided: (
@@ -309,45 +323,81 @@ function PostView({
   const s = usePostReview({ post, token, requireName, onDecided });
   const [asking, setAsking] = useState(false);
   const [big, setBig] = useState<PreviewView | null>(null);
+  const format = s.shown.formats[s.platform] ?? null;
+  const views = previewViews(s.platform, format).map((v) => v.view);
+
+  // Round F: the real profile grid for this post and platform (only where there is a profile screen).
+  const gridData = usePublicGrid(token, s.platform, {
+    preview,
+    enabled: post.kind !== "profile" && views.includes("profile"),
+  });
+  const grid = useGridState({
+    current: {
+      key: post.id,
+      date: post.goes_live_at,
+      caption: captionFor(s.platform, s.shown.caption, s.shown.captions),
+    },
+    link: linkPostsFor(posts, post.id, s.platform),
+    data: gridData.data,
+    who: "your",
+  });
 
   if (!wide)
     return (
-      <main className="mx-auto w-full max-w-140 px-4 pt-4">
-        <MobileReview s={s} post={post} others={others} />
-      </main>
+      <ProfileGridContext.Provider value={grid}>
+        <main className="mx-auto w-full max-w-140 px-4 pt-4">
+          <MobileReview s={s} post={post} />
+        </main>
+      </ProfileGridContext.Provider>
     );
 
-  const format = s.shown.formats[s.platform] ?? null;
-  const views = previewViews(s.platform, format).map((v) => v.view);
   const nextId = nextToReview(posts, post.id);
   return (
-    <main className="mx-auto grid min-h-0 w-full max-w-400 flex-1 grid-cols-[4.5rem_minmax(0,1fr)_21.25rem] gap-6 px-6 py-6">
-      <PostRail posts={posts} currentId={post.id} onPick={onPick} />
-      <PostStage s={s} post={post} others={others} onAsk={() => setAsking(true)} onOpen={setBig} />
-      <NotesPanel
-        s={s}
-        post={post}
-        asking={asking}
-        onAsked={() => setAsking(false)}
-        page={post.kind === "profile" ? "desktop" : "phone"}
-      />
-      {post.kind !== "profile" && (
-        <PhoneGallery
+    <ProfileGridContext.Provider value={grid}>
+      <main className="mx-auto grid min-h-0 w-full max-w-400 flex-1 grid-cols-[4.5rem_minmax(0,1fr)_21.25rem] gap-6 px-6 py-6">
+        <PostRail posts={posts} currentId={post.id} onPick={onPick} />
+        <PostStage s={s} post={post} onAsk={() => setAsking(true)} onOpen={setBig} />
+        <NotesPanel
           s={s}
           post={post}
-          others={others}
-          views={views}
-          view={big}
-          onView={setBig}
-          onClose={() => {
-            s.cancelDraft();
-            setBig(null);
-          }}
-          onNextPost={nextId ? () => onPick(nextId) : null}
+          asking={asking}
+          onAsked={() => setAsking(false)}
+          page={post.kind === "profile" ? "desktop" : "phone"}
         />
-      )}
-    </main>
+        {post.kind !== "profile" && (
+          <PhoneGallery
+            s={s}
+            post={post}
+            views={views}
+            view={big}
+            onView={setBig}
+            onClose={() => {
+              s.cancelDraft();
+              setBig(null);
+            }}
+            onNextPost={nextId ? () => onPick(nextId) : null}
+          />
+        )}
+      </main>
+    </ProfileGridContext.Provider>
   );
+}
+
+/** The link's other posts on this platform, for the grid: their cover there and whether it's approved. */
+function linkPostsFor(
+  posts: readonly PublicPost[],
+  currentId: string,
+  platform: ReviewPlatform,
+): GridLinkPost[] {
+  return posts
+    .filter((p) => p.id !== currentId && p.kind !== "profile" && p.platforms.includes(platform))
+    .map((p) => ({
+      key: p.id,
+      date: p.goes_live_at,
+      caption: captionFor(platform, p.caption, p.captions),
+      media: p.own_media?.[platform]?.[0] ?? p.media[0] ?? null,
+      approved: p.versions.some((v) => v.platform === platform && v.status === "approved"),
+    }));
 }
 
 function NameDialog({
