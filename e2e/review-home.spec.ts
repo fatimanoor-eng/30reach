@@ -389,7 +389,19 @@ test.describe("Review links (round A)", () => {
     await expect(page.getByLabel("Caption")).toHaveValue(
       "Our Best Us, not a new us. Small steps count.",
     );
+    // 17 Dec: the client's notes count as seen once the Notes drawer is open, not just because the post is.
+    const notesButton = page.getByRole("button", {
+      name: /^Notes, \d+ open, 1 new from the client/,
+    });
+    await expect(page.getByTestId("notes-new")).toBeVisible();
+    expect(w.reads.map((r) => r.post_id)).not.toContain("p-3");
+    await notesButton.click();
+    await expect(page.getByTestId("notes-drawer")).toHaveAttribute("data-open", "true");
     await expect.poll(() => w.reads.map((r) => r.post_id)).toContain("p-3");
+    await expect(page.getByTestId("notes-new")).toHaveCount(0);
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByTestId("notes-drawer")).toHaveAttribute("data-open", "false");
+    await expect(page.getByRole("button", { name: /^Notes, / })).toBeFocused();
     await page.getByRole("link", { name: "Week 4 · New year" }).first().click();
     await expect(page).toHaveURL(/\/review\/week-4$/);
   });
@@ -712,6 +724,51 @@ test.describe("Review links (round A)", () => {
 });
 
 test.describe("Polish round (links)", () => {
+  test("17 Dec: the last row's ⋯ menu is never cut off; it opens upwards at the bottom", async ({
+    page,
+  }) => {
+    await setup(page);
+    await ready(page, "/review");
+    const button = page.getByRole("button", { name: /^More for/ }).last();
+    await button.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    // The page is short: make the window end just under the last row, as on a long list.
+    const b = (await button.boundingBox())!;
+    await page.setViewportSize({
+      width: page.viewportSize()!.width,
+      height: Math.ceil(b.y + b.height + 24),
+    });
+    await button.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await button.click();
+    const label = (await button.getAttribute("aria-label"))!;
+    const menu = page.getByRole("list", { name: label });
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((el) => el.matches(":popover-open"))).toBe(true);
+    const box = (await menu.boundingBox())!;
+    const view = page.viewportSize()!;
+    // Above when the room under the button is too small (the window ends under the last row; on phones the page
+    // has room under it for the tab bar, so there it may still open below).
+    const under = (await button.boundingBox())!;
+    const roomBelow = view.height - (under.y + under.height) - 4 - 8;
+    await expect(menu).toHaveAttribute("data-side", roomBelow >= box.height ? "below" : "above");
+    if (!isPhone(page)) await expect(menu).toHaveAttribute("data-side", "above");
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+    expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+    // Nothing on the page is drawn over it: its item is what's under the pointer.
+    const item = menu.getByRole("button", { name: "Delete link" });
+    const at = (await item.boundingBox())!;
+    expect(
+      await item.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), {
+        x: at.x + at.width / 2,
+        y: at.y + at.height / 2,
+      }),
+    ).toBe(true);
+    // Esc closes it, focus back on ⋯.
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(button).toBeFocused();
+  });
+
   test("delete a link from its row or its settings: our own confirm, with its posts", async ({
     page,
   }) => {

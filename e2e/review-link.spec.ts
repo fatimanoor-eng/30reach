@@ -518,6 +518,15 @@ async function clientPage(
 
 const isWide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1200;
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+
+/** 17 Dec: the editor's notes are in a drawer, closed at first. Opens it with the header's Notes button. */
+async function openNotes(page: Page) {
+  const drawer = page.getByTestId("notes-drawer");
+  if ((await drawer.getAttribute("data-open")) !== "true")
+    await page.getByRole("button", { name: /^Notes, \d+ open/ }).click();
+  await expect(drawer).toHaveAttribute("data-open", "true");
+  return page.getByRole("region", { name: "Notes" });
+}
 /** Round E: one post at a time at every size (the page's main area). */
 const postArea = (page: Page) => page.locator("main");
 
@@ -740,7 +749,7 @@ test.describe("Review link (client)", () => {
 
     // Opening it shows the pinned note, marks it seen; the team replies and resolves it.
     await page.getByRole("link", { name: "Hunger was never the problem" }).click();
-    const feedback = page.getByRole("region", { name: "Notes" });
+    const feedback = await openNotes(page);
     await expect(feedback.getByTestId("client-status")).toHaveText("Approved");
     const decisions = feedback.getByTestId("version-decision");
     await expect(decisions).toHaveCount(2);
@@ -1051,6 +1060,12 @@ test.describe("Review link (client)", () => {
     const box = (await menu.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    // 17 Dec: in the top layer, so nothing on the page (a table, the Blip button) is drawn over it.
+    expect(await menu.evaluate((el) => el.matches(":popover-open"))).toBe(true);
+    const corner = { x: box.x + box.width - 4, y: box.y + box.height - 4 };
+    expect(
+      await menu.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), corner),
+    ).toBe(true);
     await noSidewaysScroll(page);
     if (isPhone(page)) await tapTargetsOk(page);
     await expect(page).toHaveScreenshot("link-menu.png");
@@ -1302,7 +1317,7 @@ test.describe("Review rounds (round C)", () => {
 
     // 24c: the team's rail. Round 3 first; earlier rounds collapsed with what's in them.
     await ready(page, "/review/link-4/p-1");
-    const rail = page.getByRole("region", { name: "Notes" });
+    const rail = await openNotes(page);
     await expect(page.getByTestId("round-pill")).toHaveText("With Doug · 2nd look");
     await expect(rail.getByTestId("open-notes")).toHaveText("2 open");
     await expect(rail.getByTestId("note-group").first()).toContainText(/with doug · 2nd look/i);
@@ -1471,11 +1486,17 @@ test.describe("Review rounds (round C)", () => {
     await expect(
       preview.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }),
     ).toBeVisible();
-    // Polish round: one line until opened.
-    await rail.getByTestId("note-toggle").click();
-    await expect(rail.getByTestId("comment")).toContainText(
-      phone ? "Pin · slide 1 · Feed" : "Box · slide 1 · Feed",
-    );
+    // 17 Dec: drawing a note leaves the Notes drawer closed; tapping its pin opens it there, picked and in view.
+    const drawer = page.getByTestId("notes-drawer");
+    await expect(drawer).toHaveAttribute("data-open", "false");
+    await preview.getByRole("button", { name: phone ? "Pin 1" : "Box 1", exact: true }).click();
+    await expect(drawer).toHaveAttribute("data-open", "true");
+    const picked = rail.getByTestId("comment");
+    await expect(picked).toHaveAttribute("data-active", "true");
+    await expect(picked).toBeInViewport();
+    await expect(picked).toContainText(phone ? "Pin · slide 1 · Feed" : "Box · slide 1 · Feed");
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveAttribute("data-open", "false");
 
     // The same spot on another view: Opened shows the pin too, and saves "opened".
     await preview
@@ -2620,7 +2641,7 @@ test.describe("Polish round (team notes)", () => {
       ),
     );
     await ready(page, "/review/link-4/p-1");
-    const rail = page.getByRole("region", { name: "Notes" });
+    const rail = await openNotes(page);
     const item = (text: string) => rail.getByTestId("comment").filter({ hasText: text });
     // One line each; the buttons show once a note is opened.
     await expect(item("Could the logo")).toBeVisible();
@@ -2655,12 +2676,16 @@ test.describe("Polish round (team notes)", () => {
     await rail.getByRole("button", { name: "Collapse all" }).click();
     await expect(rail.getByRole("button", { name: "Expand all" })).toBeVisible();
 
-    // Picking a pin on the phone opens its note.
+    // Picking a pin on the phone opens the drawer at its note (closed first: on phones it covers the phone).
+    await rail.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByTestId("notes-drawer")).toHaveAttribute("data-open", "false");
     await page
       .getByRole("region", { name: "Preview" })
       .getByRole("button", { name: "Pin 2" })
       .first()
       .click();
+    await expect(page.getByTestId("notes-drawer")).toHaveAttribute("data-open", "true");
+    await expect(item("Love the colours")).toHaveAttribute("data-active", "true");
     await expect(item("Love the colours").getByRole("button", { name: "Resolve" })).toBeVisible();
 
     // @ lists the team (not me); Enter picks; the note goes with the mention.
