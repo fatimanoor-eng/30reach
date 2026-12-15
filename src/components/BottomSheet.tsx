@@ -94,6 +94,7 @@ export function BottomSheet({
               variant={primary.variant ?? "primary"}
               icon={primary.icon}
               disabled={primary.disabled}
+              data-autofocus={primary.autoFocus ? "" : undefined}
               fullWidth
               onClick={primary.onClick}
             >

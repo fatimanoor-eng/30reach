@@ -1,4 +1,11 @@
-import { useContext, useEffect, useRef, type MouseEvent, type SyntheticEvent } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type SyntheticEvent,
+  useContext,
+  useEffect,
+  useRef,
+} from "react";
 import { ModalPresenceContext } from "./modal-presence";
 
 /** Exit animations to wait for before closing (styles/index.css › Modal motion). */
@@ -22,6 +29,7 @@ let lastSwapOutAt = -Infinity;
  */
 export function useNativeModal(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   const presence = useContext(ModalPresenceContext);
   const isOpen = open && (presence?.open ?? true);
   const onExited = presence?.onExited;
@@ -34,6 +42,8 @@ export function useNativeModal(open: boolean, onClose: () => void) {
       if (!el.open) {
         if (performance.now() - lastSwapOutAt < 100) el.setAttribute("data-instant", "");
         el.showModal();
+        // showModal() focuses the first button; a [data-autofocus] element (e.g. Save, not Discard) goes first.
+        el.querySelector<HTMLElement>("[data-autofocus]")?.focus();
       }
       return;
     }
@@ -83,8 +93,15 @@ export function useNativeModal(open: boolean, onClose: () => void) {
       e.preventDefault(); // we close via state so React stays the source of truth
       onClose();
     },
+    // Overnight 1.3: only a press that started on the backdrop closes it. A tap that opened the modal (a note
+    // placed on pointer-up) is followed by its click, which lands on the new backdrop and closed it at once.
+    onPointerDown: (e: PointerEvent<HTMLDialogElement>) => {
+      pressedBackdrop.current = e.target === e.currentTarget;
+    },
     onClick: (e: MouseEvent<HTMLDialogElement>) => {
-      if (e.target === e.currentTarget) onClose();
+      const fromBackdrop = pressedBackdrop.current;
+      pressedBackdrop.current = false;
+      if (e.target === e.currentTarget && fromBackdrop) onClose();
     },
   };
 }

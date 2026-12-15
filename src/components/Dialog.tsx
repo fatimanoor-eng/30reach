@@ -64,6 +64,7 @@ export function Dialog({
                 variant={primary.variant ?? "primary"}
                 icon={primary.icon}
                 disabled={primary.disabled}
+                data-autofocus={primary.autoFocus ? "" : undefined}
                 onClick={primary.onClick}
               >
                 {primary.label}

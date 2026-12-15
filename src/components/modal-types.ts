@@ -7,6 +7,8 @@ export type ModalAction = {
   onClick: () => void;
   icon?: ReactNode;
   disabled?: boolean;
+  /** Take the focus when the dialog opens (instead of the first button in it, e.g. a destructive one). */
+  autoFocus?: boolean;
 };
 
 /** Shared props for Dialog, BottomSheet and ResponsiveDialog (confirm pattern). */

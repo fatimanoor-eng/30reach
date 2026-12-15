@@ -27,8 +27,17 @@ describe.each([
 
     fireEvent(dialog, new Event("cancel", { cancelable: true })); // what Esc fires
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(dialog); // target = <dialog> itself = backdrop
+    fireEvent.pointerDown(dialog); // a press on the backdrop (target = <dialog> itself)…
+    fireEvent.click(dialog); // …and its click
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("Overnight 1.3: a click that didn't start on the backdrop doesn't close it", () => {
+    // The tap that opened it (a note placed on pointer-up) is followed by its click, on the new backdrop.
+    const onClose = vi.fn();
+    render(<Modal open onClose={onClose} {...props} />);
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("runs the primary action", () => {
