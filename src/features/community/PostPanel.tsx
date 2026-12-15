@@ -1,4 +1,7 @@
-import { Check, Copy, ExternalLink } from "lucide-react";
+import type { ReactNode } from "react";
+import { Check, Copy, ExternalLink, FileText, Plus } from "lucide-react";
+import { Link } from "react-router";
+import { useClientPath } from "../../lib/useClient";
 import { Avatar } from "../../components/Avatar";
 import { BlipIdle, BlipThinking } from "../../components/blip/BlipPoses";
 import { Button } from "../../components/Button";
@@ -136,6 +139,7 @@ export function PostActions({
   onStatus,
   onCopied,
   now,
+  extras,
 }: {
   post: CommunityPost;
   byName: string | null;
@@ -145,6 +149,8 @@ export function PostActions({
   /** After Copy and open post: whether the clipboard took it. */
   onCopied: (ok: boolean) => void;
   now: Date;
+  /** Under a commented post's status: the reply link and the star (week report, 25a). */
+  extras?: ReactNode;
 }) {
   const platform = COMMUNITY_PLATFORM_NAME[p.platform];
   function copyAndOpen() {
@@ -207,6 +213,7 @@ export function PostActions({
           </div>
         </div>
       )}
+      {p.status === "commented" && extras}
     </div>
   );
 }
@@ -223,7 +230,19 @@ export type TallyRow = {
  * "This week", compact (10 Dec): one row at the top of the feed instead of the panel. The total, each person's
  * comments, the skips, "resets Monday". Wraps on phones.
  */
-export function ThisWeekSummary({ tally, rows }: { tally: WeekTally; rows: TallyRow[] }) {
+export function ThisWeekSummary({
+  tally,
+  rows,
+  logged,
+  onLog,
+}: {
+  tally: WeekTally;
+  rows: TallyRow[];
+  /** "2 logged outside the app · 1 DM, 1 group post" (week report, 25a); "" when none. */
+  logged: string;
+  onLog: () => void;
+}) {
+  const path = useClientPath();
   return (
     <section
       aria-labelledby="this-week-title"
@@ -260,7 +279,25 @@ export function ThisWeekSummary({ tally, rows }: { tally: WeekTally; rows: Tally
           ))}
         </ul>
       )}
+      {logged && <p className="text-small text-muted">{logged}</p>}
       <p className="text-small text-muted md:ml-auto">{tally.skipped} skipped · resets Monday</p>
+      <div className="flex w-full gap-2 md:w-auto">
+        <Button
+          variant="secondary"
+          icon={<Plus size={16} aria-hidden="true" />}
+          onClick={onLog}
+          className="flex-1 md:flex-none"
+        >
+          Log
+        </Button>
+        <Link
+          to={path("/community/report")}
+          className={buttonClass("secondary", "flex-1 md:flex-none")}
+        >
+          <FileText size={16} aria-hidden="true" />
+          Week report
+        </Link>
+      </div>
     </section>
   );
 }

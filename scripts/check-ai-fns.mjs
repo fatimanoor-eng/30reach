@@ -28,6 +28,7 @@ const FUNCTIONS = [
   "design-chat", // Design with Blip (2 Dec)
   "shorten-text", // S6: versions for other platforms (4 Dec)
   "draft-comment", // Community 19e: Blip's comment drafts
+  "report-themes", // Community report B2: Blip's themes
 ];
 const cases = [
   ["no token (publishable key only)", { apikey: KEY }],

@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Heart, MessageSquare } from "lucide-react";
+import { Check, ExternalLink, Heart, MessageSquare, Star } from "lucide-react";
 import { useState } from "react";
 import { Chip } from "../../components/Chip";
 import { MoreMenu } from "../../components/MoreMenu";
@@ -98,7 +98,15 @@ export function PostCard({
             <span className="truncate font-medium">{authorLine(p)}</span>
             {age && <span className="shrink-0 text-small text-muted">· {age}</span>}
           </p>
-          <span className="shrink-0">
+          <span className="flex shrink-0 items-center gap-1.5">
+            {p.status === "commented" && p.highlight && (
+              <Star
+                size={16}
+                className="fill-flash text-ink"
+                role="img"
+                aria-label="Highlight in this week’s report"
+              />
+            )}
             <StatusPill post={p} byName={byName} />
           </span>
         </div>

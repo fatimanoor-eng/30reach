@@ -1,0 +1,319 @@
+// Community week report (Figma section 15: 25a / 25b / 25d / 25h / M25): pure rules for the week, the numbers of
+// section 1 ("Proof of work") and "+ Log". Tested in report-rules.test.ts.
+//
+// A week is Monday to Sunday in the team's local time (the "This week" tally resets Monday too). What counts:
+//   - a Community post marked as commented that week (status_at), whoever marked it (status_by);
+//   - work logged with "+ Log" for a day of that week (done_on), by whoever logged it (created_by).
+// Skipped posts never count ("12 skipped aren't counted"). Each counts as one reply: we keep one reply per post,
+// so there's no "conversations joined" number (dropped 15 Dec).
+import { addDays, format, isValid, parseISO } from "date-fns";
+import { COMMUNITY_PLATFORM_NAME, type CommunityPlatform } from "../community-rules";
+import { type CommunityPost, weekStart } from "../community-feed";
+
+export type LogKind = "comment" | "dm" | "group_post" | "other";
+export type LogPlatform = CommunityPlatform | "facebook" | "other";
+
+export const LOG_KINDS: { value: LogKind; label: string }[] = [
+  { value: "comment", label: "Comment" },
+  { value: "dm", label: "DM" },
+  { value: "group_post", label: "Group post" },
+  { value: "other", label: "Other" },
+];
+
+export const LOG_PLATFORMS: LogPlatform[] = [
+  "instagram",
+  "tiktok",
+  "reddit",
+  "x",
+  "facebook",
+  "other",
+];
+
+export const PLATFORM_LABEL: Record<LogPlatform, string> = {
+  ...COMMUNITY_PLATFORM_NAME,
+  facebook: "Facebook",
+  other: "Other",
+};
+
+export const KIND_LABEL: Record<LogKind, string> = Object.fromEntries(
+  LOG_KINDS.map((k) => [k.value, k.label]),
+) as Record<LogKind, string>;
+
+export type CommunityLog = {
+  id: string;
+  kind: LogKind;
+  platform: LogPlatform;
+  what: string;
+  url: string | null;
+  /** YYYY-MM-DD, the day it was done (team's local day). */
+  done_on: string;
+  highlight: boolean;
+  shot_path: string | null;
+  /** What happened (B2), shown in the report's highlights. */
+  outcome: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+/** A post as the report reads it (the feed's post + the reply link, star, outcome and screenshot). */
+export type ReportPost = CommunityPost & {
+  reply_url: string | null;
+  highlight: boolean;
+  comment_text: string | null;
+  outcome: string | null;
+  shot_path: string | null;
+};
+
+export const WHAT_MAX = 1000;
+export const URL_MAX = 500;
+/** How far back a log's day can go: the report keeps drafts 4 weeks, so a week older than that can't use it. */
+export const LOG_DAYS_BACK = 28;
+/** Weeks the report page can show: this week and the 4 before (drafts are kept 4 weeks). */
+export const WEEKS_BACK = 4;
+
+// ───────────────────────────────────────────── weeks
+
+/** "2026-12-08": a local date as the database's `date`. */
+export const dayKey = (d: Date) => format(d, "yyyy-MM-dd");
+
+/** The Monday (YYYY-MM-DD) of the week `d` is in. */
+export const weekKey = (d: Date = new Date()) => dayKey(weekStart(d));
+
+/** A YYYY-MM-DD as a local date (midnight), or null if it isn't one. */
+export function parseDay(key: string | null | undefined): Date | null {
+  if (!key || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
+  const d = parseISO(key);
+  return isValid(d) ? d : null;
+}
+
+/** A week key from the URL: a real Monday, not in the future and not older than WEEKS_BACK; else null. */
+export function validWeek(key: string | null | undefined, now: Date = new Date()): string | null {
+  const d = parseDay(key);
+  if (!d || d.getDay() !== 1) return null;
+  const weeks = weekOptions(now);
+  return weeks.includes(key!) ? key! : null;
+}
+
+/** The weeks the report page can show, newest first: this week, then WEEKS_BACK before it. */
+export function weekOptions(now: Date = new Date()): string[] {
+  const start = weekStart(now);
+  return Array.from({ length: WEEKS_BACK + 1 }, (_, i) => dayKey(addDays(start, -7 * i)));
+}
+
+/** "8–14 Dec", "29 Dec – 4 Jan" (25d title). */
+export function weekLabel(key: string): string {
+  const a = parseDay(key)!;
+  const b = addDays(a, 6);
+  if (a.getMonth() === b.getMonth()) return `${a.getDate()}–${b.getDate()} ${format(b, "MMM")}`;
+  return `${a.getDate()} ${format(a, "MMM")} – ${b.getDate()} ${format(b, "MMM")}`;
+}
+
+/** "8–14 December 2026" (PDF cover). Across a year end: "29 December 2026 – 4 January 2027". */
+export function weekLongLabel(key: string): string {
+  const a = parseDay(key)!;
+  const b = addDays(a, 6);
+  if (a.getFullYear() !== b.getFullYear())
+    return `${format(a, "d MMMM yyyy")} – ${format(b, "d MMMM yyyy")}`;
+  if (a.getMonth() === b.getMonth()) return `${a.getDate()}–${format(b, "d MMMM yyyy")}`;
+  return `${format(a, "d MMMM")} – ${format(b, "d MMMM yyyy")}`;
+}
+
+/**
+ * Which week the report page opens on: on a Monday, last week while it has work and isn't frozen (the day reports
+ * go out); any other day, this week. Earlier weeks are a click away.
+ */
+export function defaultWeek(
+  now: Date,
+  o: { frozen: ReadonlySet<string>; activeLastWeek: boolean },
+): string {
+  const [thisWeek, lastWeek] = weekOptions(now);
+  const monday = now.getDay() === 1;
+  return monday && o.activeLastWeek && !o.frozen.has(lastWeek) ? lastWeek : thisWeek;
+}
+
+// ───────────────────────────────────────────── what counts
+
+const inWeek = (start: Date, d: Date) => d >= start && d < addDays(start, 7);
+/** 0 = Monday … 6 = Sunday. */
+const dayIndex = (start: Date, d: Date) =>
+  Math.floor((dayKeyTime(d) - dayKeyTime(start)) / 86_400_000);
+// Midnight to midnight in local time (a DST change makes one day 23 or 25 hours).
+const dayKeyTime = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+
+/** The commented posts that count for the week (marked within it). */
+export function weekPosts<P extends Pick<CommunityPost, "status" | "status_at">>(
+  posts: readonly P[],
+  week: string,
+): P[] {
+  const start = parseDay(week);
+  if (!start) return [];
+  return posts.filter(
+    (p) => p.status === "commented" && !!p.status_at && inWeek(start, new Date(p.status_at)),
+  );
+}
+
+/** The logs that count for the week (done on one of its days). */
+export function weekLogs<L extends Pick<CommunityLog, "done_on">>(
+  logs: readonly L[],
+  week: string,
+): L[] {
+  const start = parseDay(week);
+  if (!start) return [];
+  return logs.filter((l) => {
+    const d = parseDay(l.done_on);
+    return !!d && inWeek(start, d);
+  });
+}
+
+export type PlatformCount = { platform: LogPlatform; count: number };
+export type PersonCount = { id: string | null; count: number };
+
+export type WeekNumbers = {
+  replies: number;
+  fromCommunity: number;
+  logged: number;
+  /** Replies per day, Monday first. */
+  days: number[];
+  /** Most first; ties in LOG_PLATFORMS order. */
+  platforms: PlatformCount[];
+  /** Most first. id null = a removed account. */
+  people: PersonCount[];
+  /** Starred posts and logs of the week. */
+  highlights: number;
+  /** Highlights with an outcome ("Replied to us", B2). */
+  repliedToUs: number;
+  /** Skipped that week (not counted, said under the numbers). */
+  skipped: number;
+};
+
+const hasText = (s: string | null | undefined) => !!s && s.trim().length > 0;
+
+/** Section 1, "Proof of work" (25d), for one week. */
+export function weekNumbers(
+  posts: readonly ReportPost[],
+  logs: readonly CommunityLog[],
+  week: string,
+): WeekNumbers {
+  const start = parseDay(week);
+  const ps = weekPosts(posts, week);
+  const ls = weekLogs(logs, week);
+  const days = [0, 0, 0, 0, 0, 0, 0];
+  const byPlatform = new Map<LogPlatform, number>();
+  const byPerson = new Map<string | null, number>();
+  const add = (platform: LogPlatform, person: string | null, day: Date) => {
+    if (start) {
+      const i = dayIndex(start, day);
+      if (i >= 0 && i < 7) days[i] += 1;
+    }
+    byPlatform.set(platform, (byPlatform.get(platform) ?? 0) + 1);
+    byPerson.set(person, (byPerson.get(person) ?? 0) + 1);
+  };
+  for (const p of ps) add(p.platform, p.status_by, new Date(p.status_at!));
+  for (const l of ls) add(l.platform, l.created_by, parseDay(l.done_on)!);
+
+  const starred = [...ps.filter((p) => p.highlight), ...ls.filter((l) => l.highlight)];
+  const skipped = start
+    ? posts.filter(
+        (p) => p.status === "skipped" && !!p.status_at && inWeek(start, new Date(p.status_at)),
+      ).length
+    : 0;
+  return {
+    replies: ps.length + ls.length,
+    fromCommunity: ps.length,
+    logged: ls.length,
+    days,
+    platforms: [...byPlatform]
+      .map(([platform, count]) => ({ platform, count }))
+      .sort(
+        (a, b) =>
+          b.count - a.count ||
+          LOG_PLATFORMS.indexOf(a.platform) - LOG_PLATFORMS.indexOf(b.platform),
+      ),
+    people: [...byPerson].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count),
+    highlights: starred.length,
+    repliedToUs: starred.filter((h) => hasText(h.outcome)).length,
+    skipped,
+  };
+}
+
+/** Logged this week, by type, for the Community page ("2 logged outside the app · 1 DM, 1 group post"). */
+export function loggedLine(logs: readonly CommunityLog[], week: string): string {
+  const ls = weekLogs(logs, week);
+  if (!ls.length) return "";
+  const counts = LOG_KINDS.map((k) => [k, ls.filter((l) => l.kind === k.value).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n} ${k.value === "dm" ? (n === 1 ? "DM" : "DMs") : plural(k.label, n)}`);
+  return `${ls.length} logged outside the app · ${counts.join(", ")}`;
+}
+
+const plural = (label: string, n: number) => {
+  const lower = label.toLowerCase();
+  return n === 1 ? lower : `${lower}s`;
+};
+
+// ───────────────────────────────────────────── "+ Log" form
+
+/** A link the database accepts (https only), or an error message. Empty = no link. */
+export function checkUrl(raw: string): { url: string | null } | { error: string } {
+  const url = raw.trim();
+  if (!url) return { url: null };
+  if (url.length > URL_MAX) return { error: "That link is too long." };
+  if (/\s/.test(url)) return { error: "A link can’t have spaces." };
+  if (/^http:\/\//i.test(url)) return { url: `https://${url.slice(7)}` };
+  if (!/^https:\/\//i.test(url)) {
+    // "reddit.com/r/…" pasted without the start: add it.
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(url)) return { url: `https://${url}` };
+    return { error: "Paste the full link (https://…)." };
+  }
+  return { url: url.replace(/^https:\/\//i, "https://") };
+}
+
+/** The days "When" offers: today first, back LOG_DAYS_BACK days. */
+export function logDayOptions(now: Date = new Date()): { value: string; label: string }[] {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Array.from({ length: LOG_DAYS_BACK + 1 }, (_, i) => {
+    const d = addDays(today, -i);
+    const date = format(d, "EEE d MMM");
+    return {
+      value: dayKey(d),
+      label:
+        i === 0
+          ? `Today, ${format(d, "d MMM")}`
+          : i === 1
+            ? `Yesterday, ${format(d, "d MMM")}`
+            : date,
+    };
+  });
+}
+
+export type LogDraft = {
+  what: string;
+  kind: LogKind;
+  platform: LogPlatform;
+  url: string;
+  doneOn: string;
+  highlight: boolean;
+};
+
+/** What's wrong with the form (first problem), or null. */
+export function logProblem(d: LogDraft, now: Date = new Date()): string | null {
+  if (!d.what.trim()) return "Say what you did.";
+  if (d.what.trim().length > WHAT_MAX) return `Keep it under ${WHAT_MAX} characters.`;
+  const url = checkUrl(d.url);
+  if ("error" in url) return url.error;
+  if (!logDayOptions(now).some((o) => o.value === d.doneOn))
+    return "Pick a day in the last 4 weeks.";
+  return null;
+}
+
+/**
+ * Storage path of a screenshot: community-shots/{client}/{logs|posts}/{id}-{stamp}.{ext}. A new stamp each time, so a
+ * replaced screenshot never needs an overwrite (the bucket allows no updates) and no cache shows the old one.
+ */
+export const shotPath = (
+  clientId: string,
+  folder: "logs" | "posts",
+  id: string,
+  ext: "webp" | "jpg",
+  stamp: number = Date.now(),
+) => `${clientId}/${folder}/${id}-${stamp.toString(36)}.${ext}`;

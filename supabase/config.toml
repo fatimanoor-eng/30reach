@@ -493,6 +493,11 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/draft-comment/index.ts"
 
+[functions.report-themes]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/report-themes/index.ts"
+
 [functions.shorten-text]
 enabled = true
 verify_jwt = true

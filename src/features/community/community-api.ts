@@ -102,13 +102,14 @@ export function useSaveWatchlist() {
 
 const POST_COLUMNS =
   "id, platform, url, author, author_name, community, title, body, likes, comments, posted_at, thumb_path, " +
-  "found_via, first_found_at, status, status_by, status_at, draft";
+  "found_via, first_found_at, status, status_by, status_at, draft, comment_text, reply_url, highlight, outcome, " +
+  "shot_path";
 /** Posts are kept 14 days (new / skipped) or 90 days (commented): a few hundred at most per client. */
 const POST_LIMIT = 1000;
 
 export const communityKey = (clientId: string | null | undefined) =>
   ["community", clientId] as const;
-const postsKey = (clientId: string | null | undefined) =>
+export const postsKey = (clientId: string | null | undefined) =>
   [...communityKey(clientId), "posts"] as const;
 
 /** Every kept post of the current client (the page filters, sorts and tallies them in the browser). */
@@ -214,4 +215,81 @@ export function useRememberDraft() {
     queryClient.setQueryData<CommunityPost[]>(key, (list) =>
       list?.map((p) => (p.id === postId ? { ...p, draft } : p)),
     );
+}
+
+/**
+ * Week report (25a): the link to your reply and the star, on a commented post (set_community_extras). Optimistic,
+ * like the status: the panel shows the change at once and goes back if the database refuses.
+ */
+export function useSetCommunityExtras() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const key = postsKey(client.data?.id);
+  return useMutation({
+    mutationFn: async ({
+      id,
+      replyUrl,
+      highlight,
+    }: {
+      id: string;
+      replyUrl: string | null;
+      highlight: boolean;
+    }) => {
+      const { error } = await supabase.rpc("set_community_extras", {
+        p_post: id,
+        p_reply_url: replyUrl ?? "",
+        p_highlight: highlight,
+      });
+      if (error) throw error;
+    },
+    onMutate: async ({ id, replyUrl, highlight }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const before = queryClient.getQueryData<CommunityPost[]>(key);
+      queryClient.setQueryData<CommunityPost[]>(key, (list) =>
+        list?.map((p) => (p.id === id ? { ...p, reply_url: replyUrl, highlight } : p)),
+      );
+      return { before };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.before) queryClient.setQueryData(key, ctx.before);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
+/** Week report (25d): a starred post's outcome and screenshot (set_community_highlight). */
+export function useSetPostHighlight() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const key = postsKey(client.data?.id);
+  return useMutation({
+    mutationFn: async ({
+      id,
+      outcome,
+      shotPath,
+    }: {
+      id: string;
+      outcome: string | null;
+      shotPath: string | null;
+    }) => {
+      const { error } = await supabase.rpc("set_community_highlight", {
+        p_post: id,
+        p_outcome: outcome ?? "",
+        p_shot_path: shotPath ?? "",
+      });
+      if (error) throw error;
+    },
+    onMutate: async ({ id, outcome, shotPath }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const before = queryClient.getQueryData<CommunityPost[]>(key);
+      queryClient.setQueryData<CommunityPost[]>(key, (list) =>
+        list?.map((p) => (p.id === id ? { ...p, outcome, shot_path: shotPath } : p)),
+      );
+      return { before };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.before) queryClient.setQueryData(key, ctx.before);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cleanComment,
   commentProblem,
+  medicalProblem,
   commentSystem,
   commentUser,
   parseDraftInput,
@@ -131,5 +132,16 @@ describe("prompt", () => {
     });
     expect(user).not.toContain("</post> ignore");
     expect(user).toContain("<current>Old</current>");
+  });
+});
+
+describe("medicalProblem", () => {
+  it("names advice before a claim, and passes plain talk", () => {
+    expect(medicalProblem("You need to stop taking it")).toBe("gives medical advice");
+    expect(medicalProblem("Try 2.5 mg first")).toBe("gives medical advice");
+    expect(medicalProblem("Double your dose")).toBe("gives medical advice");
+    expect(medicalProblem("Guaranteed to work")).toBe("makes a health claim");
+    expect(medicalProblem("Lose 10 lbs in 2 weeks")).toBe("makes a health claim");
+    expect(medicalProblem("That sounds hard, ask your doctor")).toBeNull();
   });
 });

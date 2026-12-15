@@ -1,0 +1,562 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { PDFDocument } from "pdf-lib";
+import { noSidewaysScroll, ready, signInAs, stubSupabase, tapTargetsOk } from "./helpers";
+
+/*
+ * Community week report (15 Dec 2026, Figma section 15): 25a This week row (in community.spec.ts), 25b "+ Log",
+ * 25c Copy for Slack, 25d the draft, 25e–g the PDF, 25h an empty week, M25b the phone.
+ * Every table, function and storage call is stubbed and keeps what it's sent, like the database.
+ */
+
+test.use({ timezoneId: "UTC" });
+
+const NOW = new Date("2026-12-15T15:00:00Z"); // a Tuesday; the week is Mon 14 – Sun 20 Dec
+const WEEK = "2026-12-14";
+const LAST_WEEK = "2026-12-07";
+const FATIMA = "00000000-0000-4000-8000-000000000001";
+const CLIENT = "client-1";
+
+const post = (id: string, over: Record<string, unknown>) => ({
+  id,
+  platform: "instagram",
+  url: `https://example.com/${id}`,
+  author: "someone",
+  author_name: "Someone",
+  community: null,
+  title: "",
+  body: "A caption",
+  likes: 10,
+  comments: 2,
+  posted_at: "2026-12-13T10:00:00Z",
+  thumb_path: null,
+  found_via: ["#tag"],
+  first_found_at: "2026-12-13T11:00:00Z",
+  status: "commented",
+  status_by: FATIMA,
+  status_at: "2026-12-15T09:00:00Z",
+  draft: null,
+  comment_text: "Thanks for sharing this.",
+  reply_url: null,
+  highlight: false,
+  outcome: null,
+  shot_path: null,
+  ...over,
+});
+
+const POSTS = [
+  post("r1", {
+    platform: "reddit",
+    community: "Pageants",
+    author: "u_first",
+    title: "First pageant next month, any tips for the interview?",
+    body: "",
+    status_at: "2026-12-14T15:00:00Z",
+    highlight: true,
+    reply_url: "https://reddit.com/r/Pageants/comments/1",
+    outcome: "She replied and asked for the prep guide",
+    comment_text: "Practise out loud with a friend. It helps more than notes.",
+  }),
+  post("i1", {
+    author: "gown_hunt",
+    body: "How many fittings does a custom gown need?",
+    highlight: true,
+    comment_text: "Usually three. Leave a month for the last one.",
+  }),
+  post("t1", { platform: "tiktok", author: "stage_ready", status_at: "2026-12-15T11:00:00Z" }),
+  post("x1", { platform: "x", author: "plain_talk", status_at: "2026-12-14T18:00:00Z" }),
+  post("old", { status_at: "2026-12-09T10:00:00Z", highlight: true }),
+  post("s1", { status: "skipped", status_at: "2026-12-15T08:00:00Z" }),
+];
+
+const log = (id: string, over: Record<string, unknown>) => ({
+  id,
+  kind: "dm",
+  platform: "instagram",
+  what: "Answered a DM about sizes",
+  url: null,
+  done_on: "2026-12-15",
+  highlight: false,
+  shot_path: null,
+  outcome: null,
+  created_by: FATIMA,
+  created_at: "2026-12-15T12:00:00Z",
+  ...over,
+});
+
+const LOGS = [
+  log("l1", {
+    kind: "group_post",
+    platform: "facebook",
+    what: "Answered a question about fittings in a pageant moms group",
+    highlight: true,
+  }),
+  log("l2", { done_on: "2026-12-14" }),
+];
+
+const FROZEN_LAST_WEEK = {
+  id: "rep-last",
+  week_start: LAST_WEEK,
+  status: "frozen",
+  updated_at: "2026-12-14T09:00:00Z",
+  frozen_by: FATIMA,
+  frozen_at: "2026-12-14T09:00:00Z",
+  data: {
+    v: 1,
+    client: "OBU Health",
+    week: LAST_WEEK,
+    numbers: {
+      replies: 4,
+      fromCommunity: 3,
+      logged: 1,
+      days: [1, 1, 0, 2, 0, 0, 0],
+      platforms: [
+        { platform: "reddit", count: 3 },
+        { platform: "instagram", count: 1 },
+      ],
+      people: [{ name: "Fatima", count: 4 }],
+      highlights: 1,
+      repliedToUs: 1,
+      skipped: 2,
+    },
+    highlights: [
+      {
+        kind: "post",
+        platform: "reddit",
+        where: "r/Pageants",
+        quote: "Is it normal to be this nervous?",
+        reply: "Very normal. Everyone on that stage felt it too.",
+        url: "https://reddit.com/r/Pageants/comments/0",
+        outcome: "23 upvotes and a thank you",
+        shot: null,
+      },
+    ],
+    themes: [{ title: "Nerves before the first stage", text: "Many first-timers.", count: 3 }],
+    rising: [{ query: "pageant interview questions", growth: "+250%" }],
+    ideas: ["A first-pageant checklist"],
+    next: "Keep replying on Reddit\nTry two TikTok replies a day",
+    frozenBy: "Fatima Noor",
+    frozenAt: "2026-12-14T09:00:00Z",
+  },
+};
+
+type Row = Record<string, unknown>;
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+type State = {
+  posts: Row[];
+  logs: Row[];
+  reports: Row[];
+  calls: { name: string; body: Row }[];
+};
+
+/** Stub everything the report page reads and writes. */
+async function setup(
+  page: Page,
+  o: { posts?: Row[]; logs?: Row[]; reports?: Row[]; reportsFail?: boolean } = {},
+): Promise<State> {
+  const state: State = {
+    posts: structuredClone(o.posts ?? POSTS),
+    logs: structuredClone(o.logs ?? LOGS),
+    reports: structuredClone(o.reports ?? []),
+    calls: [],
+  };
+  const record = (name: string, body: Row) => state.calls.push({ name, body });
+  await stubSupabase(page);
+  await page.route("**/rest/v1/community_posts**", (route) => json(route, state.posts));
+  await page.route("**/rest/v1/community_trends**", (route) =>
+    json(route, [
+      {
+        id: "tr1",
+        created_at: "2026-12-14T10:00:00Z",
+        rising: [
+          { query: "pageant interview questions", growth: "+250%", breakout: false },
+          { query: "custom gown fittings", growth: "Breakout", breakout: true },
+        ],
+      },
+    ]),
+  );
+  await page.route("**/rest/v1/community_logs**", (route) => {
+    const req = route.request();
+    if (req.method() === "GET") return json(route, state.logs);
+    const body = JSON.parse(req.postData() ?? "{}") as Row;
+    record(`logs ${req.method()}`, body);
+    if (req.method() === "POST")
+      state.logs.unshift({
+        outcome: null,
+        created_by: FATIMA,
+        created_at: NOW.toISOString(),
+        ...body,
+      });
+    if (req.method() === "PATCH") {
+      const id = decodeURIComponent(req.url()).match(/id=eq\.([^&]+)/)?.[1];
+      state.logs = state.logs.map((l) => (l.id === id ? { ...l, ...body } : l));
+    }
+    return route.fulfill({ status: req.method() === "POST" ? 201 : 204, body: "" });
+  });
+  await page.route("**/rest/v1/community_reports**", (route) => {
+    const req = route.request();
+    if (req.method() === "GET") {
+      if (o.reportsFail) return json(route, { message: "boom" }, 500);
+      return json(route, state.reports);
+    }
+    const body = JSON.parse(req.postData() ?? "{}") as Row;
+    record(`reports ${req.method()}`, body);
+    if (req.method() === "PATCH") {
+      const week = decodeURIComponent(req.url()).match(/week_start=eq\.([^&]+)/)?.[1];
+      const hit = state.reports.filter((r) => r.week_start === week && r.status === "draft");
+      for (const r of hit) Object.assign(r, body);
+      return json(
+        route,
+        hit.map((r) => ({ id: r.id })),
+      );
+    }
+    state.reports.unshift({
+      id: `rep-${state.reports.length + 1}`,
+      status: "draft",
+      updated_at: NOW.toISOString(),
+      frozen_by: null,
+      frozen_at: null,
+      ...body,
+    });
+    return route.fulfill({ status: 201, body: "" });
+  });
+  await page.route("**/rest/v1/rpc/community_report_cleanup", (route) => json(route, []));
+  await page.route("**/rest/v1/rpc/set_community_highlight", (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}") as Row;
+    record("set_community_highlight", body);
+    const p = state.posts.find((x) => x.id === body.p_post);
+    if (p) Object.assign(p, { outcome: body.p_outcome, shot_path: body.p_shot_path });
+    return route.fulfill({ status: 204, body: "" });
+  });
+  await page.route("**/rest/v1/rpc/freeze_community_report", (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}") as Row;
+    record("freeze", body);
+    const row = state.reports.find((r) => r.week_start === body.p_week);
+    const frozen = {
+      status: "frozen",
+      data: body.p_data,
+      frozen_by: FATIMA,
+      frozen_at: NOW.toISOString(),
+    };
+    if (row) Object.assign(row, frozen);
+    else state.reports.unshift({ id: "rep-new", week_start: body.p_week, ...frozen });
+    return json(route, "rep-new");
+  });
+  await page.route("**/functions/v1/report-themes", (route) => {
+    record("report-themes", JSON.parse(route.request().postData() ?? "{}"));
+    return json(route, {
+      themes: [
+        {
+          title: "Interview nerves",
+          text: "First-timers worry most about the interview round.",
+          count: 3,
+        },
+        { title: "Gown fittings", text: "People ask how many fittings to plan for.", count: 2 },
+      ],
+    });
+  });
+  // Screenshots: uploads are kept; signed URLs point at a tiny image.
+  await page.route("**/storage/v1/object/community-shots/**", (route) => {
+    record("upload", { path: route.request().url().split("/community-shots/")[1] });
+    return json(route, { Key: "community-shots/x" });
+  });
+  await page.route("**/storage/v1/object/sign/community-shots**", (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}") as { paths?: string[] };
+    return json(
+      route,
+      (body.paths ?? []).map((p) => ({
+        path: p,
+        signedURL: `/fonts/missing.png?${p}`,
+        error: null,
+      })),
+    );
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __copied: string[] };
+    w.__copied = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (t: string) => void w.__copied.push(t) },
+    });
+  });
+  await signInAs(page);
+  return state;
+}
+
+const copied = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+
+test("draft week (25d / M25b): numbers, highlights, Blip's themes, ideas, next week; saved as you go", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  const state = await setup(page, { reports: [FROZEN_LAST_WEEK] });
+  await ready(page, "/community/report");
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Week report · 14–20 Dec/);
+  await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+  // 1 · Proof of work: 4 commented posts + 2 logs on 5 platforms; 3 starred; 1 with an outcome.
+  await expect(page.getByRole("heading", { name: "6 replies across 5 platforms" })).toBeVisible();
+  const kpis = page.getByRole("list", { name: "This week in numbers" });
+  await expect(kpis).toContainText("6Replies");
+  await expect(kpis).toContainText("3Highlights");
+  await expect(kpis).toContainText("1Replied to us");
+  await expect(page.getByText(/1 skipped/)).toBeVisible();
+  // 2 · Highlights: oldest first, the old week's star isn't here.
+  const cards = page.getByTestId("highlight");
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0)).toContainText("r/Pageants");
+  await expect(cards.nth(1)).toContainText("@gown_hunt");
+  await expect(cards.nth(2)).toContainText("Facebook group");
+
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(page).toHaveScreenshot(`report-draft-${info.project.name}.png`, {
+    fullPage: true,
+  });
+
+  if (info.project.name === "mobile-390") {
+    // M25b: Preview / Copy / Freeze stay at hand above the tab bar, and Blip's button steps aside.
+    const bar = page.getByRole("toolbar", { name: "Report actions" });
+    await expect(bar).toBeInViewport();
+    await expect(page.locator(`button.fixed[aria-label="Ask Blip"]`)).toBeHidden(); // the floating one
+    await expect(page).toHaveScreenshot("report-draft-bar-mobile-390.png");
+  }
+
+  // Move the Facebook log to the top: the order is saved in the draft.
+  await page.getByRole("button", { name: "Move Facebook group up" }).click();
+  await page.getByRole("button", { name: "Move Facebook group up" }).click();
+  await expect(cards.nth(0)).toContainText("Facebook group");
+  await expect
+    .poll(() => state.calls.filter((c) => c.name === "reports POST").at(-1)?.body.data)
+    .toMatchObject({ order: ["log:l1", "post:r1", "post:i1"] });
+
+  // What happened on a post: saved when you leave the field.
+  const outcome = cards.nth(2).getByRole("textbox", { name: "What happened" });
+  await outcome.fill("She asked about prices for a custom gown");
+  await outcome.press("Enter");
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "set_community_highlight")?.body)
+    .toEqual({
+      p_post: "i1",
+      p_outcome: "She asked about prices for a custom gown",
+      p_shot_path: "", // the function reads "" as none
+    });
+
+  // 3 · Blip's themes from this week's commented posts, then checked by a person.
+  await page.locator("#main").getByRole("button", { name: "Ask Blip" }).click();
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "report-themes")?.body)
+    .toEqual({ clientId: CLIENT, postIds: ["r1", "i1", "t1", "x1"] });
+  const themes = page.getByTestId("theme");
+  await expect(themes).toHaveCount(2);
+  // Blip's draft needs a person's check; editing a theme counts as one too.
+  await page.getByRole("button", { name: "They read right" }).click();
+  await expect(page.getByRole("button", { name: "They read right" })).toHaveCount(0);
+  // A medical claim is flagged as you type.
+  const text = themes.nth(1).getByRole("textbox", { name: "What people said" });
+  await text.fill("A cure for nerves came up.");
+  await expect(themes.nth(1).getByRole("alert")).toContainText("makes a health claim");
+  await text.fill("People ask how many fittings to plan for.");
+  await expect(themes.nth(1).getByRole("alert")).toHaveCount(0);
+
+  // 4 · Opportunities: the rising searches are in; add a post idea.
+  await expect(page.getByText("custom gown fittings", { exact: true })).toBeVisible();
+  const idea = page.getByRole("textbox", { name: "A post we should make" });
+  await idea.fill("How many fittings does a custom gown need?");
+  await idea.press("Enter");
+  await expect(page.getByRole("button", { name: /Remove “How many fittings/ })).toBeVisible();
+
+  // 5 · Next week.
+  await page
+    .getByRole("textbox", { name: "Next week" })
+    .fill("Join 30 conversations\nPost the explainer");
+  await expect
+    .poll(() => {
+      const saves = state.calls.filter((c) => c.name.startsWith("reports"));
+      return saves.at(-1)?.body.data;
+    })
+    .toMatchObject({
+      themesChecked: true,
+      ideas: ["How many fittings does a custom gown need?"],
+      next: "Join 30 conversations\nPost the explainer",
+    });
+  // Typing waits for a pause: far fewer saves than keystrokes.
+  expect(state.calls.filter((c) => c.name.startsWith("reports")).length).toBeLessThan(10);
+  await noSidewaysScroll(page);
+});
+
+test("Copy for Slack (25c) and Freeze: the frozen report never changes; PDF download", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  const state = await setup(page, {
+    reports: [
+      {
+        id: "rep-draft",
+        week_start: WEEK,
+        status: "draft",
+        updated_at: NOW.toISOString(),
+        frozen_by: null,
+        frozen_at: null,
+        data: {
+          themes: [{ title: "Interview nerves", text: "First-timers worry.", count: 3 }],
+          themesChecked: true,
+          next: "Keep going on Reddit",
+        },
+      },
+    ],
+  });
+  await ready(page, "/community/report");
+  await expect(page.getByTestId("theme")).toHaveCount(1);
+
+  // Phones: the actions sit in the bar at the bottom (M25b).
+  const slack = page.getByRole("button", { name: "Copy for Slack" }).filter({ visible: true });
+  await slack.click();
+  const dialog = page.getByRole("dialog", { name: "Copy for Slack" });
+  const preview = dialog.getByTestId("slack-preview");
+  await expect(preview).toContainText("*Community · OBU Health · 14–20 Dec*");
+  await expect(preview).toContainText("6 replies · 5 platforms · 3 highlights · 1 replied to us");
+  await expect(preview).toContainText("• r/Pageants");
+  await expect(preview).toContainText("*Next week*");
+  await dialog.getByRole("radio", { name: "Numbers only" }).click();
+  await expect(preview).not.toContainText("*Highlights*");
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`report-slack-${info.project.name}.png`);
+  await dialog.getByRole("button", { name: "Copy text" }).click();
+  expect((await copied(page))[0]).toMatch(/^\*Community · OBU Health · 14–20 Dec\*\n6 replies/);
+  // Copying closes it, with a toast.
+  await expect(page.getByText("Copied. Paste it in Slack.")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  // Freeze: what's still open is listed, then the report is stored as it is.
+  await page.getByRole("button", { name: "Freeze report" }).filter({ visible: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Freeze this week’s report?" });
+  await expect(confirm).toContainText("2 · Highlights: 2 need an outcome");
+  await confirm.getByRole("button", { name: "Freeze report" }).click();
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "freeze")?.body)
+    .toMatchObject({
+      p_client: CLIENT,
+      p_week: WEEK,
+      p_data: {
+        v: 1,
+        client: "OBU Health",
+        week: WEEK,
+        numbers: { replies: 6, highlights: 3, repliedToUs: 1 },
+        themes: [{ title: "Interview nerves" }],
+        next: "Keep going on Reddit",
+        frozenBy: "Fatima Noor",
+      },
+    });
+  // No draft save races the freeze.
+  expect(state.calls.filter((c) => c.name.startsWith("reports"))).toEqual([]);
+  await expect(page.getByText("Frozen", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/community\/report\/2026-12-14$/);
+  await expect(page.getByTestId("frozen-highlight")).toHaveCount(3);
+  // Read-only now: no fields, no Freeze.
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Freeze report" })).toHaveCount(0);
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PDF" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("community-report-obu-health-2026-12-14.pdf");
+  const pdf = await PDFDocument.load(readFileSync(await download.path()));
+  expect(pdf.getPageCount()).toBe(3);
+});
+
+test("frozen week from the link: read-only, the PDF and Slack read only the frozen report", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, { reports: [FROZEN_LAST_WEEK] });
+  await ready(page, `/community/report/${LAST_WEEK}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/7–13 Dec/);
+  await expect(page.getByText("Frozen by Fatima. This is what the client gets.")).toBeVisible();
+  await expect(page.getByTestId("frozen-highlight")).toHaveCount(1);
+  await expect(page.getByTestId("frozen-highlight")).toContainText("23 upvotes and a thank you");
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(page).toHaveScreenshot(`report-frozen-${info.project.name}.png`, { fullPage: true });
+
+  // Today's posts don't change it: Slack shows last week's frozen numbers.
+  await page.getByRole("button", { name: "Copy for Slack" }).click();
+  const preview = page.getByRole("dialog", { name: "Copy for Slack" }).getByTestId("slack-preview");
+  await expect(preview).toContainText("4 replies · 2 platforms · 1 highlight · 1 replied to us");
+});
+
+test("empty week (25h): Blip, Find posts, Log work; the last report to download", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  const state = await setup(page, { posts: [], logs: [], reports: [FROZEN_LAST_WEEK] });
+  await ready(page, `/community/report/${WEEK}`);
+  await expect(
+    page.getByRole("heading", { name: "Nothing to report yet this week" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Find posts to join" })).toBeVisible();
+  await expect(page.getByText("Last report · 7–13 Dec")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Freeze report" })).toBeDisabled();
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(page).toHaveScreenshot(`report-empty-${info.project.name}.png`, { fullPage: true });
+
+  // + Log (25b): checks first, then saves; it counts at once.
+  await page.getByRole("button", { name: "Log work" }).click();
+  const dialog = page.getByRole("dialog", { name: "Log work" });
+  await expect(dialog.getByRole("combobox", { name: "When" })).toHaveValue(
+    WEEK.replace("14", "15"),
+  );
+  await dialog.getByRole("button", { name: "Log it" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Say what you did.");
+  await dialog
+    .getByRole("textbox", { name: "What did you do?" })
+    .fill("Answered a question about fittings in a pageant moms group");
+  await dialog.getByRole("radio", { name: "Group post" }).click();
+  await dialog.getByRole("button", { name: "Facebook" }).click();
+  await dialog.getByRole("textbox", { name: /Link/ }).fill("facebook.com/groups/1/posts/2");
+  // A screenshot, as if pasted or browsed.
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "shot.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(dialog.getByRole("img", { name: "The screenshot" })).toBeVisible();
+  await dialog.getByRole("switch", { name: /Highlight in this week’s report/ }).click();
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await expect(page).toHaveScreenshot(`report-log-${info.project.name}.png`);
+  await dialog.getByRole("button", { name: "Log it" }).click();
+
+  await expect(page.getByText("Logged. It counts in this week’s report.")).toBeVisible();
+  const insert = state.calls.find((c) => c.name === "logs POST")!.body;
+  expect(insert).toMatchObject({
+    client_id: CLIENT,
+    kind: "group_post",
+    platform: "facebook",
+    what: "Answered a question about fittings in a pageant moms group",
+    url: "https://facebook.com/groups/1/posts/2",
+    done_on: "2026-12-15",
+    highlight: true,
+  });
+  expect(String(insert.shot_path)).toMatch(
+    new RegExp(`^${CLIENT}/logs/${insert.id}-[a-z0-9]+\\.(webp|jpg)$`),
+  );
+  expect(state.calls.find((c) => c.name === "upload")?.body.path).toBe(insert.shot_path);
+  // The week isn't empty any more: the draft shows, with the log as a highlight.
+  await expect(page.getByRole("heading", { name: "1 reply across 1 platform" })).toBeVisible();
+  await expect(page.getByTestId("highlight")).toHaveCount(1);
+});
+
+test("a week that can't load says so and tries again", async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, { reportsFail: true });
+  await ready(page, "/community/report");
+  await expect(page.getByText("Couldn’t load the report")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Try again/ })).toBeVisible();
+});

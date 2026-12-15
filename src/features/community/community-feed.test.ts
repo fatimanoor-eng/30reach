@@ -40,6 +40,11 @@ const post = (over: Partial<CommunityPost>): CommunityPost => ({
   status_by: null,
   status_at: null,
   draft: null,
+  comment_text: null,
+  reply_url: null,
+  highlight: false,
+  outcome: null,
+  shot_path: null,
   ...over,
 });
 

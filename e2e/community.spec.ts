@@ -33,6 +33,11 @@ const post = (id: string, over: Record<string, unknown>) => ({
   status_by: null,
   status_at: null,
   draft: null,
+  comment_text: null,
+  reply_url: null,
+  highlight: false,
+  outcome: null,
+  shot_path: null,
   ...over,
 });
 
@@ -131,6 +136,10 @@ async function setup(page: Page, terms: unknown[], posts: unknown[] = [], run: u
   );
   await page.route("**/rest/v1/community_ideas**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "null" }),
+  );
+  // Work logged with "+ Log" (week report, 15 Dec): none unless a test says.
+  await page.route("**/rest/v1/community_logs**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
   const writes: { method: string; url: string; body: string | null }[] = [];
   // Like the database (21c saves at once): inserts, deletes and sort changes show on the next read.
@@ -607,7 +616,7 @@ async function recordCopyAndOpen(page: Page) {
   });
 }
 
-test("open a post: Blip drafts, Shorter, Copy and open post, mark as commented, Undo", async ({
+test("open a post: Blip drafts, Shorter, Copy and open post, mark as commented, reply link + star, Undo", async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(NOW);
@@ -622,6 +631,15 @@ test("open a post: Blip drafts, Shorter, Copy and open post, mark as commented, 
     rpc.push(call);
     const p = posts.find((x) => x.id === call.p_post);
     if (p) Object.assign(p, { status: call.p_status, status_by: FATIMA, status_at: ago(0) });
+    return route.fulfill({ status: 204, body: "" });
+  });
+  // The reply link and the star (week report, 25a).
+  const extras: { p_post: string; p_reply_url: string | null; p_highlight: boolean }[] = [];
+  await page.route("**/rest/v1/rpc/set_community_extras", (route) => {
+    const call = JSON.parse(route.request().postData() ?? "{}");
+    extras.push(call);
+    const p = posts.find((x) => x.id === call.p_post);
+    if (p) Object.assign(p, { reply_url: call.p_reply_url, highlight: call.p_highlight });
     return route.fulfill({ status: 204, body: "" });
   });
   await ready(page, "/community");
@@ -662,14 +680,40 @@ test("open a post: Blip drafts, Shorter, Copy and open post, mark as commented, 
     .poll(() => rpc)
     .toEqual([{ p_post: "p1", p_status: "commented", p_comment: "Glad mornings got easier!" }]);
   await expect(page.getByRole("radio", { name: "New (2)" })).toBeChecked();
-  await expect(page.getByText("Marked as commented")).toBeVisible();
-  if (info.project.name === "desktop-1440") {
-    // The panel moves on to the next new post, and Blip drafts for it.
-    await expect(where.getByText("u/curious_reader in r/Semaglutide")).toBeVisible();
-    await expect.poll(() => drafts.map((d) => d.postId)).toContain("p2");
-  }
+  // 25a / M25a: the post stays open, with the optional reply link and the star for the week report.
+  await expect(where.getByText(/^Commented by Fatima/)).toBeVisible();
+  const link = where.getByRole("textbox", { name: /Link to your reply/ });
+  await expect(link).toBeVisible();
+  await link.fill("reddit.com/r/x/comments/1");
+  await link.press("Enter");
+  await expect
+    .poll(() => extras)
+    .toEqual([
+      { p_post: "p1", p_reply_url: "https://reddit.com/r/x/comments/1", p_highlight: false },
+    ]);
+  await expect(link).toHaveValue("https://reddit.com/r/x/comments/1");
+  await expect(where.getByRole("img", { name: "Saved" })).toBeVisible();
+  const star = where.getByRole("switch", { name: /Highlight in this week’s report/ });
+  await star.click();
+  await expect(star).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => extras.at(-1)?.p_highlight).toBe(true);
+  // A link with a space is refused before anything is sent.
+  await link.fill("not a link");
+  await link.press("Enter");
+  await expect(where.getByText("A link can’t have spaces.")).toBeVisible();
+  expect(extras).toHaveLength(2);
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
 
-  await page.getByRole("button", { name: "Undo" }).click();
+  if (info.project.name === "desktop-1440") {
+    // Desktop: the toast's Undo puts it back to New.
+    await expect(page.getByText("Marked as commented")).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+  } else {
+    // Phone / tablet: no toast behind the sheet; the sheet's own Move back to New undoes it.
+    await expect(page.getByText("Marked as commented")).toHaveCount(0);
+    await where.getByRole("button", { name: "Move back to New" }).click();
+  }
   await expect.poll(() => rpc.length).toBe(2);
   expect(rpc[1]).toEqual({ p_post: "p1", p_status: "new" });
 

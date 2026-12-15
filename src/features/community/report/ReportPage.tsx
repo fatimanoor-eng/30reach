@@ -1,0 +1,708 @@
+import { ChevronLeft, ChevronRight, Copy, Download, Lock, Plus } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { PageHeader } from "../../../app/PageHeader";
+import { BackLink } from "../../../components/BackLink";
+import { BlipIdle } from "../../../components/blip/BlipPoses";
+import { Button } from "../../../components/Button";
+import { buttonClass } from "../../../components/button-class";
+import { LoadError } from "../../../components/LoadError";
+import { ResponsiveDialog } from "../../../components/ResponsiveDialog";
+import { SkeletonCard } from "../../../components/Skeleton";
+import { useToast } from "../../../components/toast-context";
+import { useAuth } from "../../../lib/auth/auth-context";
+import { firstNameFrom } from "../../../lib/client-rules";
+import { useClient, useClientPath } from "../../../lib/useClient";
+import { useIdeas } from "../../ideas/ideas-api";
+import { useTeam } from "../../settings/settings-api";
+import { useCommunityPosts } from "../community-api";
+import { useTrendsChecks } from "../useSuggestions";
+import {
+  HighlightsSection,
+  NextWeekSection,
+  OpportunitiesSection,
+  ThemesSection,
+} from "./DraftSections";
+import { FrozenSections } from "./FrozenSections";
+import { LogWorkDialog } from "./LogWorkDialog";
+import { exportReportPdf } from "./pdf-assets";
+import { ProofOfWork, ReportSection } from "./ProofOfWork";
+import {
+  draftThemes,
+  type ReportRow,
+  useCommunityLogs,
+  useCommunityReports,
+  useFreezeReport,
+  useReportCleanup,
+  useSaveDraft,
+} from "./report-api";
+import {
+  buildFrozen,
+  type CheckItem,
+  type DraftData,
+  type FrozenReport,
+  readFrozen,
+  reportChecklist,
+  risingForReport,
+  weekHighlights,
+} from "./report-data";
+import {
+  defaultWeek,
+  parseDay,
+  weekLabel,
+  weekNumbers,
+  weekOptions,
+  weekPosts,
+} from "./report-rules";
+import { SlackDialog } from "./SlackDialog";
+
+const SAVE_DELAY = 700;
+
+/** The team's edits for one week: shown at once, saved a moment after the last change. */
+function useDraft(week: string, row: ReportRow | undefined, ready: boolean) {
+  const save = useSaveDraft();
+  const toast = useToast();
+  const [draft, setDraft] = useState<DraftData>({});
+  const pending = useRef<{ week: string; data: DraftData } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadedFor = useRef<string | null>(null);
+
+  // The latest save and toast, so `flush` stays the same function (a new one each render would run the
+  // week-change clean-up below on every keystroke and save without waiting).
+  const latest = useRef({ save, toast });
+  useEffect(() => {
+    latest.current = { save, toast };
+  });
+  const flush = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const p = pending.current;
+    pending.current = null;
+    if (p)
+      latest.current.save.mutate(p, {
+        onError: () =>
+          latest.current.toast.show({
+            title: "Couldn’t save the report. Try again.",
+            pose: "error",
+          }),
+      });
+  }, []);
+
+  // Load the saved draft once per week (later refetches don't overwrite what's being typed).
+  useEffect(() => {
+    if (!ready || loadedFor.current === week) return;
+    loadedFor.current = week;
+    setDraft(row?.status === "draft" ? ((row.data as DraftData | undefined) ?? {}) : {});
+  }, [week, row, ready]);
+
+  // Save what's left when the week changes or the page closes.
+  useEffect(() => flush, [week, flush]);
+
+  const change = useCallback(
+    (next: DraftData) => {
+      setDraft(next);
+      pending.current = { week, data: next };
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(flush, SAVE_DELAY);
+    },
+    [week, flush],
+  );
+  /** Drop a save that hasn't gone yet (Freeze stores the same edits itself). */
+  const discard = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    pending.current = null;
+  }, []);
+  return { draft, change, discard, saving: save.isPending };
+}
+
+function Checklist({ items }: { items: CheckItem[] }) {
+  return (
+    <section
+      aria-labelledby="report-checklist"
+      className="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-5"
+    >
+      <h2 id="report-checklist" className="text-body font-medium">
+        This week’s report
+      </h2>
+      <ul className="flex flex-col gap-3">
+        {items.map((c) => (
+          <li key={c.n} className="flex items-start gap-2.5">
+            <span
+              aria-hidden="true"
+              className={`mt-1.5 size-2 shrink-0 rounded-full ${c.state === "done" ? "bg-fresh" : "bg-amber"}`}
+            />
+            <span className="flex flex-col">
+              <span className="text-body-sm font-medium">
+                {c.n} · {c.title}
+              </span>
+              <span className="text-small text-muted">{c.status}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-small text-muted">
+        Freeze when it’s ready. A frozen report never changes, even when posts are cleaned up.
+      </p>
+    </section>
+  );
+}
+
+function EarlierWeeks({
+  rows,
+  current,
+  name,
+  onDownload,
+}: {
+  rows: ReportRow[];
+  current: string;
+  name: (id: string | null) => string;
+  onDownload: (r: FrozenReport) => void;
+}) {
+  const path = useClientPath();
+  const frozen = rows.filter((r) => r.status === "frozen" && r.week_start !== current);
+  return (
+    <section
+      aria-labelledby="earlier-weeks"
+      className="flex flex-col gap-2 rounded-card border border-line bg-surface p-5"
+    >
+      <h2 id="earlier-weeks" className="text-body font-medium">
+        Earlier weeks
+      </h2>
+      {frozen.length === 0 ? (
+        <p className="text-small text-muted">Frozen reports show here.</p>
+      ) : (
+        <ul className="flex flex-col">
+          {frozen.slice(0, 12).map((r) => {
+            const data = readFrozen(r.data);
+            return (
+              <li key={r.id} className="flex items-center gap-2">
+                <Link
+                  to={path(`/community/report/${r.week_start}`)}
+                  className="flex min-h-11 min-w-0 flex-1 flex-col justify-center py-1.5 hover:underline"
+                >
+                  <span className="text-body-sm font-medium">{weekLabel(r.week_start)}</span>
+                  <span className="text-small text-muted">
+                    Frozen by {name(r.frozen_by)} ·{" "}
+                    {new Date(r.frozen_at!).toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                    })}
+                  </span>
+                </Link>
+                {data && (
+                  <button
+                    type="button"
+                    onClick={() => onDownload(data)}
+                    aria-label={`Download the report for ${weekLabel(r.week_start)}`}
+                    className="inline-flex size-11 items-center justify-center rounded-control text-ink hover:bg-soft"
+                  >
+                    <Download size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const THEMES_ERROR = {
+  rate_limited: "Blip needs a minute. Try again shortly.",
+  no_posts: "No commented posts this week for Blip to read.",
+  failed: "Blip couldn’t write themes that pass the checks. Try again, or write them yourself.",
+} as const;
+
+/**
+ * The Community week report (Figma 25d draft, 25h empty week, 25e–g frozen, M25b phone). Team only.
+ * A draft fills in from Community and the log; the team edits it; Freeze stores it for good, and from then on the
+ * page, the PDF and the Slack text read only the frozen report.
+ */
+export function ReportPage() {
+  const params = useParams();
+  const navigate = useNavigate();
+  const path = useClientPath();
+  const toast = useToast();
+  const client = useClient();
+  const clientId = client.data?.id ?? null;
+  const posts = useCommunityPosts();
+  const logs = useCommunityLogs();
+  const reports = useCommunityReports();
+  const trends = useTrendsChecks(clientId);
+  const team = useTeam();
+  const ideas = useIdeas();
+  const me = useAuth().user?.id ?? null;
+  const freeze = useFreezeReport();
+  useReportCleanup(clientId);
+
+  const now = useMemo(() => new Date(), []);
+  const options = useMemo(() => weekOptions(now), [now]);
+  const frozenWeeks = useMemo(
+    () =>
+      new Set((reports.data ?? []).filter((r) => r.status === "frozen").map((r) => r.week_start)),
+    [reports.data],
+  );
+  const asked = params.week ?? null;
+  const askedOk =
+    !!asked &&
+    parseDay(asked)?.getDay() === 1 &&
+    (options.includes(asked) || frozenWeeks.has(asked));
+  const lastWeekActive = useMemo(() => {
+    const last = options[1];
+    return weekNumbers(posts.data ?? [], logs.data ?? [], last).replies > 0;
+  }, [posts.data, logs.data, options]);
+  const week = askedOk
+    ? asked!
+    : defaultWeek(now, { frozen: frozenWeeks, activeLastWeek: lastWeekActive });
+  const row = reports.data?.find((r) => r.week_start === week);
+  const frozen = row?.status === "frozen" ? readFrozen(row.data) : null;
+
+  const { draft, change, discard } = useDraft(week, row, !!reports.data);
+  const [logOpen, setLogOpen] = useState(false);
+  const [slackOpen, setSlackOpen] = useState(false);
+  const [freezeOpen, setFreezeOpen] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState("");
+
+  const people = useMemo(() => new Map((team.data ?? []).map((m) => [m.id, m])), [team.data]);
+  const name = useCallback(
+    (id: string | null) => {
+      const m = id ? people.get(id) : undefined;
+      return m ? firstNameFrom(m.full_name, m.email) || "A teammate" : "Former member";
+    },
+    [people],
+  );
+  const fullName = (id: string | null) => {
+    const m = id ? people.get(id) : undefined;
+    return m?.full_name?.trim() || (m ? firstNameFrom(m.full_name, m.email) : "the team");
+  };
+
+  const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
+  const allLogs = useMemo(() => logs.data ?? [], [logs.data]);
+  const numbers = useMemo(() => weekNumbers(allPosts, allLogs, week), [allPosts, allLogs, week]);
+  const highlights = useMemo(
+    () => weekHighlights(allPosts, allLogs, week, draft.order),
+    [allPosts, allLogs, week, draft.order],
+  );
+  const rising = useMemo(() => risingForReport(trends.data ?? []), [trends.data]);
+  const checklist = reportChecklist({ numbers, highlights, draft, rising: rising.length });
+  const savedIdeas = useMemo(
+    () =>
+      (ideas.data ?? [])
+        .map((i) => (i.note ?? "").split("\n")[0].trim())
+        .filter((n) => n.length >= 4)
+        .map((n) => n.slice(0, 120)),
+    [ideas.data],
+  );
+  const weekPostIds = useMemo(() => weekPosts(allPosts, week).map((p) => p.id), [allPosts, week]);
+  const liveNumbers = {
+    ...numbers,
+    people: numbers.people.map((p) => ({ name: name(p.id), count: p.count })),
+  };
+
+  const asReport = (): FrozenReport =>
+    buildFrozen({
+      client: client.data?.name ?? "",
+      week,
+      posts: allPosts,
+      logs: allLogs,
+      draft,
+      rising,
+      personName: name,
+      frozenBy: fullName(me),
+    });
+
+  async function pdf(report: FrozenReport, preview = false) {
+    if (!client.data || pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      await exportReportPdf(report, client.data, preview);
+    } catch {
+      toast.show({ title: "Couldn’t make the PDF. Try again.", pose: "error" });
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  async function askThemes() {
+    if (!clientId || asking) return;
+    setAsking(true);
+    setAskError("");
+    const res = await draftThemes(clientId, weekPostIds.slice(0, 100));
+    setAsking(false);
+    if ("error" in res) {
+      setAskError(THEMES_ERROR[res.error]);
+      return;
+    }
+    change({ ...draft, themes: res.themes, themesChecked: false });
+  }
+
+  function doFreeze() {
+    // The report is built from the edits on screen; a draft save racing the freeze would fail against the frozen row.
+    discard();
+    freeze.mutate(
+      { week, report: asReport() },
+      {
+        onSuccess: () => {
+          setFreezeOpen(false);
+          toast.show({
+            title: "Report frozen. Download the PDF or copy it for Slack.",
+            pose: "success",
+          });
+          navigate(path(`/community/report/${week}`), { replace: true });
+        },
+        onError: () =>
+          toast.show({
+            title: "Couldn’t freeze the report. Nothing was lost; try again.",
+            pose: "error",
+          }),
+      },
+    );
+  }
+
+  const back = (
+    <BackLink fallback={{ label: "Community", to: path("/community") }} className="mb-2" />
+  );
+  const loading = !posts.data || !logs.data || !reports.data;
+  const failed = posts.isError || logs.isError || reports.isError;
+
+  if (failed) {
+    return (
+      <>
+        {back}
+        <PageHeader title="Week report" crumbs={["Community", "Week report"]} />
+        <LoadError
+          title="Couldn’t load the report"
+          onRetry={() => {
+            void posts.refetch();
+            void logs.refetch();
+            void reports.refetch();
+          }}
+        />
+      </>
+    );
+  }
+  if (loading) {
+    return (
+      <>
+        {back}
+        <PageHeader title="Week report" crumbs={["Community", "Week report"]} />
+        <div aria-busy="true" aria-label="Loading the report" className="flex flex-col gap-4">
+          <SkeletonCard className="h-64" />
+          <SkeletonCard className="h-48" />
+        </div>
+      </>
+    );
+  }
+
+  const idx = options.indexOf(week);
+  const older = idx >= 0 && idx < options.length - 1 ? options[idx + 1] : null;
+  const newer = idx > 0 ? options[idx - 1] : null;
+  const goWeek = (w: string) => navigate(path(`/community/report/${w}`));
+  const empty = !frozen && numbers.replies === 0;
+  const todo = checklist.filter((c) => c.state === "todo" && c.n !== 1);
+
+  const pill = (
+    <span
+      className={`rounded-full px-2.5 py-0.5 text-small font-medium ${frozen ? "bg-ink text-white" : "bg-tint-you text-ink"}`}
+    >
+      {frozen ? "Frozen" : "Draft"}
+    </span>
+  );
+  const weekNav = (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => older && goWeek(older)}
+        disabled={!older}
+        aria-label="Earlier week"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink hover:bg-soft disabled:opacity-30 md:size-9"
+      >
+        <ChevronLeft size={18} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={() => newer && goWeek(newer)}
+        disabled={!newer}
+        aria-label="Later week"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink hover:bg-soft disabled:opacity-30 md:size-9"
+      >
+        <ChevronRight size={18} aria-hidden="true" />
+      </button>
+      <p className="ml-1 min-w-0 flex-1 text-body-sm text-muted">
+        {frozen
+          ? `Frozen by ${name(row!.frozen_by)}. This is what the client gets.`
+          : empty
+            ? "Fills in as the team comments and logs work."
+            : "From Community and the log. The client only sees the frozen PDF."}
+      </p>
+    </div>
+  );
+
+  const slackButton = (report: FrozenReport | null) => (
+    <Button
+      variant="secondary"
+      icon={<Copy size={16} aria-hidden="true" />}
+      onClick={() => setSlackOpen(true)}
+      disabled={!report}
+    >
+      Copy for Slack
+    </Button>
+  );
+
+  let actions: ReactNode;
+  if (frozen) {
+    actions = (
+      <>
+        {slackButton(frozen)}
+        <Button
+          icon={<Download size={16} aria-hidden="true" />}
+          onClick={() => void pdf(frozen)}
+          disabled={pdfBusy}
+        >
+          {pdfBusy ? "Making the PDF…" : "Download PDF"}
+        </Button>
+      </>
+    );
+  } else if (!empty) {
+    actions = (
+      <>
+        <span className="hidden md:inline-flex">{slackButton(asReport())}</span>
+        <span className="hidden md:inline-flex">
+          <Button
+            variant="secondary"
+            icon={<Download size={16} aria-hidden="true" />}
+            onClick={() => void pdf(asReport(), true)}
+            disabled={pdfBusy}
+          >
+            {pdfBusy ? "Making the PDF…" : "Preview PDF"}
+          </Button>
+        </span>
+        <span className="hidden md:inline-flex">
+          <Button
+            icon={<Lock size={16} aria-hidden="true" />}
+            onClick={() => setFreezeOpen(true)}
+            disabled={!client.data}
+          >
+            Freeze report
+          </Button>
+        </span>
+      </>
+    );
+  } else {
+    actions = (
+      <Button icon={<Lock size={16} aria-hidden="true" />} disabled>
+        Freeze report
+      </Button>
+    );
+  }
+
+  const earlier = (
+    <EarlierWeeks
+      rows={reports.data ?? []}
+      current={week}
+      name={name}
+      onDownload={(r) => void pdf(r)}
+    />
+  );
+
+  let body: ReactNode;
+  if (frozen) {
+    body = (
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18.75rem]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <FrozenSections report={frozen} />
+        </div>
+        <aside className="flex flex-col gap-4">{earlier}</aside>
+      </div>
+    );
+  } else if (empty) {
+    const lastFrozen = (reports.data ?? []).find((r) => r.status === "frozen");
+    const lastData = lastFrozen ? readFrozen(lastFrozen.data) : null;
+    body = (
+      <div className="flex flex-col gap-4">
+        <section className="flex flex-col items-center gap-3 rounded-card border border-line bg-surface px-6 py-12 text-center md:py-16">
+          <BlipIdle className="h-auto w-24" />
+          <h2 className="text-card">Nothing to report yet this week</h2>
+          <p className="max-w-130 text-body-sm text-muted">
+            Comment on posts from Community, or log work done outside the app (DMs, group posts).
+            Both count toward this week’s report.
+          </p>
+          <div className="mt-2 flex flex-wrap justify-center gap-2">
+            <Link to={path("/community")} className={buttonClass("primary")}>
+              Find posts to join
+            </Link>
+            <Button
+              variant="secondary"
+              icon={<Plus size={16} aria-hidden="true" />}
+              onClick={() => setLogOpen(true)}
+            >
+              Log work
+            </Button>
+          </div>
+        </section>
+        {lastFrozen && lastData && (
+          <section className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-5 py-4">
+            <Link
+              to={path(`/community/report/${lastFrozen.week_start}`)}
+              className="flex min-h-11 min-w-0 flex-1 flex-col justify-center hover:underline"
+            >
+              <span className="text-body font-medium">
+                Last report · {weekLabel(lastFrozen.week_start)}
+              </span>
+              <span className="text-small text-muted">
+                Frozen by {name(lastFrozen.frozen_by)} · {lastData.numbers.replies}{" "}
+                {lastData.numbers.replies === 1 ? "reply" : "replies"},{" "}
+                {lastData.numbers.highlights}{" "}
+                {lastData.numbers.highlights === 1 ? "highlight" : "highlights"}
+              </span>
+            </Link>
+            <Button
+              variant="secondary"
+              icon={<Download size={16} aria-hidden="true" />}
+              onClick={() => void pdf(lastData)}
+              disabled={pdfBusy}
+            >
+              Download PDF
+            </Button>
+          </section>
+        )}
+      </div>
+    );
+  } else {
+    body = (
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18.75rem]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <ReportSection
+            n={1}
+            title="Proof of work"
+            heading={`${numbers.replies} ${numbers.replies === 1 ? "reply" : "replies"} across ${numbers.platforms.length} ${numbers.platforms.length === 1 ? "platform" : "platforms"}`}
+            badge={
+              <span className="rounded-full bg-soft px-2.5 py-1 text-small text-muted-strong">
+                Automatic
+              </span>
+            }
+            action={
+              <Button
+                variant="secondary"
+                icon={<Plus size={16} aria-hidden="true" />}
+                onClick={() => setLogOpen(true)}
+              >
+                Log work
+              </Button>
+            }
+          >
+            <ProofOfWork numbers={liveNumbers} />
+          </ReportSection>
+          <HighlightsSection
+            items={highlights}
+            clientId={clientId!}
+            draft={draft}
+            onDraft={change}
+            check={checklist[1]}
+          />
+          <ThemesSection
+            draft={draft}
+            onDraft={change}
+            canAsk={weekPostIds.length > 0}
+            asking={asking}
+            askError={askError}
+            onAsk={() => void askThemes()}
+            check={checklist[2]}
+          />
+          <OpportunitiesSection
+            rising={rising}
+            draft={draft}
+            onDraft={change}
+            savedIdeas={savedIdeas}
+            check={checklist[3]}
+          />
+          <NextWeekSection draft={draft} onDraft={change} check={checklist[4]} />
+        </div>
+        <aside className="flex flex-col gap-4">
+          <div className="hidden xl:block">
+            <Checklist items={checklist} />
+          </div>
+          {earlier}
+        </aside>
+        {/* Phones (M25b): Preview / Copy / Freeze stay at hand at the bottom. */}
+        {/* Above the phone tab bar, like the Idea board's select bar (data-select-bar also hides the Blip button). */}
+        <div
+          data-select-bar
+          role="toolbar"
+          aria-label="Report actions"
+          className="sticky bottom-24 z-30 flex gap-2 rounded-card border border-line bg-surface p-2 shadow-lg md:hidden"
+        >
+          <Button
+            variant="secondary"
+            icon={<Download size={16} aria-hidden="true" />}
+            onClick={() => void pdf(asReport(), true)}
+            disabled={pdfBusy}
+            aria-label="Preview PDF"
+          />
+          <Button
+            variant="secondary"
+            icon={<Copy size={16} aria-hidden="true" />}
+            onClick={() => setSlackOpen(true)}
+            aria-label="Copy for Slack"
+          />
+          <Button
+            icon={<Lock size={16} aria-hidden="true" />}
+            onClick={() => setFreezeOpen(true)}
+            className="flex-1"
+          >
+            Freeze report
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const slackReport = frozen ?? (empty ? null : asReport());
+
+  return (
+    <>
+      {back}
+      <PageHeader
+        title={`Week report · ${weekLabel(week)}`}
+        crumbs={["Community", "Week report"]}
+        titleTrailing={pill}
+        subline={weekNav}
+        actions={actions}
+      />
+      {body}
+      <LogWorkDialog open={logOpen} onClose={() => setLogOpen(false)} />
+      {slackReport && (
+        <SlackDialog open={slackOpen} onClose={() => setSlackOpen(false)} report={slackReport} />
+      )}
+      <ResponsiveDialog
+        open={freezeOpen}
+        onClose={() => !freeze.isPending && setFreezeOpen(false)}
+        title="Freeze this week’s report?"
+        description="A frozen report never changes again: the PDF and the Slack text come from it. Posts and logs can still change; the report won’t."
+        primary={{
+          label: freeze.isPending ? "Freezing…" : "Freeze report",
+          icon: <Lock size={16} aria-hidden="true" />,
+          onClick: doFreeze,
+          disabled: freeze.isPending,
+        }}
+      >
+        {todo.length > 0 && (
+          <div className="mt-1 flex flex-col gap-2 rounded-tile bg-soft/50 px-4 py-3">
+            <p className="text-small font-medium">Still open (it can be frozen anyway):</p>
+            <ul className="flex flex-col gap-1 text-small text-muted">
+              {todo.map((c) => (
+                <li key={c.n}>
+                  {c.n} · {c.title}: {c.status}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </ResponsiveDialog>
+    </>
+  );
+}

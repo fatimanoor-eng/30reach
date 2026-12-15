@@ -70,7 +70,7 @@ export function parseDraftInput(body: Record<string, unknown>): DraftInput | { e
 
 // ───────────────────────────────────────────── code checks
 
-const LINK =
+export const LINK =
   /\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|co|io|app|health|shop|store|ly)(?:\/\S*)?/gi;
 const HASHTAG = /(^|\s)#[\p{L}\p{N}_]+/gu;
 const MENTION = /(^|\s)@[A-Za-z0-9_.]+/g;
@@ -131,10 +131,14 @@ export function commentProblem(
     if (name.length >= 3 && new RegExp(`\\b${escapeRe(name)}\\b`, "i").test(lower))
       return "names the brand";
   }
-  if (o.health) {
-    if (ADVICE.some((re) => re.test(text))) return "gives medical advice";
-    if (healthRedFlags(text).length) return "makes a health claim";
-  }
+  if (o.health) return medicalProblem(text);
+  return null;
+}
+
+/** Medical advice or a health claim (doses, "you should stop …", the health red flags), or null. */
+export function medicalProblem(text: string): string | null {
+  if (ADVICE.some((re) => re.test(text))) return "gives medical advice";
+  if (healthRedFlags(text).length) return "makes a health claim";
   return null;
 }
 

@@ -45,6 +45,10 @@ import { COMMUNITY_PLATFORM_NAME, termLabel } from "./community-rules";
 import { FindingPosts, FindPostsButton } from "./FindPosts";
 import { PostCard } from "./PostCard";
 import { BlipDraft, PostActions, PostQuote, type TallyRow, ThisWeekSummary } from "./PostPanel";
+import { LogWorkDialog } from "./report/LogWorkDialog";
+import { ReplyExtras } from "./report/ReplyExtras";
+import { useCommunityLogs } from "./report/report-api";
+import { loggedLine, weekKey } from "./report/report-rules";
 import { useCommentDraft } from "./useCommentDraft";
 import type { useFindPosts } from "./useFindPosts";
 import { COMMUNITY_ICON } from "./WatchlistSetup";
@@ -144,6 +148,9 @@ export function CommunityFeed({
     return m ? firstNameFrom(m.full_name, m.email) || null : null;
   };
   const tally = useMemo(() => weekTally(all, now), [all, now]);
+  const logs = useCommunityLogs();
+  const [logOpen, setLogOpen] = useState(false);
+  const weekLogged = useMemo(() => loggedLine(logs.data ?? [], weekKey(now)), [logs.data, now]);
   const tallyRows: TallyRow[] = tally.people.map((p) => {
     const m = p.id ? people.get(p.id) : undefined;
     return {
@@ -163,8 +170,9 @@ export function CommunityFeed({
   function changeStatus(post: CommunityPost, status: CommunityStatus, comment?: string) {
     const before = post.status;
     if (before === status) return;
-    // Desktop: the panel moves on to the next post of this tab; tablet / phone: the sheet closes.
-    if (post.id === openId) {
+    // Desktop: the panel moves on to the next post of this tab; tablet / phone: the sheet closes. Marked as
+    // commented, it stays open (25a / M25a): the reply link and the star are there, both optional.
+    if (post.id === openId && status !== "commented") {
       if (desktop) {
         const i = list.findIndex((p) => p.id === post.id);
         const next = list[i + 1] ?? list[i - 1] ?? null;
@@ -177,6 +185,9 @@ export function CommunityFeed({
         onError: () => toast.show({ title: "Couldn’t save that. Try again.", pose: "error" }),
       },
     );
+    // Marked as commented in the phone sheet / tablet drawer, which stays open: no toast. A toast sits behind the
+    // modal sheet where its Undo can't be pressed; the sheet says "Commented by … · now" and has Move back to New.
+    if (!desktop && status === "commented" && post.id === openId) return;
     toast.show({
       title: DONE_TOAST[status],
       pose: status === "commented" ? "success" : undefined,
@@ -354,6 +365,7 @@ export function CommunityFeed({
         )
       }
       now={now}
+      extras={<ReplyExtras post={p} />}
     />
   );
   const panelOpen = desktop && !!open;
@@ -368,7 +380,14 @@ export function CommunityFeed({
     >
       <div className={`min-w-0 ${panelOpen ? "xl:py-10" : ""}`}>
         {header}
-        {posts.data && all.length > 0 && <ThisWeekSummary tally={tally} rows={tallyRows} />}
+        {posts.data && (all.length > 0 || weekLogged) && (
+          <ThisWeekSummary
+            tally={tally}
+            rows={tallyRows}
+            logged={weekLogged}
+            onLog={() => setLogOpen(true)}
+          />
+        )}
         {body}
       </div>
 
@@ -422,6 +441,7 @@ export function CommunityFeed({
         </ModalPresence>
       )}
       {dialog}
+      <LogWorkDialog open={logOpen} onClose={() => setLogOpen(false)} />
     </div>
   );
 }

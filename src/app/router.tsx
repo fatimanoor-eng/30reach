@@ -12,6 +12,7 @@ import { CalendarPage } from "../features/calendar/CalendarPage";
 import { IdeasPage } from "../features/ideas/IdeasPage";
 import { BrandPage } from "../features/brand/BrandPage";
 import { CommunityPage } from "../features/community/CommunityPage";
+import { ReportPage } from "../features/community/report/ReportPage";
 import { BlipChatRoute } from "../features/studio/BlipChatPage";
 import { BlipChatsPage } from "../features/studio/BlipChatsPage";
 import { PostMaker } from "../features/studio/PostMaker";
@@ -119,6 +120,9 @@ const appRoutes: RouteObject[] = [
       { path: "review/:linkId", element: <ReviewLinkPage key="link" /> },
       { path: "review/:linkId/:postId", element: <ReviewPage key="editor" /> },
       { path: "community", element: <CommunityPage /> },
+      // Community week report (Figma section 15): this week's draft, or a week by its Monday (YYYY-MM-DD).
+      { path: "community/report", element: <ReportPage key="report" /> },
+      { path: "community/report/:week", element: <ReportPage key="report" /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "client-settings", element: <ClientSettingsPage /> },
       { path: "usage", element: <UsagePage /> },

@@ -36,6 +36,15 @@ export type CommunityPost = {
   status_at: string | null;
   /** Blip's latest draft (19e), saved by draft-comment. */
   draft: CommentDraft | null;
+  /** The comment that was copied when it was marked (Mark as commented). */
+  comment_text: string | null;
+  /** Week report (25a): the link to the team's reply, optional. */
+  reply_url: string | null;
+  /** Week report (25a): starred to use in the week's highlights. */
+  highlight: boolean;
+  /** Week report (25d): what happened after the reply, and a pasted screenshot (community-shots). */
+  outcome: string | null;
+  shot_path: string | null;
 };
 
 export type CommunityRun = {
