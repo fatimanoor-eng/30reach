@@ -1,9 +1,10 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { buttonClass, type ButtonVariant } from "./button-class";
 
 export type { ButtonVariant };
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+/** Every <button> prop, `ref` too (React 19 passes it as a prop). */
+type ButtonProps = ComponentProps<"button"> & {
   variant?: ButtonVariant;
   icon?: ReactNode;
   fullWidth?: boolean;

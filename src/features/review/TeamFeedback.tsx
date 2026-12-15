@@ -16,9 +16,12 @@
 // Polish round (16 Dec 2026): each note is one line until opened (the one picked on the phone opens by itself);
 // resolved notes and earlier rounds start folded; "Expand all / Collapse all" in the header. Notes and replies can
 // @mention the team (they get an in-app notification).
+// 17 Dec 2026: the rail lives in the editor's Notes drawer (NotesDrawer), with a close button in its header. A note
+// picked on the phone unfolds its round and the resolved list when needed, and scrolls into view, highlighted.
 import { Check, ChevronDown, Eye, EyeOff, RotateCcw, SendHorizontal } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/Button";
+import { CloseButton } from "../../components/CloseButton";
 import { Bone, Skeleton } from "../../components/Skeleton";
 import { MentionField } from "../comments/MentionField";
 import { useToast } from "../../components/toast-context";
@@ -43,6 +46,7 @@ export function TeamFeedback({
   roundsLoading = false,
   withClient,
   reviewer,
+  onClose,
 }: {
   clientId: string;
   post: ReviewPost;
@@ -54,6 +58,8 @@ export function TeamFeedback({
   withClient: boolean;
   /** "Doug" (the link's reviewer), for "Reply to Doug…" and "Hide from Doug". */
   reviewer: string | null;
+  /** In the Notes drawer: its close button. */
+  onClose?: () => void;
 }) {
   const toast = useToast();
   const resolve = useResolveComment(clientId);
@@ -94,17 +100,26 @@ export function TeamFeedback({
       else next.add(id);
       return next;
     });
-  // The note picked on the phone opens, so its words and buttons show.
+  // The note picked on the phone opens, so its words and buttons show; its round and the resolved list too.
   const [lastActive, setLastActive] = useState<string | null>(null);
   if (active !== lastActive) {
     setLastActive(active);
     if (active && !openNotes.has(active)) setOpenNotes((s) => new Set(s).add(active));
+    const g = active ? groups.find((x) => x.notes.some((n) => n.note.id === active)) : null;
+    const entry = g?.notes.find((n) => n.note.id === active);
+    if (g?.round && !isExpanded(g)) setOpened((s) => new Set(s).add(g.round!.id));
+    if (g && entry?.note.resolved_at && !resolvedShown.has(groupKey(g)))
+      setResolvedShown((s) => new Set(s).add(groupKey(g)));
   }
 
   return (
     <section
       aria-labelledby="team-feedback"
-      className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4 md:p-5"
+      className={`flex flex-col gap-4 bg-surface ${
+        onClose
+          ? "min-h-full px-4 pt-3 md:px-5 md:pt-4"
+          : "rounded-card border border-line p-4 md:p-5"
+      }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="team-feedback" className="text-card">
@@ -136,6 +151,7 @@ export function TeamFeedback({
               {STATUS_LABEL[post.client_status]}
             </span>
           )}
+          {onClose && <CloseButton onClick={onClose} className="-mr-2" />}
         </div>
       </div>
       {post.sent_at && <Decisions post={post} />}
@@ -212,7 +228,9 @@ export function TeamFeedback({
           e.preventDefault();
           save(text, { mentions }, () => setText(""));
         }}
-        className="relative mt-auto flex items-end gap-1 rounded-control border border-line bg-surface pl-3.5 focus-within:border-ink"
+        className={`relative mt-auto flex items-end gap-1 rounded-control border border-line bg-surface pl-3.5 focus-within:border-ink ${
+          onClose ? "sticky bottom-4 mb-4 shadow-sm md:bottom-5 md:mb-5" : ""
+        }`}
       >
         <label htmlFor="team-reply" className="sr-only">
           {withClient ? `Reply to ${reviewer ?? "the client"}` : "Add a note for the team"}
@@ -318,6 +336,7 @@ export function NewNote({
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
+          e.preventDefault();
           e.stopPropagation();
           onCancel();
         }
@@ -528,6 +547,18 @@ function NoteItem({
   const [mentions, setMentions] = useState<string[]>([]);
   const id = useId();
   const hidden = c.hidden_from_client;
+  // Picked on the phone: into view in the drawer (once it has its full height).
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    const f = requestAnimationFrame(() =>
+      row.current?.scrollIntoView({
+        block: "center",
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      }),
+    );
+    return () => cancelAnimationFrame(f);
+  }, [active]);
   const sendReply = () =>
     onReply(c, text, mentions, () => {
       setText("");
@@ -537,8 +568,10 @@ function NoteItem({
     "-my-1 inline-flex min-h-11 items-center gap-1 px-1.5 text-small font-medium text-ink hover:underline md:min-h-8";
   return (
     <li
+      ref={row}
       data-testid="comment"
-      className={`rounded-control bg-soft/60 p-3 ${active ? "ring-2 ring-ink" : ""}`}
+      data-active={active || undefined}
+      className={`scroll-my-24 rounded-control bg-soft/60 p-3 ${active ? "ring-2 ring-ink" : ""}`}
     >
       <p className="flex flex-wrap items-center gap-x-2 text-small">
         {number != null && (

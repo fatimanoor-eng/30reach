@@ -16,7 +16,12 @@
 // phone (ReviewPreview) and the Notes rail (TeamFeedback).
 // Overnight 1.2 (15 Dec): leaving with unsaved changes, by any way out (Back, another post, the sidebar), asks Save /
 // Discard / Keep editing (LeaveDialog, with React Router's blocker). The header's ⋯ menu deletes the post.
-import { useEffect, useMemo, useRef, useState } from "react";
+// 17 Dec 2026 (real use): the notes moved into a drawer (NotesDrawer), closed by default and remembered for the
+// session. The header's "Notes" button shows the open notes and a red dot for new client notes; a pin or box picked
+// on the phone opens it at that note. Without the rail, the editor and the phone get the whole width. New client
+// notes count as seen once the drawer is open (not just because the post is).
+import { MessageSquare } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageHeader } from "../../app/PageHeader";
 import { BackLink } from "../../components/BackLink";
@@ -51,6 +56,8 @@ import {
 import { RoundPill } from "./RoundPill";
 import { currentRound } from "./round-rules";
 import { seenStamp, unreadCount } from "./review-share";
+import { NotesDrawer } from "./NotesDrawer";
+import { useNotesDrawer } from "./use-notes-drawer";
 import { NewNote, TeamFeedback } from "./TeamFeedback";
 import { useTeamNotes } from "./use-team-notes";
 import { domainOf, normalizeUrl } from "./review-formats";
@@ -93,6 +100,18 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   const [search] = useSearchParams();
   const newKind = search.get("kind") === "profile" ? "profile" : "post";
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notesOpen, setNotesOpenState] = useNotesDrawer();
+  /** Opened with the Notes button (focus moves in), not by a pin on the phone. */
+  const [notesFocus, setNotesFocus] = useState(false);
+  const notesButton = useRef<HTMLButtonElement>(null);
+  const setNotesOpen = useCallback(
+    (open: boolean, focus = false) => {
+      setNotesFocus(focus);
+      setNotesOpenState(open);
+    },
+    [setNotesOpenState],
+  );
+  const closeNotes = useCallback(() => setNotesOpen(false), [setNotesOpen]);
   /** Leaving a post with unsaved changes: what to do once they choose (Save or Discard). */
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [leaving, setLeaving] = useState<"saving" | "discarding" | null>(null);
@@ -152,16 +171,16 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
     }
     return out;
   }, [commentsByPost, reads.data]);
-  // Opening a post (or a new client comment on the open one) marks its comments as seen, for me.
+  // With the Notes drawer open, a post's comments (and new client comments on it) count as seen, for me.
   const openUnread = savedPost ? (unread.get(savedPost.id) ?? 0) : 0;
   const { mutate: markSeen } = markRead;
   useEffect(() => {
-    if (savedPost && openUnread > 0 && reads.data)
+    if (notesOpen && savedPost && openUnread > 0 && reads.data)
       markSeen({
         postId: savedPost.id,
         seen_at: seenStamp(Date.now(), commentsByPost.get(savedPost.id) ?? []),
       });
-  }, [savedPost, openUnread, reads.data, markSeen, commentsByPost]);
+  }, [notesOpen, savedPost, openUnread, reads.data, markSeen, commentsByPost]);
   const urls = useMediaUrls(paths);
 
   const toPreview = (items: ComposerItem[]): PreviewMedia[] =>
@@ -249,6 +268,15 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
     currentRoundId: postLink?.current_round_id ?? null,
     reviewer: postLink?.reviewer_name ?? null,
   });
+  const openNotes = notes.groups.reduce((n, g) => n + g.open, 0);
+  /** Picking a note in the drawer shows it on the phone; on a phone the drawer gets out of the way. */
+  const drawerNotes = {
+    ...notes,
+    pick: (c: ReviewComment) => {
+      notes.pick(c);
+      if (!window.matchMedia("(min-width: 48rem)").matches) closeNotes();
+    },
+  };
   const noteRound = postRounds.find((r) => r.id === postLink?.current_round_id) ?? null;
   const noteReviewer =
     noteRound?.kind === "client" ? (postLink?.reviewer_name ?? "the client") : null;
@@ -410,6 +438,29 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
                 ]}
               />
             )}
+            {savedPost && (
+              <Button
+                ref={notesButton}
+                variant="secondary"
+                aria-label={`Notes, ${openNotes} open${openUnread > 0 ? `, ${openUnread} new from the client` : ""}`}
+                aria-expanded={notesOpen}
+                aria-controls="notes-drawer"
+                onClick={() => setNotesOpen(!notesOpen, true)}
+              >
+                <MessageSquare size={16} aria-hidden="true" />
+                Notes
+                <span data-testid="notes-count" className="font-mono text-small text-muted">
+                  {openNotes}
+                </span>
+                {openUnread > 0 && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="notes-new"
+                    className="size-2 rounded-full bg-spark"
+                  />
+                )}
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setDrawerOpen(true)} disabled={!posts.data}>
               All posts
               <span className="font-mono text-small text-muted">{allPosts.length}</span>
@@ -461,16 +512,9 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
   return (
     <IdentityContext.Provider value={identity}>
       {header}
-      {/* Composer | preview, and the notes under the preview; from 1400 px the notes are a third column (24c). */}
-      <div
-        className={`grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] xl:grid-rows-[auto_1fr] ${
-          // A saved post has notes: a third column from 1400 px (24c). A new one keeps composer | preview.
-          savedPost
-            ? "min-[87.5rem]:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,0.8fr)] min-[87.5rem]:grid-rows-1"
-            : ""
-        }`}
-      >
-        <div className="min-w-0 self-stretch xl:row-span-2 min-[87.5rem]:row-span-1">
+      {/* Composer | preview (the notes are in the drawer, 17 Dec). */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] xl:grid-rows-[auto_1fr]">
+        <div className="min-w-0 self-stretch xl:row-span-2">
           {profile ? (
             <ProfileComposer
               composer={composer}
@@ -496,15 +540,10 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
           )}
         </div>
         {/* Polish round (16 Dec): the preview stays in view while the composer scrolls (from 1280 px, where they sit
-            side by side; with notes, from 1400 px, where the notes are a column of their own). Its grid area runs
-            the whole height, so it has room to stick. */}
+            side by side). Its grid area runs the whole height, so it has room to stick. */}
         <div
           data-testid="preview-column"
-          className={`flex min-w-0 flex-col gap-6 ${
-            savedPost
-              ? "min-[87.5rem]:sticky min-[87.5rem]:top-6"
-              : "xl:sticky xl:top-6 xl:row-span-2"
-          }`}
+          className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-6 xl:row-span-2"
         >
           {profile ? (
             <ProfilePreview
@@ -540,7 +579,11 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
                         media: savedMedia,
                         pins: notes.pins,
                         active: notes.active,
-                        onPin: notes.setActive,
+                        // A pin or box on the phone opens the drawer at its note.
+                        onPin: (id: string) => {
+                          notes.setActive(id);
+                          setNotesOpen(true);
+                        },
                         slide: notes.slide,
                         onSlide: notes.setSlide,
                         draft: notes.draft,
@@ -573,20 +616,30 @@ export function ReviewPage({ drafts = false }: { drafts?: boolean }) {
             </ProfileGridContext.Provider>
           )}
         </div>
-        {savedPost && (
-          <div className="min-w-0 xl:col-start-2 min-[87.5rem]:col-start-3">
-            <TeamFeedback
-              key={`feedback-${savedPost.id}`}
-              clientId={clientId}
-              post={savedPost}
-              notes={notes}
-              roundsLoading={!!postLink && rounds.isPending}
-              withClient={noteRound?.kind === "client"}
-              reviewer={postLink?.reviewer_name ?? null}
-            />
-          </div>
-        )}
       </div>
+
+      {savedPost && (
+        <NotesDrawer
+          open={notesOpen}
+          onClose={closeNotes}
+          focusOnOpen={notesFocus}
+          returnFocus={notesButton}
+        >
+          <TeamFeedback
+            key={`feedback-${savedPost.id}`}
+            clientId={clientId}
+            post={savedPost}
+            notes={drawerNotes}
+            roundsLoading={!!postLink && rounds.isPending}
+            withClient={noteRound?.kind === "client"}
+            reviewer={postLink?.reviewer_name ?? null}
+            onClose={() => {
+              closeNotes();
+              notesButton.current?.focus();
+            }}
+          />
+        </NotesDrawer>
+      )}
 
       <AllPostsDrawer
         open={drawerOpen}
