@@ -102,8 +102,11 @@ export function withDecision(
   decided: ReviewPlatform | "all",
   decision: "approved" | "changes",
 ): PublicPost {
+  // "All" approves only the versions still to review, like the server (Overnight 1.3): changes asked stay.
   const versions = post.versions.map((v) =>
-    decided === "all" || v.platform === decided ? { ...v, status: decision } : v,
+    (decided === "all" && v.status === "to_review") || v.platform === decided
+      ? { ...v, status: decision }
+      : v,
   );
   const status: ClientStatus = versions.some((v) => v.status === "changes")
     ? "changes"

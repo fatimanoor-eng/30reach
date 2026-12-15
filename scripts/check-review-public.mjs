@@ -22,7 +22,7 @@
  * a throwaway link and an in-review post with Instagram and X versions on the first client, then decides through the
  * deployed function: load returns each version; approving Instagram approves only Instagram; a stale `seen` is
  * refused (409); "all" with changes and a platform the post doesn't have are refused (400); "Ask for changes" on X
- * saves its note on X; "approve all" approves what's left. Everything it made is deleted, also when a check fails.
+ * saves its note on X; "approve all" then changes nothing (X keeps its changes). Everything it made is deleted, also when a check fails.
  *
  * Round C (15 Dec 2026): anonymous callers can't read review_rounds. With the service role it also makes a link that
  * went to the client (Round 2) with a sent post, a post not sent yet, an internal note, a hidden note and a shown one,
@@ -412,14 +412,29 @@ async function checkDecide() {
       `HTTP ${changes.status}; ${statuses(post)}; notes ${notes.map((n) => n.platform).join(", ")}`,
     );
 
+    // "Approve all" approves only versions still waiting: a platform with changes asked keeps them
+    // (overnight decision, 16 Dec 2026). Here Instagram is approved and X has changes, so nothing moves.
+    const rows = async () => {
+      const [v, n] = await Promise.all([
+        admin(
+          "GET",
+          `review_versions?post_id=eq.${postId}&select=platform,status,updated_at,decided_by_name,decided_at,changed_after_approval&order=platform`,
+        ),
+        admin("GET", `review_comments?post_id=eq.${postId}&select=id,platform,body&order=id`),
+      ]);
+      return JSON.stringify({ v, n });
+    };
+    const rowsBefore = await rows();
     const all = await decide({ platform: "all", seen: seenOf(post) });
+    const rowsAfter = await rows();
     post = await load();
     report(
       all.status === 200 &&
-        statuses(post) === "instagram approved, x approved" &&
-        post.client_status === "approved",
-      "approve all: what's left",
-      `HTTP ${all.status}; ${statuses(post)}; post ${post?.client_status}`,
+        statuses(post) === "instagram approved, x changes" &&
+        post.client_status === "changes" &&
+        rowsAfter === rowsBefore,
+      "approve all: leaves changes asked alone",
+      `HTTP ${all.status}; ${statuses(post)}; post ${post?.client_status}; ${rowsAfter === rowsBefore ? "nothing else changed" : `CHANGED: ${rowsAfter}`}`,
     );
   } catch (err) {
     report(false, "deciding per platform", err.message);

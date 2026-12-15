@@ -167,4 +167,13 @@ describe("withDecision", () => {
   it("approve all: approved", () => {
     expect(withDecision(base, "all", "approved").client_status).toBe("approved");
   });
+  it("approve all leaves changes asked alone, like the server", () => {
+    const asked = withDecision(base, "x", "changes");
+    const out = withDecision(asked, "all", "approved");
+    expect(out.versions.map((x) => `${x.platform} ${x.status}`)).toEqual([
+      "instagram approved",
+      "x changes",
+    ]);
+    expect(out.client_status).toBe("changes");
+  });
 });
