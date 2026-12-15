@@ -69,11 +69,11 @@ export function DataCard({ isAdmin }: { isAdmin: boolean }) {
           text="Remove the latest pull, the previous one, or both. The next Refresh starts fresh."
           action={
             <Blockable reason={clearBlocked}>
-              {(blocked) => (
+              {(blocked, onBlocked) => (
                 <Button
                   variant="secondary"
                   {...blocked}
-                  onClick={(e) => (blocked.onBlocked ? blocked.onBlocked(e) : setClearOpen(true))}
+                  onClick={(e) => (onBlocked ? onBlocked(e) : setClearOpen(true))}
                 >
                   Clear
                 </Button>
@@ -88,14 +88,12 @@ export function DataCard({ isAdmin }: { isAdmin: boolean }) {
             text={`Every idea on the board${ideaCount.isSuccess ? ` (${count})` : ""}, with comments and images. Calendar cards stay.`}
             action={
               <Blockable reason={deleteAllBlocked}>
-                {(blocked) => (
+                {(blocked, onBlocked) => (
                   <Button
                     variant="danger"
                     {...blocked}
                     disabled={ideaCount.isPending}
-                    onClick={(e) =>
-                      blocked.onBlocked ? blocked.onBlocked(e) : setDeleteAllOpen(true)
-                    }
+                    onClick={(e) => (onBlocked ? onBlocked(e) : setDeleteAllOpen(true))}
                   >
                     Delete all
                   </Button>
@@ -120,18 +118,19 @@ export function DataCard({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-/** A button that explains itself with a tooltip when it can't be used (aria-disabled, not hidden). */
+/**
+ * A button that explains itself with a tooltip when it can't be used (aria-disabled, not hidden). The props go on
+ * the button; `onBlocked` comes apart so it never reaches the DOM.
+ */
 function Blockable({
   reason,
   children,
 }: {
   reason: string | null;
-  children: (props: {
-    "aria-disabled"?: true;
-    "aria-describedby"?: string;
-    className: string;
-    onBlocked?: (e: { currentTarget: Element }) => void;
-  }) => ReactElement;
+  children: (
+    props: { "aria-disabled"?: true; "aria-describedby"?: string; className: string },
+    onBlocked?: (e: { currentTarget: Element }) => void,
+  ) => ReactElement;
 }) {
   return (
     <Tooltip content={reason ?? ""} enabled={!!reason}>
@@ -142,9 +141,9 @@ function Blockable({
                 "aria-disabled": true,
                 "aria-describedby": tip["aria-describedby"],
                 className: "cursor-not-allowed opacity-60",
-                onBlocked: tip.onToggle,
               }
             : { className: "" },
+          reason ? tip.onToggle : undefined,
         )
       }
     </Tooltip>
