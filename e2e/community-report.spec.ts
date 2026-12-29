@@ -234,23 +234,31 @@ async function setup(
       },
     ]),
   );
+  // Logs, like the database (29 Dec): a change answers with the rows it changed; Delete only removes your own.
   await page.route("**/rest/v1/community_logs**", (route) => {
     const req = route.request();
     if (req.method() === "GET") return json(route, state.logs);
-    const body = JSON.parse(req.postData() ?? "{}") as Row;
-    record(`logs ${req.method()}`, body);
-    if (req.method() === "POST")
+    const id = decodeURIComponent(req.url()).match(/id=eq\.([^&]+)/)?.[1];
+    const body = JSON.parse(req.postData() || "{}") as Row;
+    record(`logs ${req.method()}`, req.method() === "DELETE" ? { id } : body);
+    if (req.method() === "POST") {
       state.logs.unshift({
         outcome: null,
         created_by: FATIMA,
         created_at: NOW.toISOString(),
         ...body,
       });
-    if (req.method() === "PATCH") {
-      const id = decodeURIComponent(req.url()).match(/id=eq\.([^&]+)/)?.[1];
-      state.logs = state.logs.map((l) => (l.id === id ? { ...l, ...body } : l));
+      return route.fulfill({ status: 201, body: "" });
     }
-    return route.fulfill({ status: req.method() === "POST" ? 201 : 204, body: "" });
+    const hit = state.logs.filter(
+      (l) => l.id === id && (req.method() !== "DELETE" || l.created_by === FATIMA),
+    );
+    if (req.method() === "PATCH") for (const l of hit) Object.assign(l, body);
+    if (req.method() === "DELETE") state.logs = state.logs.filter((l) => !hit.includes(l));
+    return json(
+      route,
+      hit.map((l) => ({ id: l.id })),
+    );
   });
   await page.route("**/rest/v1/community_reports**", (route) => {
     const req = route.request();
@@ -314,7 +322,11 @@ async function setup(
       ],
     });
   });
-  // Screenshots: uploads are kept; signed URLs point at a tiny image.
+  // Screenshots: uploads are kept; removals are recorded; signed URLs point at a tiny image.
+  await page.route("**/storage/v1/object/community-shots", (route) => {
+    record("remove shots", JSON.parse(route.request().postData() ?? "{}"));
+    return json(route, []);
+  });
   await page.route("**/storage/v1/object/community-shots/**", (route) => {
     record("upload", { path: route.request().url().split("/community-shots/")[1] });
     return json(route, { Key: "community-shots/x" });
@@ -555,6 +567,115 @@ test("time (25d, 25i): hours by person and day, Add time, own entries only, Show
     page.getByText("The client sees the total in the PDF and Slack text."),
   ).toBeVisible();
   await expect(page.getByTestId("time-entry")).toHaveCount(0);
+});
+
+test("Logged this week (25k): every log, own ones to edit or delete, the star, the screenshot", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  const logs = [
+    ...LOGS.map((l, i) =>
+      i === 0
+        ? {
+            ...l,
+            url: "https://facebook.com/groups/pageantmoms/posts/123456789",
+            shot_path: `${CLIENT}/logs/l1-a.jpg`,
+          }
+        : l,
+    ),
+    log("l3", {
+      kind: "comment",
+      platform: "reddit",
+      what: "Explained fitting timelines in r/Pageants",
+      done_on: "2026-12-14",
+      created_by: SAM,
+      created_at: "2026-12-14T10:00:00Z",
+    }),
+  ];
+  const state = await setup(page, { logs, reports: [FROZEN_LAST_WEEK] });
+  await ready(page, "/community/report");
+
+  const logged = page.getByRole("region", { name: "Logged this week" });
+  await expect(logged).toContainText("3");
+  const rows = logged.getByTestId("logged-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Group post · Tue 15 Dec · 30 min · You");
+  await expect(rows.nth(0).getByRole("link", { name: /facebook\.com\/groups/ })).toHaveAttribute(
+    "target",
+    "_blank",
+  );
+  // Sam's: only the star.
+  const sams = rows.filter({ hasText: "Explained fitting timelines" });
+  await expect(sams).toContainText("Comment · Mon 14 Dec · Sam");
+  await expect(sams.getByRole("button", { name: /^(Edit|Delete)/ })).toHaveCount(0);
+  await logged.scrollIntoViewIfNeeded();
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(logged).toHaveScreenshot(`report-logged-${info.project.name}.png`);
+
+  // The star is anyone's: Sam's log becomes a highlight.
+  await sams.getByRole("button", { name: /^Highlight/ }).click();
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "logs PATCH")?.body)
+    .toEqual({ highlight: true });
+  await expect(sams.getByRole("button", { name: /^Highlight/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByTestId("highlight")).toHaveCount(4);
+
+  // The screenshot opens big.
+  await rows
+    .nth(0)
+    .getByRole("button", { name: /^See the screenshot/ })
+    .click();
+  await expect(page.getByRole("dialog", { name: "Screenshot" }).getByRole("img")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Screenshot" })).toHaveCount(0);
+
+  // Edit your own: Log work opens with it; Save changes it.
+  await rows.nth(1).getByRole("button", { name: /^Edit/ }).click();
+  const edit = page.getByRole("dialog", { name: "Edit logged work" });
+  await expect(edit.getByRole("textbox", { name: "What did you do?" })).toHaveValue(
+    "Answered a DM about sizes",
+  );
+  await edit
+    .getByRole("textbox", { name: "What did you do?" })
+    .fill("Answered a DM about sizes and fittings");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => state.calls.filter((c) => c.name === "logs PATCH").at(-1)?.body)
+    .toMatchObject({ what: "Answered a DM about sizes and fittings", kind: "dm" });
+  await expect(rows.nth(1)).toContainText("Answered a DM about sizes and fittings");
+
+  // Delete your own: our own confirm, then the log and its screenshot go.
+  await rows
+    .nth(0)
+    .getByRole("button", { name: /^Delete/ })
+    .click();
+  const confirm = page.getByRole("dialog", { name: "Delete this log?" });
+  await expect(confirm).toContainText("its screenshot is deleted too");
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await confirm.getByRole("button", { name: "Delete log" }).click();
+  await expect(page.getByText("Log deleted")).toBeVisible();
+  expect(state.calls.find((c) => c.name === "logs DELETE")?.body).toEqual({ id: "l1" });
+  await expect
+    .poll(() => state.calls.find((c) => c.name === "remove shots")?.body)
+    .toEqual({ prefixes: [`${CLIENT}/logs/l1-a.jpg`] });
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "6 replies across 4 platforms" })).toBeVisible();
+});
+
+test("Logged this week, empty: says so, and Log opens Log work", async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, { logs: [], reports: [FROZEN_LAST_WEEK] });
+  await ready(page, "/community/report");
+  const logged = page.getByRole("region", { name: "Logged this week" });
+  await expect(logged.getByRole("heading", { name: "Nothing logged this week" })).toBeVisible();
+  await expect(logged.getByRole("button", { name: "Log work" })).toHaveCount(0);
+  await logged.getByRole("button", { name: "Log", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Log work" })).toBeVisible();
 });
 
 test("Copy for Slack (25c) and Finalize: the finalized report never changes; PDF download", async ({

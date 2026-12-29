@@ -555,6 +555,193 @@ test("feed like 21a / M21: chips, tabs, cards, Last found by Find posts, This we
   await noSidewaysScroll(page);
 });
 
+// Community › Logged (29 Dec, Figma 25j / M25c–e): the week's logs, own ones to fix, earlier weeks read only once finalized.
+const SAM = "00000000-0000-4000-8000-000000000002";
+const LOGGED = [
+  {
+    id: "lg1",
+    kind: "comment",
+    platform: "x",
+    what: "Replied to a thread asking how long the first dose takes to work",
+    url: "https://x.com/obuhealth/status/1874012345678901234",
+    done_on: "2026-12-08",
+    highlight: true,
+    shot_path: "client-1/logs/lg1-a.jpg",
+    outcome: null,
+    minutes: 30,
+    created_by: FATIMA,
+    created_at: "2026-12-08T12:00:00Z",
+  },
+  {
+    id: "lg2",
+    kind: "group_post",
+    platform: "reddit",
+    what: "Answered a question about side effects in a support group",
+    url: null,
+    done_on: "2026-12-07",
+    highlight: false,
+    shot_path: null,
+    outcome: null,
+    minutes: null,
+    created_by: SAM,
+    created_at: "2026-12-07T12:00:00Z",
+  },
+  {
+    id: "lg3",
+    kind: "dm",
+    platform: "instagram",
+    what: "Sent the dosing guide to someone who asked in a DM",
+    url: null,
+    done_on: "2026-12-02",
+    highlight: false,
+    shot_path: null,
+    outcome: null,
+    minutes: 15,
+    created_by: FATIMA,
+    created_at: "2026-12-02T12:00:00Z",
+  },
+];
+
+async function stubLogged(page: Page, logs: unknown[]) {
+  const fulfill = (body: unknown) => ({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  });
+  await page.route("**/rest/v1/community_logs**", (route) => route.fulfill(fulfill(logs)));
+  // Last week's report (30 Nov – 6 Dec) is finalized: its logs are read only.
+  await page.route("**/rest/v1/community_reports**", (route) =>
+    route.fulfill(
+      fulfill([
+        {
+          id: "rep-1",
+          week_start: "2026-11-30",
+          status: "frozen",
+          updated_at: "2026-12-07T09:00:00Z",
+          frozen_by: FATIMA,
+          frozen_at: "2026-12-07T09:00:00Z",
+          data: {},
+        },
+      ]),
+    ),
+  );
+  await page.route("**/rest/v1/rpc/team_members", (route) =>
+    route.fulfill(
+      fulfill([
+        {
+          id: FATIMA,
+          email: "fatima.noor@breakthirty.com",
+          full_name: "Fatima Noor",
+          role: "admin",
+        },
+        { id: SAM, email: "sam@breakthirty.com", full_name: "Sam Rivers", role: "member" },
+      ]),
+    ),
+  );
+  await page.route("**/storage/v1/object/sign/community-shots**", (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}") as { paths?: string[] };
+    return route.fulfill(
+      fulfill(
+        (body.paths ?? []).map((p) => ({ path: p, signedURL: `/icon-192.png?${p}`, error: null })),
+      ),
+    );
+  });
+}
+
+test("Logged (25j / M25c–e): this week's logs, own ones to edit, the link, the screenshot, earlier weeks", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, TERMS, POSTS, RUN);
+  await stubLogged(page, LOGGED);
+  await ready(page, "/community");
+
+  await page.getByRole("radio", { name: "Logged (2)" }).click();
+  const week = page.getByRole("combobox", { name: "Week" });
+  await expect(week).toHaveValue("2026-12-07");
+  await expect(week.locator("option")).toHaveText([
+    "This week · 7–13 Dec",
+    "Last week · 30 Nov – 6 Dec · finalized",
+  ]);
+  // The posts' platform filter and sort don't apply to logs.
+  await expect(page.getByRole("radiogroup", { name: "Platform" })).toHaveCount(0);
+  await expect(page.getByRole("radiogroup", { name: "Sort" })).toHaveCount(0);
+
+  const rows = page.getByTestId("logged-row");
+  await expect(rows).toHaveCount(2);
+  // Newest day first. Fatima's own: Edit and Delete; Sam's: only the star.
+  const mine = rows.nth(0);
+  await expect(mine).toContainText("Comment · Tue 8 Dec · 30 min · You");
+  await expect(mine.getByRole("button", { name: /^Edit/ })).toBeVisible();
+  await expect(mine.getByRole("button", { name: /^Delete/ })).toBeVisible();
+  await expect(mine.getByRole("button", { name: /^Highlight/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const link = mine.getByRole("link", { name: /x\.com\/obuhealth/ });
+  await expect(link).toHaveAttribute("href", "https://x.com/obuhealth/status/1874012345678901234");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(rows.nth(1)).toContainText("Group post · Mon 7 Dec · Sam");
+  await expect(rows.nth(1).getByRole("button", { name: /^(Edit|Delete)/ })).toHaveCount(0);
+  await expect(rows.nth(1).getByRole("button", { name: /^Highlight/ })).toBeEnabled();
+
+  if (info.project.name === "mobile-390") await tapTargetsOk(page);
+  await noSidewaysScroll(page);
+  await expect(page).toHaveScreenshot(`community-logged-${info.project.name}.png`, {
+    fullPage: true,
+  });
+
+  // The screenshot opens big.
+  await mine.getByRole("button", { name: /^See the screenshot/ }).click();
+  const big = page.getByRole("dialog", { name: "Screenshot" });
+  await expect(big.getByRole("img", { name: /^Screenshot: Replied to a thread/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(big).toHaveCount(0);
+
+  // Edit reopens Log work with the log in it.
+  await mine.getByRole("button", { name: /^Edit/ }).click();
+  const edit = page.getByRole("dialog", { name: "Edit logged work" });
+  await expect(edit.getByRole("textbox", { name: "What did you do?" })).toHaveValue(
+    "Replied to a thread asking how long the first dose takes to work",
+  );
+  await expect(edit.getByRole("textbox", { name: /Link/ })).toHaveValue(
+    "https://x.com/obuhealth/status/1874012345678901234",
+  );
+  await edit.getByRole("button", { name: "Cancel" }).click();
+
+  // Last week's report is finalized: read only, and it says why.
+  await week.selectOption("2026-11-30");
+  await expect(
+    page.getByText("This week’s report is finalized, so its logs can’t change."),
+  ).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0).getByRole("button", { name: /^(Edit|Delete)/ })).toHaveCount(0);
+  await expect(rows.nth(0).getByRole("button", { name: /^Highlight/ })).toBeDisabled();
+  if (info.project.name === "mobile-390")
+    await expect(page).toHaveScreenshot("community-logged-final-mobile-390.png", {
+      fullPage: true,
+    });
+});
+
+test("Logged with nothing this week: says so, and Log opens Log work (M25d)", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(NOW);
+  await setup(page, TERMS, POSTS, RUN);
+  await stubLogged(page, []);
+  await ready(page, "/community");
+  await page.getByRole("radio", { name: "Logged (0)" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing logged this week" })).toBeVisible();
+  if (info.project.name === "mobile-390") {
+    await tapTargetsOk(page);
+    await expect(page).toHaveScreenshot("community-logged-empty-mobile-390.png", {
+      fullPage: true,
+    });
+  }
+  await page.locator("#main").getByRole("button", { name: "Log", exact: true }).last().click();
+  await expect(page.getByRole("dialog", { name: "Log work" })).toBeVisible();
+});
+
 test("This week › Add time: general work saves for the week report (15 Dec)", async ({ page }) => {
   await page.clock.setFixedTime(NOW);
   await setup(page, TERMS, POSTS, RUN);
