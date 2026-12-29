@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Clock, Copy, Download, Lock, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Copy, Download, List, Lock, Plus } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addDays } from "date-fns";
 import { Link, useNavigate, useParams } from "react-router";
@@ -25,6 +25,7 @@ import {
   ThemesSection,
 } from "./DraftSections";
 import { FrozenSections } from "./FrozenSections";
+import { LoggedList } from "./LoggedList";
 import { LogWorkDialog } from "./LogWorkDialog";
 import { exportReportPdf, PdfExportError } from "./pdf-assets";
 import { ProofOfWork, ReportSection } from "./ProofOfWork";
@@ -60,6 +61,7 @@ import {
   type TimeEntry,
   weekLabel,
   weekNumbers,
+  weekLogList,
   weekOptions,
   weekPosts,
   weekTimeEntries,
@@ -297,6 +299,7 @@ export function ReportPage() {
   const allPosts = useMemo(() => posts.data ?? [], [posts.data]);
   const allLogs = useMemo(() => logs.data ?? [], [logs.data]);
   const allTime = useMemo(() => time.data ?? [], [time.data]);
+  const weekLogItems = useMemo(() => weekLogList(allLogs, week), [allLogs, week]);
   const numbers = useMemo(
     () => weekNumbers(allPosts, allLogs, week, allTime),
     [allPosts, allLogs, week, allTime],
@@ -627,15 +630,6 @@ export function ReportPage() {
                 Automatic
               </span>
             }
-            action={
-              <Button
-                variant="secondary"
-                icon={<Plus size={16} aria-hidden="true" />}
-                onClick={() => setLogOpen(true)}
-              >
-                Log work
-              </Button>
-            }
           >
             <ProofOfWork numbers={liveNumbers} />
             <TimeSpent
@@ -664,6 +658,38 @@ export function ReportPage() {
               showHours={!!draft.showHours}
               onShowHours={(on) => change({ ...draft, showHours: on })}
             />
+            {/* 25k (29 Dec): every log of the week, to see, fix or delete. */}
+            <section
+              aria-labelledby="logged-week"
+              className="flex flex-col gap-4 rounded-tile border border-line p-4 md:p-5"
+            >
+              <header className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <List size={18} aria-hidden="true" className="text-muted" />
+                  <h3 id="logged-week" className="text-body font-medium">
+                    Logged {week === options[0] ? "this" : "that"} week
+                  </h3>
+                  <span className="text-body font-medium text-muted">{weekLogItems.length}</span>
+                </div>
+                {weekLogItems.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    icon={<Plus size={16} aria-hidden="true" />}
+                    onClick={() => setLogOpen(true)}
+                  >
+                    Log work
+                  </Button>
+                )}
+              </header>
+              <LoggedList
+                logs={weekLogItems}
+                me={me}
+                finalized={false}
+                name={name}
+                thisWeek={week === options[0]}
+                onLog={() => setLogOpen(true)}
+              />
+            </section>
           </ReportSection>
           <HighlightsSection
             items={highlights}

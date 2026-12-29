@@ -30,11 +30,26 @@ const reportsKey = (clientId: string | null | undefined) =>
 const timeKey = (clientId: string | null | undefined) =>
   [...communityKey(clientId), "time"] as const;
 
-/** A write refused because the week's report is finalized (55000 report_frozen, or RLS on community_time). */
+/** A change to someone else's log (42501 not_owner, 20261228030000_community_logs_own.sql). */
+export const isNotOwnerError = (err: unknown) =>
+  /not_owner/.test((err as { message?: string } | null)?.message ?? "");
+
+/** A write refused because the week's report is finalized (55000 report_frozen, or RLS on community_time / _logs). */
 export const isFinalizedError = (err: unknown) => {
   const e = err as { code?: string; message?: string } | null;
+  if (isNotOwnerError(err)) return false;
   return e?.code === "55000" || e?.code === "42501" || /report_frozen/.test(e?.message ?? "");
 };
+
+export const FINALIZED_LOG = "This week’s report is finalized, so its logs can’t change.";
+export const NOT_OWNER_LOG = "Only the person who logged it can change it.";
+
+/** The words for a failed change to a log. */
+export const logErrorText = (err: unknown, fallback: string) =>
+  isNotOwnerError(err) ? NOT_OWNER_LOG : isFinalizedError(err) ? FINALIZED_LOG : fallback;
+
+/** RLS hides a row it won't let you change: nothing changed = finalized (or, for Delete, not yours). */
+const frozenError = () => Object.assign(new Error("report_frozen"), { code: "55000" });
 
 // ───────────────────────────────────────────── logged work ("+ Log", 25b)
 
@@ -115,12 +130,23 @@ export function useSaveLog() {
         })(),
         ...(shot !== undefined ? { shot_path: path ?? null } : {}),
       };
-      const { error } = id
-        ? await supabase.from("community_logs").update(row).eq("id", id)
-        : await supabase.from("community_logs").insert({ id: logId, client_id: clientId, ...row });
-      if (error) {
+      let failed: unknown;
+      if (id) {
+        const { data, error } = await supabase
+          .from("community_logs")
+          .update(row)
+          .eq("id", id)
+          .select("id");
+        failed = error ?? (data?.length ? null : frozenError());
+      } else {
+        const { error } = await supabase
+          .from("community_logs")
+          .insert({ id: logId, client_id: clientId, ...row });
+        failed = error;
+      }
+      if (failed) {
         if (path) await removeShots([path]);
-        throw error;
+        throw failed;
       }
       if (shot !== undefined && oldShot) await removeShots([oldShot]);
     },
@@ -142,8 +168,13 @@ export function useUpdateLog() {
       id: string;
       patch: Partial<Pick<CommunityLog, "highlight" | "outcome" | "shot_path">>;
     }) => {
-      const { error } = await supabase.from("community_logs").update(patch).eq("id", id);
+      const { data, error } = await supabase
+        .from("community_logs")
+        .update(patch)
+        .eq("id", id)
+        .select("id");
       if (error) throw error;
+      if (!data?.length) throw frozenError();
     },
     onMutate: async ({ id, patch }) => {
       await queryClient.cancelQueries({ queryKey: key });
@@ -165,9 +196,15 @@ export function useDeleteLog() {
   const clientId = client.data?.id;
   const queryClient = useQueryClient();
   return useMutation({
+    // RLS: own logs only, while that week isn't finalized. The screenshot goes too (Storage doesn't cascade).
     mutationFn: async (log: Pick<CommunityLog, "id" | "shot_path">) => {
-      const { error } = await supabase.from("community_logs").delete().eq("id", log.id);
+      const { data, error } = await supabase
+        .from("community_logs")
+        .delete()
+        .eq("id", log.id)
+        .select("id");
       if (error) throw error;
+      if (!data?.length) throw frozenError();
       await removeShots([log.shot_path]);
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: logsKey(clientId) }),
@@ -238,7 +275,7 @@ export function useSaveTime() {
           .select("id");
         if (error) throw error;
         // RLS hides a row it won't let you change: nothing updated = finalized (or not yours).
-        if (!data?.length) throw Object.assign(new Error("report_frozen"), { code: "55000" });
+        if (!data?.length) throw frozenError();
       } else {
         const { error } = await supabase
           .from("community_time")
@@ -262,7 +299,7 @@ export function useDeleteTime() {
         .eq("id", id)
         .select("id");
       if (error) throw error;
-      if (!data?.length) throw Object.assign(new Error("report_frozen"), { code: "55000" });
+      if (!data?.length) throw frozenError();
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: timeKey(clientId) }),
   });

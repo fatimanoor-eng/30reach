@@ -158,7 +158,7 @@ function HighlightCard({
             href={item.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-11 items-center gap-1.5 self-start text-small text-muted-strong hover:text-ink md:min-h-0"
+            className="inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 self-start text-small text-muted-strong hover:text-ink md:min-h-0"
           >
             <Link2 size={14} aria-hidden="true" />
             <span className="truncate">{item.url.replace(/^https:\/\//, "")}</span>

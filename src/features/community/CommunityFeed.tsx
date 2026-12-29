@@ -7,6 +7,7 @@ import { CloseButton } from "../../components/CloseButton";
 import { Drawer } from "../../components/Drawer";
 import { EmptyState } from "../../components/EmptyState";
 import { LoadError } from "../../components/LoadError";
+import { NativeSelect } from "../../components/NativeSelect";
 import { ModalPresence } from "../../components/ModalPresence";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { SkeletonCard } from "../../components/Skeleton";
@@ -45,11 +46,19 @@ import { COMMUNITY_PLATFORM_NAME, termLabel } from "./community-rules";
 import { FindingPosts, FindPostsButton } from "./FindPosts";
 import { PostCard } from "./PostCard";
 import { BlipDraft, PostActions, PostQuote, type TallyRow, ThisWeekSummary } from "./PostPanel";
+import { LoggedList } from "./report/LoggedList";
 import { LogWorkDialog } from "./report/LogWorkDialog";
 import { AddTimeDialog } from "./report/TimeFields";
 import { ReplyExtras } from "./report/ReplyExtras";
 import { useCommunityLogs } from "./report/report-api";
-import { loggedLine, weekKey } from "./report/report-rules";
+import {
+  loggedLine,
+  loggedWeekLabel,
+  loggedWeeks,
+  weekKey,
+  weekLogList,
+} from "./report/report-rules";
+import { useFinalWeeks } from "./report/time-lock";
 import { useCommentDraft } from "./useCommentDraft";
 import type { useFindPosts } from "./useFindPosts";
 import { COMMUNITY_ICON } from "./WatchlistSetup";
@@ -59,6 +68,9 @@ const STATUS_LABEL: Record<CommunityStatus, string> = {
   commented: "Commented",
   skipped: "Skipped",
 };
+
+/** The feed's tabs: the posts by status, then "Logged" (29 Dec, Figma 25j / M25c): work logged outside the app. */
+type FeedTab = CommunityStatus | "logged";
 
 const DONE_TOAST: Record<CommunityStatus, string> = {
   new: "Moved back to New",
@@ -98,7 +110,9 @@ export function CommunityFeed({
   const [filter, setFilter] = useState<TermFilter>("all");
   // Remembered per person (9 Dec); a platform this client doesn't watch falls back to All.
   const [platformPick, setPlatformPick] = useState<PlatformChoice>(() => readPlatformFilter(me));
-  const [tab, setTab] = useState<CommunityStatus>("new");
+  const [tab, setTab] = useState<FeedTab>("new");
+  // The posts' tab (Logged shows logs, so the post filters keep reading the last one: New).
+  const postTab: CommunityStatus = tab === "logged" ? "new" : tab;
   const [sort, setSort] = useState<FeedSort>("newest");
   const [openId, setOpenId] = useState<string | null>(null);
   // The post a closing drawer / sheet still shows while it slides out.
@@ -108,7 +122,7 @@ export function CommunityFeed({
   const all = useMemo(() => posts.data ?? [], [posts.data]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh clock whenever the posts change
   const now = useMemo(() => new Date(), [posts.data]);
-  const platforms = useMemo(() => platformOptions(all, terms, tab), [all, terms, tab]);
+  const platforms = useMemo(() => platformOptions(all, terms, postTab), [all, terms, postTab]);
   const platform: PlatformChoice = platforms.some((o) => o.value === platformPick)
     ? platformPick
     : "all";
@@ -132,10 +146,10 @@ export function CommunityFeed({
   const list = useMemo(
     () =>
       sortPosts(
-        inFilter.filter((p) => p.status === tab),
+        inFilter.filter((p) => p.status === postTab),
         sort,
       ),
-    [inFilter, tab, sort],
+    [inFilter, postTab, sort],
   );
   const thumbPaths = useMemo(
     () => list.map((p) => p.thumb_path).filter((p): p is string => !!p),
@@ -153,6 +167,12 @@ export function CommunityFeed({
   const [logOpen, setLogOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
   const weekLogged = useMemo(() => loggedLine(logs.data ?? [], weekKey(now)), [logs.data, now]);
+  // Logged (25j): this week, or an earlier one that still has logs (kept 90 days).
+  const logWeeks = useMemo(() => loggedWeeks(logs.data ?? [], now), [logs.data, now]);
+  const [logWeekPick, setLogWeekPick] = useState<string | null>(null);
+  const logWeek = logWeeks.find((w) => w.week === logWeekPick)?.week ?? logWeeks[0].week;
+  const weekLogItems = useMemo(() => weekLogList(logs.data ?? [], logWeek), [logs.data, logWeek]);
+  const finalWeeks = useFinalWeeks();
   const tallyRows: TallyRow[] = tally.people.map((p) => {
     const m = p.id ? people.get(p.id) : undefined;
     return {
@@ -273,21 +293,38 @@ export function CommunityFeed({
         {chips}
         <div className="mt-4 mb-4 flex flex-wrap items-center justify-between gap-3 md:mt-6">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <SegmentedControl
-              label="Show"
-              value={tab}
-              onChange={setTab}
-              options={(["new", "commented", "skipped"] as const).map((s) => ({
-                value: s,
-                label: (
-                  <>
-                    {STATUS_LABEL[s]} <span className="ml-1 font-mono text-muted">{tabs[s]}</span>
-                  </>
-                ),
-                ariaLabel: `${STATUS_LABEL[s]} (${tabs[s]})`,
-              }))}
-            />
-            {platforms.length > 2 && (
+            {/* Phones: four tabs don't fit 390 px, so they scroll sideways (M25c), like the platforms. */}
+            <div className="-mx-4 max-w-[100vw] overflow-x-auto px-4 md:mx-0 md:max-w-none md:overflow-visible md:px-0">
+              <SegmentedControl
+                label="Show"
+                value={tab}
+                onChange={setTab}
+                compact
+                options={[
+                  ...(["new", "commented", "skipped"] as const).map((s) => ({
+                    value: s as FeedTab,
+                    label: (
+                      <>
+                        {STATUS_LABEL[s]}{" "}
+                        <span className="font-mono text-muted md:ml-1">{tabs[s]}</span>
+                      </>
+                    ),
+                    ariaLabel: `${STATUS_LABEL[s]} (${tabs[s]})`,
+                  })),
+                  {
+                    value: "logged" as FeedTab,
+                    label: (
+                      <>
+                        Logged{" "}
+                        <span className="font-mono text-muted md:ml-1">{weekLogItems.length}</span>
+                      </>
+                    ),
+                    ariaLabel: `Logged (${weekLogItems.length})`,
+                  },
+                ]}
+              />
+            </div>
+            {tab !== "logged" && platforms.length > 2 && (
               // Phones: scrolls sideways under the tabs (one row, like the term chips).
               <div className="-mx-4 max-w-[100vw] overflow-x-auto px-4 md:mx-0 md:max-w-none md:overflow-visible md:px-0">
                 <SegmentedControl
@@ -313,27 +350,61 @@ export function CommunityFeed({
               </div>
             )}
           </div>
-          {/* M21: phones show Newest only (the wrapper hides it: the control sets inline-flex). */}
-          <span className="hidden md:block">
-            <SegmentedControl
-              label="Sort"
-              value={sort}
-              onChange={setSort}
-              options={[
-                { value: "newest", label: "Newest" },
-                { value: "top", label: "Top" },
-              ]}
-            />
-          </span>
+          {tab === "logged" ? (
+            // 25j / M25c: which week (full width on phones).
+            <NativeSelect
+              aria-label="Week"
+              value={logWeek}
+              onChange={(e) => setLogWeekPick(e.target.value)}
+              wrapClassName="w-full md:w-auto"
+              className="min-h-11 rounded-control border border-line bg-surface pl-3 text-body-sm md:min-h-9"
+            >
+              {logWeeks.map((w) => (
+                <option key={w.week} value={w.week}>
+                  {loggedWeekLabel(w.week, now, finalWeeks.has(w.week))}
+                </option>
+              ))}
+            </NativeSelect>
+          ) : (
+            /* M21: phones show Newest only (the wrapper hides it: the control sets inline-flex). */
+            <span className="hidden md:block">
+              <SegmentedControl
+                label="Sort"
+                value={sort}
+                onChange={setSort}
+                options={[
+                  { value: "newest", label: "Newest" },
+                  { value: "top", label: "Top" },
+                ]}
+              />
+            </span>
+          )}
         </div>
         {running && <FindingPosts progress={running} tasks={find.tasks} />}
-        {list.length === 0 ? (
+        {tab === "logged" ? (
+          <div className="flex flex-col gap-3">
+            <LoggedList
+              logs={weekLogItems}
+              me={me}
+              finalized={finalWeeks.has(logWeek)}
+              name={(id) => firstName(id) ?? "Former member"}
+              thisWeek={logWeek === weekKey(now)}
+              onLog={() => setLogOpen(true)}
+            />
+            {weekLogItems.length > 0 && (
+              <p className="text-small text-muted">
+                Edit or delete your own logs until that week’s report is finalized. Logs are kept 90
+                days.
+              </p>
+            )}
+          </div>
+        ) : list.length === 0 ? (
           <div className="rounded-card border border-line bg-surface px-4 py-10 text-center">
-            <h2 className="text-card">{EMPTY_TAB[tab].title}</h2>
-            <p className="mt-2 text-body-sm text-muted">{EMPTY_TAB[tab].text}</p>
+            <h2 className="text-card">{EMPTY_TAB[postTab].title}</h2>
+            <p className="mt-2 text-body-sm text-muted">{EMPTY_TAB[postTab].text}</p>
           </div>
         ) : (
-          <ul className="flex flex-col gap-3" aria-label={`${STATUS_LABEL[tab]} posts`}>
+          <ul className="flex flex-col gap-3" aria-label={`${STATUS_LABEL[postTab]} posts`}>
             {list.map((p) => (
               <li key={p.id}>
                 <PostCard

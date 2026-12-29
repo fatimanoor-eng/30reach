@@ -23,6 +23,7 @@ export function SegmentedControl<T extends string>({
   label,
   className = "",
   fullWidth = false,
+  compact = false,
 }: {
   options: SegmentOption<T>[];
   value: T;
@@ -31,6 +32,8 @@ export function SegmentedControl<T extends string>({
   className?: string;
   /** Stretch to the container, options share the width equally (M05 Instagram | TikTok). */
   fullWidth?: boolean;
+  /** Phones: 8 px either side of each option instead of 12, so more fit in a row (Community's four tabs, M25c). */
+  compact?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -78,7 +81,7 @@ export function SegmentedControl<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={(e) => (option.disabled ? tip?.onToggle(e) : onChange(option.value))}
             onKeyDown={(e) => onKeyDown(e, i)}
-            className={`min-h-11 min-w-11 rounded-md px-3 ${fullWidth ? "inline-flex flex-1 items-center justify-center gap-2" : ""} text-body-sm whitespace-nowrap transition-colors md:min-h-8 md:min-w-0 ${
+            className={`min-h-11 min-w-11 rounded-md ${compact ? "px-2 md:px-3" : "px-3"} ${fullWidth ? "inline-flex flex-1 items-center justify-center gap-2" : ""} text-body-sm whitespace-nowrap transition-colors md:min-h-8 md:min-w-0 ${
               selected
                 ? "bg-surface text-ink"
                 : option.disabled

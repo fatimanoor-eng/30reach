@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Community week report check (15 Dec 2026; 20261228000000_community_report.sql,
- * 20261228010000_community_report_highlights.sql and 20261228020000_community_time.sql): an ANONYMOUS request (publishable key, no signed-in user) must not
+ * 20261228010000_community_report_highlights.sql, 20261228020000_community_time.sql and, 29 Dec,
+ * 20261228030000_community_logs_own.sql): an ANONYMOUS request (publishable key, no signed-in user) must not
  * be able to read or write the logged work or the reports, call the report functions, or list, read, sign or upload
  * files in the private "community-shots" bucket. Run after `npx supabase db push --remote`:
  *
@@ -16,7 +17,9 @@
  * needs frozen_at; a frozen report can't be changed; a log's screenshot sits in its client's logs/ folder, its link is
  * https and it says something; the report functions refuse anyone off the team. Time: a log's and an entry's time is
  * 1 minute to 24 hours, a note at most 300 characters, and community_week_final() says a week is finalized only
- * once its report is (the RLS policies use it to lock time in finalized weeks).
+ * once its report is (the RLS policies use it to lock time in finalized weeks). Logs (29 Dec): the service role (no
+ * user) still changes and deletes a log in a finalized week, so cleanup and delete-client keep working. "Only your own
+ * log" and "nothing in a finalized week" need a signed-in teammate, which this script doesn't have.
  */
 
 const URL_ = process.env.VITE_SUPABASE_URL;
@@ -360,6 +363,10 @@ async function checkRules() {
     );
     await accepted("a log's time", () =>
       admin("PATCH", `community_logs?id=eq.${logId}`, { minutes: 30 }),
+    );
+    // WEEK is finalized and the log has no owner: the service role isn't limited (owner guard, RLS).
+    await accepted("service role changes a finalized week's log", () =>
+      admin("PATCH", `community_logs?id=eq.${logId}`, { what: "check-community-report (changed)" }),
     );
     const time = { client_id: c, done_on: OTHER, minutes: 45, note: "check-community-report" };
     await refusedWith(

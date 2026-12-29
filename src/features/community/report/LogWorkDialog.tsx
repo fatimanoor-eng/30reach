@@ -11,7 +11,7 @@ import { NativeSelect } from "../../../components/NativeSelect";
 import { ResponsiveDialog } from "../../../components/ResponsiveDialog";
 import { SegmentedControl } from "../../../components/SegmentedControl";
 import { useToast } from "../../../components/toast-context";
-import { isFinalizedError, useShotUrls, useSaveLog } from "./report-api";
+import { isFinalizedError, logErrorText, useShotUrls, useSaveLog } from "./report-api";
 import {
   checkUrl,
   type CommunityLog,
@@ -186,9 +186,14 @@ export function LogWorkDialog({
           });
           onClose();
         },
+        // A new log is refused only for its time; an edit, for the whole log (finalized, or not yours).
         onError: (err) =>
           toast.show({
-            title: isFinalizedError(err) ? FINALIZED_TIME : "Couldn’t save that. Try again.",
+            title: log
+              ? logErrorText(err, "Couldn’t save that. Try again.")
+              : isFinalizedError(err)
+                ? FINALIZED_TIME
+                : "Couldn’t save that. Try again.",
             pose: "error",
           }),
       },

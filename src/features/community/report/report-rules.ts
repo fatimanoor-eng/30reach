@@ -358,6 +358,91 @@ const plural = (label: string, n: number) => {
   return n === 1 ? lower : `${lower}s`;
 };
 
+// ───────────────────────────────────────────── the list of logs (29 Dec: Community › Logged, 25k)
+
+/** Logs are kept 90 days after their day (community_report_cleanup). */
+export const LOG_KEEP_DAYS = 90;
+
+/**
+ * The weeks Community › Logged can show, newest first: this week (even with nothing in it), then every earlier week
+ * that still has logs (until they're cleaned up at 90 days). With each week's count.
+ */
+export function loggedWeeks(
+  logs: readonly Pick<CommunityLog, "done_on">[],
+  now: Date = new Date(),
+): { week: string; count: number }[] {
+  const thisWeek = weekKey(now);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const oldest = dayKey(addDays(today, -LOG_KEEP_DAYS));
+  const counts = new Map<string, number>();
+  for (const l of logs) {
+    const d = parseDay(l.done_on);
+    if (!d || l.done_on < oldest) continue;
+    const w = weekKey(d);
+    if (w > thisWeek) continue;
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  return [...new Set([thisWeek, ...counts.keys()])]
+    .sort()
+    .reverse()
+    .map((week) => ({ week, count: counts.get(week) ?? 0 }));
+}
+
+/** The week picker: "This week · 28 Dec – 3 Jan", "Last week · 21–27 Dec", "14–20 Dec" (+ " · finalized"). */
+export function loggedWeekLabel(week: string, now: Date = new Date(), finalized = false): string {
+  const [thisWeek, lastWeek] = weekOptions(now);
+  const range = weekLabel(week);
+  const base =
+    week === thisWeek ? `This week · ${range}` : week === lastWeek ? `Last week · ${range}` : range;
+  return finalized ? `${base} · finalized` : base;
+}
+
+/** The week's logs, newest day first, then the newest logged. */
+export function weekLogList<L extends Pick<CommunityLog, "done_on" | "created_at">>(
+  logs: readonly L[],
+  week: string,
+): L[] {
+  return weekTimeEntries(logs, week);
+}
+
+/**
+ * What someone can do with a log (the same rules as the database, 20261228030000_community_logs_own.sql): Edit and
+ * Delete only their own; the star is anyone's on the team; nothing once that week's report is finalized.
+ */
+export function logRights(
+  log: Pick<CommunityLog, "created_by">,
+  me: string | null | undefined,
+  finalized: boolean,
+): { mine: boolean; canEdit: boolean; canDelete: boolean; canStar: boolean } {
+  const mine = !!me && log.created_by === me;
+  return { mine, canEdit: mine && !finalized, canDelete: mine && !finalized, canStar: !finalized };
+}
+
+/** "x.com/obuhealth/status/18740…": a link, short, without https:// or www. */
+export function linkLabel(url: string, max = 36): string {
+  const s = url
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .replace(/\/$/, "");
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** "Comment · Tue 29 Dec · 30 min · You": what kind, the day, the time spent (if any) and who. */
+export function logMeta(
+  log: Pick<CommunityLog, "kind" | "done_on" | "minutes">,
+  who: string,
+): string {
+  const d = parseDay(log.done_on);
+  return [
+    KIND_LABEL[log.kind],
+    d ? format(d, "EEE d MMM") : log.done_on,
+    log.minutes ? formatDuration(log.minutes) : "",
+    who,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 // ───────────────────────────────────────────── "+ Log" form
 
 /** A link the database accepts (https only), or an error message. Empty = no link. */
